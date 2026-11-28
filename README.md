@@ -110,6 +110,10 @@ på Windows-datorn (spelets maskinfiler och butiksbilder i en zip), kopiera zip-
 `data/fordon/` och kör `python scripts/fordon_katalog.py`. Moddarnas maskiner i `data/mods`
 kommer också med. Ändringarna sparas i `maps/<namn>/fordon_andringar.json`.
 
+<kbd>Ctrl</kbd>+<kbd>Z</kbd> ångrar och <kbd>Ctrl</kbd>+<kbd>Y</kbd> gör om, i alla lägen (knapparna och listan
+"Senaste ändringar" står överst i panelen). Historiken finns bara så länge sidan är öppen. Under en pågående
+ritning tar <kbd>Ctrl</kbd>+<kbd>Z</kbd> bort senaste punkten.
+
 ### Bygga i spelet i stället för i GIANTS Editor
 
 Placera byggnader och objekt i spelets byggläge, kopiera sparfilen till

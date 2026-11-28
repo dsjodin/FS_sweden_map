@@ -71,17 +71,88 @@ let saveTimer, drawTimer;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => fetch('api/save', {method: 'POST', body: JSON.stringify(placed)}), 400);
-  drawStats();
+  drawStats(); record();
 }
 let startTimer;
 function saveStart() {
   clearTimeout(startTimer);
   startTimer = setTimeout(() => fetch('api/start', {method: 'POST', body: JSON.stringify(start)}), 300);
+  record();
 }
 function saveDrawings() {
   clearTimeout(drawTimer);
   drawTimer = setTimeout(() => fetch('api/drawings', {method: 'POST', body: JSON.stringify(drawings)}), 400);
-  drawStats();
+  drawStats(); record();
+}
+
+// --- Ångra och gör om ---------------------------------------------------------------------------
+// Varje sparning jämför hela tillståndet (byggnader, ritningar, start, maskiner, dörrsidor) med
+// förra steget. Är något ändrat blir det ett steg i historiken. Dragningar sparas först när
+// musknappen släpps och blir därför ett steg. Flera små flyttar eller vridningar av samma sak
+// inom en sekund (piltangenter, Q/E) slås ihop till ett steg.
+const HISTORY_MAX = 200;
+let undoStack = [], redoStack = [], lastSnap = null, lastTime = 0;
+function snapshot() { return JSON.stringify({placed, drawings, start, VE, doors: D.doors}); }
+function describe(before, after) {       // kort text om vad som ändrades, för historiklistan
+  const a = JSON.parse(before), b = JSON.parse(after);
+  const parts = [['placed', 'byggnad', 'byggnader'], ['drawings', 'ritning', 'ritningar']];
+  for (const [key, one, many] of parts) {
+    const n0 = a[key].length, n1 = b[key].length;
+    if (n1 > n0) return n1 - n0 === 1 ? `Ny ${one}` : `${n1 - n0} nya ${many}`;
+    if (n1 < n0) return n0 - n1 === 1 ? `${one[0].toUpperCase() + one.slice(1)} borttagen` : `${n0 - n1} ${many} borttagna`;
+    if (JSON.stringify(a[key]) !== JSON.stringify(b[key])) return `${one[0].toUpperCase() + one.slice(1)} ändrad`;
+  }
+  if (JSON.stringify(a.start) !== JSON.stringify(b.start)) return 'Startgård eller startfält ändrade';
+  if (JSON.stringify(a.VE) !== JSON.stringify(b.VE)) return 'Maskiner ändrade';
+  return 'Dörrsida ändrad';
+}
+function record() {
+  if (lastSnap === null) return;            // innan datan har laddats
+  const s = snapshot();
+  if (s === lastSnap) return;
+  const label = describe(lastSnap, s), now = Date.now(), top = undoStack[undoStack.length - 1];
+  if (top && top.label === label && label.endsWith('ändrad') && now - lastTime < 1000) top.after = s;   // slå ihop
+  else {
+    undoStack.push({before: lastSnap, after: s, label});
+    if (undoStack.length > HISTORY_MAX) undoStack.shift();
+  }
+  redoStack = []; lastSnap = s; lastTime = now; showHistory();
+}
+function restore(s) {                       // skriv tillbaka ett tidigare tillstånd och spara allt direkt
+  const o = JSON.parse(s), doorsChanged = JSON.stringify(o.doors) !== JSON.stringify(D.doors);
+  placed = o.placed; drawings = o.drawings; start = o.start; VE = o.VE; D.doors = o.doors;
+  selFoot = selPlace = selDraw = selVeh = null; current = null; tool = null; lastSnap = s; lastTime = 0;
+  clearTimeout(saveTimer); clearTimeout(drawTimer); clearTimeout(startTimer); clearTimeout(vehTimer);
+  fetch('api/save', {method: 'POST', body: JSON.stringify(placed)});
+  fetch('api/drawings', {method: 'POST', body: JSON.stringify(drawings)});
+  fetch('api/start', {method: 'POST', body: JSON.stringify(start)});
+  fetch('api/vehicles', {method: 'POST', body: JSON.stringify(VE)});
+  if (doorsChanged) fetch('api/doors', {method: 'POST', body: JSON.stringify(D.doors)});
+  draw(); drawGenerated(); drawVehicles(); panel();
+}
+function undo() {
+  const e = undoStack.pop();
+  if (!e) return;
+  redoStack.push(e); restore(e.before);
+}
+function redo() {
+  const e = redoStack.pop();
+  if (!e) return;
+  undoStack.push(e); restore(e.after);
+}
+function historyHtml() {
+  const u = undoStack[undoStack.length - 1], r = redoStack[redoStack.length - 1];
+  return `<div class="row"><button id="undo" ${u ? '' : 'disabled'} title="${u ? 'Ångra: ' + esc(u.label) : ''} (Ctrl+Z)">↶ Ångra</button>
+    <button id="redo" ${r ? '' : 'disabled'} title="${r ? 'Gör om: ' + esc(r.label) : ''} (Ctrl+Y)">↷ Gör om</button>
+    ${undoStack.length ? `<details class="muted" style="flex-basis:100%"><summary>Senaste ändringar (${undoStack.length})</summary>
+      ${undoStack.slice(-10).reverse().map(e => esc(e.label)).join('<br>')}</details>` : ''}</div>`;
+}
+function showHistory() {
+  const el = document.getElementById('history');
+  if (!el) return;
+  el.innerHTML = historyHtml();
+  document.getElementById('undo').onclick = undo;
+  document.getElementById('redo').onclick = redo;
 }
 
 // --- Byggnader ----------------------------------------------------------------------------------
@@ -152,6 +223,7 @@ let vehTimer;
 function saveVehicles() {
   clearTimeout(vehTimer);
   vehTimer = setTimeout(() => fetch('api/vehicles', {method: 'POST', body: JSON.stringify(VE)}), 300);
+  record();
 }
 function vehInfo(file) {        // namn och mått ur katalogen, annars filnamnet och 3 × 6 m
   const c = D.vehCat[(file || '').toLowerCase()];
@@ -597,11 +669,11 @@ function panel() {
     <button data-m="trad" class="${mode === 'trad' ? 'on' : ''}">Träd</button>
     <button data-m="start" class="${mode === 'start' ? 'on' : ''}">Start</button>
     <button data-m="fordon" class="${mode === 'fordon' ? 'on' : ''}">Maskiner</button></div>
-    <div id="stats" class="stats"></div>`;
+    <div id="stats" class="stats"></div><div id="history"></div>`;
   h += mode === 'bygg' ? panelBygg() : mode === 'mala' ? panelMala() : mode === 'trad' ? panelTrad() : mode === 'start' ? panelStart() : panelFordon();
   h += `<h2>Bygg</h2><div class="row"><button class="primary" id="build" ${building ? 'disabled' : ''}>
       ${building ? 'Bygger …' : 'Bygg kartan'}</button></div><pre id="log" ${buildLog ? '' : 'hidden'}>${esc(buildLog)}</pre>`;
-  side.innerHTML = h; drawStats();
+  side.innerHTML = h; drawStats(); showHistory();
   const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
   side.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
     mode = b.dataset.m; tool = null; current = null; selDraw = null; selFoot = null; selPlace = null;
@@ -742,6 +814,12 @@ map.on('dblclick', () => { if (current) { finishDrawing(); tool = null; map.doub
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   const k = e.key, big = e.shiftKey;
+  if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z' || k === 'y' || k === 'Y')) {
+    if (current && (k === 'z' || k === 'Z') && !big) { current.points.pop(); draw(); }   // under ritning: senaste punkten
+    else if (k === 'y' || k === 'Y' || big) redo();
+    else undo();
+    e.preventDefault(); return;
+  }
   if (current) {
     if (k === 'Enter') { finishDrawing(); tool = null; map.doubleClickZoom.enable(); panel(); }
     else if (k === 'Backspace') { current.points.pop(); draw(); }
@@ -818,6 +896,7 @@ fetch('api/data').then(r => r.json()).then(d => {
   L.control.layers(bases, overlays, {collapsed: false}).addTo(map);
   L.rectangle([[-D.half, -D.half], [D.half, D.half]], {color: '#fff', weight: 1, dashArray: '6 4', fill: false, interactive: false}).addTo(map);
   map.fitBounds([[-D.half, -D.half], [D.half, D.half]]);
+  lastSnap = snapshot();
   draw(); drawGenerated(); drawVehicles(); panel();
 });
 </script></body></html>
