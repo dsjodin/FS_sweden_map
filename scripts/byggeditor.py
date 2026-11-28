@@ -199,8 +199,33 @@ def main():
         info["colors"] = {k: list(v) for k, v in bm.OVERVIEW_COLORS.items()}
         return info
 
+    import claude_editor
+    claude = {"session": None}
+
+    def claude_available():
+        """Finns Anthropic-SDK:n och en nyckel (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN eller ant auth login)?"""
+        import importlib.util
+        import os
+        if importlib.util.find_spec("anthropic") is None:
+            return False, "Python-paketet anthropic saknas: pip install -r requirements.txt"
+        if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") \
+                or (Path.home() / ".config" / "anthropic").exists():
+            return True, ""
+        return False, "Ingen nyckel: sätt ANTHROPIC_API_KEY innan byggeditor.py startas (eller kör ant auth login)"
+
+    def claude_session(reset=False):
+        """Samma konversation tills den nollställs. Datan läses om vid varje ny konversation (nya fält efter bygget)."""
+        if reset or claude["session"] is None:
+            claude["session"] = claude_editor.Session({
+                "half": data["half"], "buildings": data["buildings"], "catalog": data["catalog"],
+                "fields": build_fields(), "roads": build_json("vagar.json"), "waters": build_json("vatten.json"),
+                "treeTypes": drawn.tree_types(), "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,
+                "waterAreas": drawn.WATER_AREAS})
+        return claude["session"]
+
     files = {"/": (TEMPLATE, "text/html; charset=utf-8"),
              "/js/editor3d.js": (ROOT / "tools" / "editor3d.js", "text/javascript; charset=utf-8"),
+             "/js/claude_panel.js": (ROOT / "tools" / "claude_panel.js", "text/javascript; charset=utf-8"),
              "/prev/index.png": (preview.dir / "nu_index.png", "image/png"),
              "/prev/marklager.png": (preview.dir / "nu_marklager.png", "image/png"),
              "/prev/hojd.bin": (preview.dir / "nu_hojd.bin", "application/octet-stream"),
@@ -237,6 +262,10 @@ def main():
                                                   "farmSize": obj.FARM_SIZE}).encode())
             if path == "/api/build":
                 return self.send(200, json.dumps(build).encode())
+            if path == "/api/claude":
+                ok, why = claude_available()
+                st = claude["session"].status() if claude["session"] else {"running": False, "proposals": [], "log": []}
+                return self.send(200, json.dumps({"available": ok, "why": why, **st}, ensure_ascii=False).encode())
             if path == "/api/texturer":
                 return self.send(200, json.dumps(textures()).encode())
             if path.startswith("/tex/"):
@@ -276,6 +305,36 @@ def main():
                 DOORS.write_text(json.dumps(json.loads(body or b"{}"), indent=1, ensure_ascii=False, sort_keys=True)
                                  + "\n", encoding="utf-8")
                 return self.send(200, b'{"ok": true}')
+            if self.path.startswith("/api/claude"):
+                req = json.loads(body or b"{}")
+                ok, why = claude_available()
+                if not ok:
+                    return self.send(409, json.dumps({"error": why}, ensure_ascii=False).encode())
+                sess = claude_session(reset=self.path == "/api/claude/ny")
+                if self.path == "/api/claude/ny":
+                    return self.send(200, b'{"ok": true}')
+                if self.path == "/api/claude/rensa":
+                    with sess.lock:
+                        sess.proposals = [p for p in sess.proposals if p["id"] not in set(req.get("ids", []))]
+                    return self.send(200, b'{"ok": true}')
+                if sess.running:
+                    return self.send(409, json.dumps({"error": "Claude arbetar redan"}, ensure_ascii=False).encode())
+                state = req.get("state") or {}
+                if self.path == "/api/claude/byggnader" and req.get("uppskatta"):
+                    try:
+                        est = sess.estimate(state, req.get("endast_utan", True), req.get("mod") or None)
+                    except Exception as e:
+                        return self.send(502, json.dumps({"error": f"{type(e).__name__}: {e}"}, ensure_ascii=False).encode())
+                    return self.send(200, json.dumps(est).encode())
+                if self.path == "/api/claude/byggnader":
+                    job = (sess.auto_buildings, (state, req.get("endast_utan", True), req.get("mod") or None))
+                elif self.path == "/api/claude" and (req.get("text") or "").strip():
+                    job = (sess.ask, (req["text"].strip(), state))
+                else:
+                    return self.send(400, b'{"error": "tom fraga"}')
+                sess.running = True                  # innan tråden startar, så att editorn ser att det pågår
+                threading.Thread(target=job[0], args=job[1], daemon=True).start()
+                return self.send(200, b'{"started": true}')
             if self.path == "/api/preview":
                 if not preview.ready():
                     return self.send(409, json.dumps({"error": "Bygg kartan en gång (med den här versionen av "

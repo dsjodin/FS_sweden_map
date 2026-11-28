@@ -140,6 +140,18 @@ Texturerna stannar på dina egna datorer. 3D-vyn är ingen kopia av spelets graf
 lådor med rätt mått, träden enkla former med rätt storlek, och gräs och grödor ritas inte.
 Höjderna, marken, vägarna och vattnet kommer däremot från samma uträkning som bygget.
 
+**Claude.** Överst i panelen finns en kommandorad där du skriver på svenska vad som ska göras,
+till exempel "allé av ek från vägen till gården", "granskog på 2 ha norr om fält 14" eller "sätt
+lador på ekonomibyggnaderna i byn". Claude (Claude Opus 5.5 via Anthropics API) svarar med
+förslag som ritas lila och streckade i kartan, och inget ändras förrän du godkänner dem. Ett
+godkännande är ett steg att ångra. **Föreslå byggnader** låter Claude välja moddbyggnad till varje
+kontur utan byggnad utifrån ändamål och storlek, med en uppskattad kostnad innan det körs. Det
+kräver `pip install -r requirements.txt` och en API-nyckel i `ANTHROPIC_API_KEY` när
+`byggeditor.py` startas, annars döljs funktionen. Claude får fälten, Topografi 10:s byggnader,
+vägarna och vattnet, moddkatalogen och dina ritningar, men aldrig ortofotot eller
+fastighetsbeteckningar (se `scripts/claude_editor.py` och `tests/test_claude_editor.py`).
+Varje fråga kostar några cent till någon krona, och kostnaden visas i panelen.
+
 <kbd>Ctrl</kbd>+<kbd>Z</kbd> ångrar och <kbd>Ctrl</kbd>+<kbd>Y</kbd> gör om, i alla lägen (knapparna och listan
 "Senaste ändringar" står överst i panelen). Historiken finns bara så länge sidan är öppen. Under en pågående
 ritning tar <kbd>Ctrl</kbd>+<kbd>Z</kbd> bort senaste punkten.

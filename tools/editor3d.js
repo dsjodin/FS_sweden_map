@@ -75,7 +75,7 @@ export class View3D {
     this.info.innerHTML = `<b>3D</b> · vänster mus vrider, höger flyttar, hjulet zoomar · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går,
       <kbd>Q</kbd>/<kbd>E</kbd> ned/upp, <kbd>Shift</kbd> fortare · <span class="v3stat"></span>`;
     addEventListener('resize', () => this.resize());
-    addEventListener('keydown', e => { if (this.visible && !/INPUT|SELECT/.test(e.target.tagName)) this.keys.add(e.key.toLowerCase()); });
+    addEventListener('keydown', e => { if (this.visible && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) this.keys.add(e.key.toLowerCase()); });
     addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
     this.clock = new THREE.Clock();
   }

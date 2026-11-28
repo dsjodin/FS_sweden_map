@@ -18,6 +18,9 @@
   #view3d canvas { display: block; }
   .v3info { position: absolute; left: 12px; bottom: 12px; background: #fffd; color: #1f2421; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
   .v3btn { position: absolute; left: 12px; top: 12px; }
+  details.claude { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0 10px; }
+  details.claude summary { font-weight: 600; cursor: pointer; }
+  textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
   .ctl3d button { display: block; width: 100%; margin: 0; border-radius: 0; border: 0; border-bottom: 1px solid #ccc; background: #fff; color: #1f2421; font-weight: 600; }
   #map.drawing { cursor: crosshair; }
   #side { overflow: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 12px 14px; }
@@ -1105,7 +1108,7 @@ function panelBygg() {
       <h2>Fyll ett område</h2>
       <div class="row"><button id="ls" class="${tool === 'lasso' ? 'on' : ''}">Lasso</button>
         högst ${numInput('lm', lassoMax, 0.5, 50, 0.5)} m avvikelse</div>
-      <p class="muted">${tool === 'lasso' ? 'Rita en slinga runt konturerna med musen.' : 'Rita en slinga med musen'} Varje röd
+      <p class="muted">${tool === 'lasso' ? 'Rita en slinga runt konturerna med musen.' : 'Rita en slinga med musen.'} Varje röd
       kontur inne i slingan får den byggnad som passar bäst i storlek, bland dem som filtret och sökningen nedan visar.
       Allt blir ett steg att ångra.</p>
       <h2>Placera fritt</h2>
@@ -1202,11 +1205,12 @@ function panel() {
     <button data-m="trad" class="${mode === 'trad' ? 'on' : ''}">Träd</button>
     <button data-m="start" class="${mode === 'start' ? 'on' : ''}">Start</button>
     <button data-m="fordon" class="${mode === 'fordon' ? 'on' : ''}">Maskiner</button></div>
-    <div id="stats" class="stats"></div><div id="history"></div>`;
+    <div id="stats" class="stats"></div><div id="history"></div>${typeof claudeHtml === 'function' ? claudeHtml() : ''}`;
   h += mode === 'bygg' ? panelBygg() : mode === 'mala' ? panelMala() : mode === 'vag' ? panelVag() : mode === 'trad' ? panelTrad() : mode === 'start' ? panelStart() : panelFordon();
   h += `<h2>Bygg</h2><div class="row"><button class="primary" id="build" ${building ? 'disabled' : ''}>
       ${building ? 'Bygger …' : 'Bygg kartan'}</button></div><pre id="log" ${buildLog ? '' : 'hidden'}>${esc(buildLog)}</pre>`;
   side.innerHTML = h; drawStats(); showHistory();
+  if (typeof bindClaude === 'function') bindClaude();
   const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
   side.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
     mode = b.dataset.m; tool = null; current = null; selDraw = null; selFoot = null; selPlace = null; selGen = null; selPt = -1;
@@ -1357,7 +1361,7 @@ map.on('click', e => {
 });
 map.on('dblclick', () => { if (current) { finishDrawing(); tool = null; map.doubleClickZoom.enable(); panel(); } });
 document.addEventListener('keydown', e => {
-  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
   if (view3d && view3d.visible) { if (e.key === 'Escape') close3D(); return; }   // 3D-vyn har egna tangenter
   const k = e.key, big = e.shiftKey;
   if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z' || k === 'y' || k === 'Y')) {
@@ -1462,4 +1466,5 @@ fetch('api/data').then(r => r.json()).then(d => {
   lastSnap = snapshot();
   draw(); drawGenerated(); drawVehicles(); panel();
 });
-</script></body></html>
+</script>
+<script src="js/claude_panel.js"></script></body></html>
