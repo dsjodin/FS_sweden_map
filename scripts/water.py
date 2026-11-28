@@ -30,6 +30,7 @@ ROAD_GAP = 1.5           # m utanför vägkanten där diket går i trumma (inget
 LAKE_DEPTH = 1.5         # m från vattenytan ned till botten i sjöar och åar
 SHORE_SEARCH = 3         # px (á 2 m) runt en strandpunkt där lägsta terrängen blir vattenytan
 FLIP = False             # vänd trianglarna om vattnet bara syns underifrån
+STREAM_PARAMS = {}       # vattendragsklass -> (bredd, djup) för byggeditorns ritade åar och bäckar (drawings.py)
 
 
 def _grid(world, n):
@@ -107,10 +108,12 @@ def road_banks(game, world, transform, water_polys, roads):
             game[m] = np.maximum(game[m], level)
 
 
-def build_water(game, world, areas, waterways, roads=()):
+def build_water(game, world, areas, waterways, roads=(), lake_depths=()):
     """Sänker terrängen (game, spelets höjder) under vattnet och returnerar vattenytorna som
     [(namn, vertices [(e, n, höjd)], trianglar [(i, j, k)])]. roads = [(bredd, linje)]:
-    under vägar blir det varken vatten eller ränna (trummor och broar)."""
+    under vägar blir det varken vatten eller ränna (trummor och broar). lake_depths = [(yta, djup)]
+    för byggeditorns ritade sjöar och dammar, andra vattenytor får LAKE_DEPTH. Vattendrag med en
+    klass i STREAM_PARAMS får sin egen bredd och sitt eget djup."""
     n = game.shape[0]
     transform, _upp = _grid(world, n)
     road_zone = shapely.union_all([ln.buffer(w / 2 + ROAD_GAP) for w, ln in roads]) if roads else None
@@ -159,6 +162,8 @@ def build_water(game, world, areas, waterways, roads=()):
             geom = geom.difference(road_zone)    # trumma under vägen
         if surface is not None:
             geom = geom.difference(surface)
+        width, depth = STREAM_PARAMS.get(kind, (STREAM_WIDTH, STREAM_DEPTH))
+        scale = width / STREAM_WIDTH
         for part in _lines(geom):
             if part.length < 2 * STREAM_STEP:
                 continue
@@ -167,9 +172,9 @@ def build_water(game, world, areas, waterways, roads=()):
             tang = np.gradient(pts, axis=0)
             tang /= np.maximum(np.linalg.norm(tang, axis=1, keepdims=True), 1e-6)
             unit = np.column_stack([-tang[:, 1], tang[:, 0]])
-            normal = unit * STREAM_WIDTH / 2
+            normal = unit * width / 2
             # Vattnet får aldrig ligga över marken strax utanför kanterna (annars svävar det i en slänt).
-            reach = unit * (STREAM_WIDTH / 2 + 0.8)
+            reach = unit * (width / 2 + 0.8)
             banks = np.minimum(_sample(game, world, *(pts + reach).T), _sample(game, world, *(pts - reach).T))
             limit = banks.astype(float) - EDGE_CLEAR
             h = _sample(bed, world, pts[:, 0], pts[:, 1]).astype(float) + WATER_ABOVE_BOTTOM
@@ -187,14 +192,18 @@ def build_water(game, world, areas, waterways, roads=()):
             for k in range(len(pts) - 1):
                 line_k = LineString([pts[k], pts[k + 1]])
                 for radius, share in CUT_RINGS:
-                    seg = line_k.buffer(radius)
+                    seg = line_k.buffer(radius * scale)
                     if road_zone is not None and road_zone.intersects(seg):
                         seg = seg.difference(road_zone)
-                    cut_shapes.append((seg, float(min(h[k], h[k + 1])) - STREAM_DEPTH * share, radius))
+                    cut_shapes.append((seg, float(min(h[k], h[k + 1])) - depth * share, radius * scale))
 
     lake_mask = rasterize(((g, 1) for g in lakes if not g.is_empty), out_shape=game.shape, transform=transform,
                           dtype="uint8") > 0 if lakes else np.zeros(game.shape, bool)
-    game[lake_mask] = np.minimum(game[lake_mask], np.maximum(low[lake_mask] - LAKE_DEPTH, 0.5))   # följer fallet
+    depth_map = np.full(game.shape, LAKE_DEPTH, dtype=np.float32)
+    if lake_depths:      # ritade sjöar och dammar med eget djup
+        depth_map = rasterize(((g, d) for g, d in lake_depths if not g.is_empty), out=depth_map,
+                              transform=transform, dtype="float32")
+    game[lake_mask] = np.minimum(game[lake_mask], np.maximum(low[lake_mask] - depth_map[lake_mask], 0.5))   # följer fallet
     if cut_shapes:
         # Yttre ringar först, så att de djupare inre vinner där de överlappar.
         cut_shapes.sort(key=lambda t: -t[2])

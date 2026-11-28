@@ -330,11 +330,12 @@ def build(project, args):
     print("Fält och marklager ...")
     osm, sources = load_land(project, world)
     osm = osm[:2] + (water.snap_lines(game, world, osm[2]),) + osm[3:]   # vattendragen till dikets botten
-    drawings = drawn.load(project, world)                   # byggeditorns "Måla mark"
+    drawn.save_for_editor(project.build, osm, world)        # vägar och vatten att ta över i byggeditorn
+    drawings = drawn.load(project, world)                   # byggeditorns ritningar
     if drawings:
         print(f"  Ritningar från byggeditorn: {sum(d['kind'] == 'yta' for d in drawings)} ytor, "
-              f"{sum(d['kind'] == 'väg' for d in drawings)} vägar")
-    osm = drawn.apply_land(osm, drawings, ROAD_STYLE)
+              f"{sum(d['kind'] == 'väg' for d in drawings)} vägar, {sum(d['kind'] == 'vatten' for d in drawings)} vatten")
+    osm = drawn.apply_land(osm, drawings, ROAD_STYLE, WATER_CUT)
     cut = obstacles(osm[1], osm[2], world, osm[0])
     fields = drawn.apply_fields(load_fields(project, world, cut), drawings, cut, world.square(FIELD_EDGE),
                                 FIELD_SHRINK)
@@ -405,8 +406,9 @@ def build(project, args):
     obj.flatten(game, world, [s_ for s_ in sites if not (keep_terrain and s_ is farm)])
     if keep_terrain:
         farm.height = float(height_sampler(game, world)(farm.e, farm.n))
+    drawn.roadbed(game, world, drawings)                    # vägbank och diken för ritade vägar
     water_meshes = water.build_water(game, world, areas, osm[2],   # sänker terrängen under vattnet
-                                     [(ROAD_STYLE[c][1], ln) for c, ln in roads])
+                                     [(ROAD_STYLE[c][1], ln) for c, ln in roads], drawn.lake_depths(drawings))
     if game.max() > gen_i3d.HEIGHT_SCALE or game.min() < 0:
         sys.exit("Höjderna hamnar utanför heightScale efter planering.")
     dem = np.round(game / gen_i3d.HEIGHT_SCALE * 65535).astype(np.uint16)

@@ -92,7 +92,19 @@ den. Placeringarna sparas i `maps/<namn>/byggnader.json` och blir byggnader i
 kartan när `build_map.py` körs (knappen "Bygg kartan"). Moddarna blir beroenden.
 
 Läget **Måla mark** ritar ytor (gräs, åker, gårdsplan, asfaltyta, skog, sudda
-vägar, inga träd) och vägar (grus eller asfalt, valfri bredd). Läget **Träd**
+vägar, inga träd).
+
+Läget **Vägar & vatten** ritar vägar efter profil (riksväg, småväg, grusväg,
+brukningsväg, gårdsväg) och vatten (å, bäck, dike som linjer, sjö och damm som
+ytor). Allt går att ändra i efterhand: dra styrpunkterna, lägg till punkter med de
+små mittpunkterna, ta bort med högerklick, dela en väg vid en punkt. Per väg väljs
+ytskikt, bredd, kurvor (raka till mjuka), vägren (grus eller gräs), diken (bredd och
+djup) och vägbank, där bygget jämnar ut terrängen längs vägen med en slänt ut mot
+den verkliga terrängen. Vägarnas ändar fäster mot andra vägar inom 3 m. Åar och
+bäckar får egen bredd och eget djup, sjöar och dammar eget djup. Vägarna och vattnet
+från datan visas efter första bygget (`build/<namn>/vagar.json` och `vatten.json`):
+klicka på en för att **ta över** den som en ritad kopia att ändra, eller ta bort den
+helt. Tar du bort kopian kommer originalet tillbaka. Läget **Träd**
 sätter ut träd av vald art och storlek. Ritningarna sparas i
 `maps/<namn>/ritningar.json` och läggs ovanpå datan av `build_map.py`
 (se `scripts/drawings.py`).

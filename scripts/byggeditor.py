@@ -114,6 +114,30 @@ def prepare(project, world, out):
             "buildings": blds, "backgrounds": backgrounds, "catalog": catalog}, overview
 
 
+def _rings(geom, simplify=0.3):
+    """Polygonerna i en geometri som [[x, y], ...] utan sista (upprepade) punkten."""
+    polys = [geom] if geom.geom_type == "Polygon" else [g for g in getattr(geom, "geoms", []) if g.geom_type == "Polygon"]
+    return [[[round(x, 1), round(y, 1)] for x, y in p.simplify(simplify).exterior.coords][:-1]
+            for p in polys if not p.is_empty and p.area > 1]
+
+
+def geom_op(req):
+    """Geometri åt editorn (pensel och lasso), med shapely så att editorn och bygget räknar lika.
+    op "stroke": ett penseldrag (linje + radie) som yta, sammanslagen med eller bortdragen från
+    "with" (lista med polygoner). Svarar med polygonerna."""
+    from shapely.geometry import LineString, Point, Polygon
+    from shapely.ops import unary_union
+    if req.get("op") != "stroke":
+        raise ValueError("okänd op")
+    pts, r = req["points"], float(req["radius"])
+    if not 0.5 <= r <= 100:
+        raise ValueError("radien ska vara 0,5–100 m")
+    stroke = Point(pts[0]).buffer(r) if len(pts) == 1 else LineString(pts).buffer(r)
+    base = unary_union([Polygon(p).buffer(0) for p in req.get("with", []) if len(p) >= 3])
+    out = base.difference(stroke) if req.get("erase") else base.union(stroke)
+    return {"polygons": _rings(out, float(req.get("simplify", 0.3)))}
+
+
 def main():
     parser = argparse.ArgumentParser()
     add_map_argument(parser)
@@ -135,6 +159,7 @@ def main():
     vehicle_edits = project.dir / "fordon_andringar.json"  # Maskiner-läget (se fordon.py)
     vehicle_catalog = ROOT / "build" / "fordon_katalog"   # fordon_katalog.py
     import fordon
+    import drawings as drawn
 
     def vehicles():
         """Startgårdens maskiner, ändringarna och katalogen (mått, namn och bild per fil)."""
@@ -159,6 +184,11 @@ def main():
         t = json.loads(path.read_text(encoding="utf-8"))
         return [[round(t_[0] - world.e0, 1), round(t_[1] - world.n0, 1), t_[2] if len(t_) > 2 else ""]
                 for t_ in t["skog"] + t["utanfor"]]
+    def build_json(name):
+        """build/<namn>/<name> från senaste bygget (vagar.json, vatten.json), annars en tom lista."""
+        path = project.build / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
     build = {"running": False, "log": ""}
 
     def run_build():
@@ -196,6 +226,10 @@ def main():
                 return self.send(200, json.dumps({**data, "placed": placed, "doors": doors, "drawings": drawn,
                                                   "treeTypes": tree_types(), "genTrees": generated_trees(),
                                                   "start": chosen, "fields": build_fields(), **vehicles(),
+                                                  "roads": build_json("vagar.json"), "waters": build_json("vatten.json"),
+                                                  "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,
+                                                  "waterAreas": drawn.WATER_AREAS,
+                                                  "roadStyle": {k: v for k, v in bm.ROAD_STYLE.items()},
                                                   "farmSize": obj.FARM_SIZE}).encode())
             if path == "/api/build":
                 return self.send(200, json.dumps(build).encode())
@@ -232,6 +266,11 @@ def main():
                 DOORS.write_text(json.dumps(json.loads(body or b"{}"), indent=1, ensure_ascii=False, sort_keys=True)
                                  + "\n", encoding="utf-8")
                 return self.send(200, b'{"ok": true}')
+            if self.path == "/api/geom":
+                try:
+                    return self.send(200, json.dumps(geom_op(json.loads(body or b"{}"))).encode())
+                except (ValueError, KeyError, TypeError) as e:
+                    return self.send(400, json.dumps({"error": str(e)}).encode())
             if self.path == "/api/build" and not build["running"]:
                 build.update(running=True, log="")       # innan tråden startar, så att webbsidan ser bygget direkt
                 threading.Thread(target=run_build, daemon=True).start()

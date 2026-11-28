@@ -19,7 +19,7 @@
   button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
   button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
   button.on { outline: 2px solid var(--sel); }
-  .tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-bottom: 8px; }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; }
   .tabs button.on { background: var(--accent); color: #fff; outline: none; }
   select, input[type=number] { padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
   input[type=search] { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
@@ -41,7 +41,7 @@
 let D, placed = [], drawings = [], mode = 'bygg';
 let selFoot = null, selPlace = null, query = '', hideSmall = true, onlyOpen = false, modFilter = '';
 let tool = null, current = null, selDraw = null;            // Måla mark: verktyg, pågående ritning, vald ritning
-let areaType = 'gräs', roadType = 'grusväg', roadWidth = 4, treeType = null;
+let areaType = 'gräs', treeType = null;
 let start = {gard: null, falt: []};   // Start-läget: gårdens mitt, bredd, längd, vridning, byggnader och en punkt per startfält
 let freeItem = null;
 let dragEnded = 0;
@@ -59,7 +59,7 @@ const ROAD_TYPES = {'grusväg': '#e6d3a1', 'asfaltväg': '#30353a'};
 const map = L.map('map', {crs: L.CRS.Simple, minZoom: -4, maxZoom: 4, zoomSnap: 0.25});
 const genLayer = L.layerGroup().addTo(map), footLayer = L.layerGroup().addTo(map), drawLayer = L.layerGroup().addTo(map);
 const placeLayer = L.layerGroup().addTo(map), treeLayer = L.layerGroup().addTo(map), editLayer = L.layerGroup().addTo(map);
-const startLayer = L.layerGroup().addTo(map), vehLayer = L.layerGroup().addTo(map);
+const startLayer = L.layerGroup().addTo(map), vehLayer = L.layerGroup().addTo(map), netLayer = L.layerGroup().addTo(map);
 const canvas = L.canvas({padding: 0.5});
 const side = document.getElementById('side');
 const ll = (x, y) => [y, x];   // meter österut/norrut -> Leaflet
@@ -192,12 +192,13 @@ function nudge(dx, dy) {
 function removePlace() { if (!selPlace) return; placed = placed.filter(p => p !== selPlace); selPlace = null; save(); draw(); panel(); }
 
 // --- Ritningar och träd -------------------------------------------------------------------------
-function colorOf(d) { return d.kind === 'väg' ? ROAD_TYPES[d.type] : AREA_TYPES[d.type] || '#fff'; }
+function colorOf(d) { return AREA_TYPES[d.type] || '#fff'; }
 function startTool(t) { tool = t; current = null; selDraw = null; draw(); panel(); }
 function finishDrawing() {
   if (!current) return;
   const pts = current.points.filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) > 0.5);
-  if ((current.kind === 'yta' && pts.length >= 3) || (current.kind === 'väg' && pts.length >= 2)) {
+  const need = current.kind === 'yta' || (current.kind === 'vatten' && !isWaterLine(current)) ? 3 : 2;
+  if (pts.length >= need) {
     current.points = pts; drawings.push(current); selDraw = current; saveDrawings();
   }
   current = null; draw(); panel();
@@ -412,10 +413,276 @@ function drawStart() {
   }
 }
 
+// --- Vägar och vatten -----------------------------------------------------------------------------
+// Ritade vägar och vatten (kind "väg" och "vatten" i ritningar.json, se scripts/drawings.py) och
+// vägarna och vattnet från senaste bygget (D.roads, D.waters). En väg eller ett vattendrag från
+// datan "tas över" som en ritad kopia med "ersatter" = dess id, och bygget tar då bort originalet.
+// Bredder ritas i meter: Leaflets linjebredd är i pixlar, så den räknas om vid varje zoomning.
+let roadProfile = 'grusväg', waterType = 'bäck', selGen = null, selPt = -1;
+const WATER_COLOR = '#3b8fd9', VERGE_COLORS = {'grus': '#cbb98a', 'gräs': '#7cc46a'};
+const ppm = () => Math.pow(2, map.getZoom());       // pixlar per meter (CRS.Simple: zoom 0 = 1 px/m)
+function curve(points, kurva) {                     // samma kurva som drawings.spline() i bygget
+  const k = Math.max(0, Math.min(1, +kurva || 0)), P = points, n = P.length;
+  if (!k || n < 3) return P.map(p => [p[0], p[1]]);
+  const m = P.map((p, i) => {
+    const a = P[Math.max(i - 1, 0)], b = P[Math.min(i + 1, n - 1)], f = (i === 0 || i === n - 1) ? k : k / 2;
+    return [f * (b[0] - a[0]), f * (b[1] - a[1])];
+  });
+  const out = [[P[0][0], P[0][1]]];
+  for (let i = 0; i < n - 1; i++) {
+    const steps = Math.max(2, Math.ceil(Math.hypot(P[i + 1][0] - P[i][0], P[i + 1][1] - P[i][1]) / 2));
+    for (let j = 1; j <= steps; j++) {
+      const t = j / steps, t2 = t * t, t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1, h10 = t3 - 2 * t2 + t, h01 = -2 * t3 + 3 * t2, h11 = t3 - t2;
+      out.push([0, 1].map(c => h00 * P[i][c] + h10 * m[i][c] + h01 * P[i + 1][c] + h11 * m[i + 1][c]));
+    }
+  }
+  return out;
+}
+function offsetLine(pts, d) {                        // parallell linje d meter till vänster (negativt: höger)
+  return pts.map((p, i) => {
+    const a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, pts.length - 1)];
+    const tx = b[0] - a[0], ty = b[1] - a[1], len = Math.hypot(tx, ty) || 1;
+    return [p[0] - ty / len * d, p[1] + tx / len * d];
+  });
+}
+function isNet(d) { return d.kind === 'väg' || d.kind === 'vatten'; }
+function isWaterLine(d) { return d.kind === 'vatten' && D.waterLines[d.type]; }
+function replacedIds() { return new Set(drawings.filter(d => d.ersatter).map(d => d.ersatter)); }
+function genRoadStyle(f) { return D.roadStyle[f.klass] || ['gravel01', 4]; }
+function netLines(exclude) {                         // alla väglinjer som en ny väg kan fästa mot
+  const gone = replacedIds();
+  return D.roads.filter(f => !gone.has(f.id)).map(f => f.points)
+    .concat(drawings.filter(d => d.kind === 'väg' && d !== exclude).map(d => curve(d.points, d.kurva)));
+}
+function snapPoint(p, exclude, reach = 3) {          // närmaste punkt på en annan väg inom reach meter
+  let best = null, bd = reach;
+  for (const line of netLines(exclude)) for (let i = 0; i < line.length - 1; i++) {
+    const [ax, ay] = line[i], [bx, by] = line[i + 1], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((p[0] - ax) * dx + (p[1] - ay) * dy) / l2)), q = [ax + t * dx, ay + t * dy];
+    const dist = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    if (dist < bd) { bd = dist; best = [Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10]; }
+  }
+  return best || p;
+}
+function newRoad() {
+  const [type, width] = D.profiles[roadProfile];
+  return {kind: 'väg', profil: roadProfile, type, width, kurva: 0.5, vagren: {bredd: 0, typ: 'gräs'}, points: []};
+}
+function newWater() {
+  const line = D.waterLines[waterType];
+  return line ? {kind: 'vatten', type: waterType, bredd: line[0], djup: line[1], kurva: 0.5, points: []}
+              : {kind: 'vatten', type: waterType, djup: D.waterAreas[waterType], points: []};
+}
+function adopt(g) {                                  // ta över en väg eller ett vatten från datan
+  let d;
+  if (g.kind === 'väg') {
+    const [layer, width] = genRoadStyle(g.f);
+    d = {kind: 'väg', profil: '', type: layer === 'asphalt01' ? 'asfaltväg' : 'grusväg', width, kurva: 0,
+         vagren: {bredd: 0, typ: 'gräs'}, points: g.f.points.map(p => [...p]), ersatter: g.f.id};
+  } else if (g.f.linje) {
+    d = {kind: 'vatten', type: 'bäck', bredd: D.waterLines['bäck'][0], djup: D.waterLines['bäck'][1], kurva: 0,
+         points: g.f.points.map(p => [...p]), ersatter: g.f.id};
+  } else {
+    d = {kind: 'vatten', type: 'sjö', djup: D.waterAreas['sjö'], points: g.f.points.map(p => [...p]), ersatter: g.f.id};
+  }
+  drawings.push(d); selDraw = d; selGen = null; selPt = -1; saveDrawings(); draw(); panel();
+}
+function removeGen(g) {                              // ta bort en väg eller ett vatten från datan helt
+  drawings.push({kind: 'bort', ersatter: g.f.id, vad: g.kind === 'väg' ? g.f.klass : (g.f.linje ? 'vattendrag' : 'vattenyta')});
+  selGen = null; saveDrawings(); draw(); panel();
+}
+function splitAt(d, i) {                             // dela en ritad väg eller ett vattendrag vid styrpunkt i
+  if (!d || i <= 0 || i >= d.points.length - 1) return;
+  const rest = JSON.parse(JSON.stringify(d));
+  delete rest.ersatter;
+  rest.points = d.points.slice(i); d.points = d.points.slice(0, i + 1);
+  drawings.splice(drawings.indexOf(d) + 1, 0, rest);
+  selPt = -1; saveDrawings(); draw(); panel();
+}
+function drawNet() {
+  netLayer.clearLayers();
+  const s = ppm(), on = mode === 'vag', gone = replacedIds();
+  const px = m => Math.max(2, m * s);
+  const pick = (e, g) => { L.DomEvent.stop(e); if (tool) { map.fire('click', {latlng: e.latlng}); return; }
+                           selGen = g; selDraw = null; selPt = -1; draw(); panel(); };
+  for (const f of D.waters) {                        // vattnet från datan
+    if (gone.has(f.id)) continue;
+    const sel = selGen && selGen.f === f;
+    const opts = {renderer: canvas, color: sel ? '#ffd400' : WATER_COLOR, interactive: on, opacity: 0.7};
+    const shape = f.linje ? L.polyline(f.points.map(p => ll(...p)), {...opts, weight: sel ? px(2.4) + 3 : px(2.4)})
+                          : L.polygon(f.points.map(p => ll(...p)), {...opts, weight: sel ? 3 : 1, fillOpacity: 0.3});
+    shape.bindTooltip(`${f.klass} (från datan)`, {sticky: true}).addTo(netLayer).on('click', e => pick(e, {kind: 'vatten', f}));
+  }
+  for (const f of D.roads) {                         // vägarna från datan
+    if (gone.has(f.id)) continue;
+    const [layer, width] = genRoadStyle(f), sel = selGen && selGen.f === f;
+    L.polyline(f.points.map(p => ll(...p)), {renderer: canvas, color: sel ? '#ffd400' : layer === 'asphalt01' ? '#5b6168' : '#d9c48f',
+      weight: px(width) + (sel ? 3 : 0), opacity: on ? 0.8 : 0.45, interactive: on})
+      .bindTooltip(`${f.klass}, ${width} m (från datan)`, {sticky: true}).addTo(netLayer).on('click', e => pick(e, {kind: 'väg', f}));
+  }
+  for (const d of drawings) {                        // ritade vägar och vatten
+    if (!isNet(d)) continue;
+    const sel = d === selDraw, pts = curve(d.points, d.kurva), lls = pts.map(p => ll(...p));
+    const click = e => { L.DomEvent.stop(e); if (tool) { map.fire('click', {latlng: e.latlng}); return; }
+                         selDraw = d; selGen = null; selPt = -1; draw(); panel(); };
+    const SEL = '#ffd400';                           // vald: gul kant under, så att färgerna syns
+    if (d.kind === 'väg') {
+      const w = +d.width || 4, v = +((d.vagren || {}).bredd) || 0;
+      if (sel) L.polyline(lls, {color: SEL, weight: px(w + 2 * v) + 8, opacity: 0.9, interactive: false}).addTo(netLayer);
+      if (d.dike) for (const side of [1, -1]) {
+        const off = side * (w / 2 + v + (+d.dike.bredd || 1.5) / 2);
+        L.polyline(offsetLine(pts, off).map(p => ll(...p)), {color: WATER_COLOR, weight: Math.max(1, (+d.dike.bredd || 1.5) * s),
+          opacity: 0.45, dashArray: '6 4', interactive: false}).addTo(netLayer);
+      }
+      if (v > 0) L.polyline(lls, {color: VERGE_COLORS[d.vagren.typ] || VERGE_COLORS['grus'], weight: px(w + 2 * v), opacity: 0.9,
+        interactive: false}).addTo(netLayer);
+      L.polyline(lls, {color: ROAD_TYPES[d.type], weight: px(w), opacity: 0.95, interactive: on})
+        .bindTooltip(`${d.profil || d.type}, ${w} m${d.vagbank ? ', vägbank' : ''}${d.dike ? ', diken' : ''}${d.ersatter ? ' (övertagen)' : ''}`, {sticky: true})
+        .addTo(netLayer).on('click', click);
+    } else if (isWaterLine(d)) {
+      if (sel) L.polyline(lls, {color: SEL, weight: px(+d.bredd || 2.4) + 8, opacity: 0.9, interactive: false}).addTo(netLayer);
+      L.polyline(lls, {color: WATER_COLOR, weight: px(+d.bredd || 2.4), opacity: 0.9, interactive: on})
+        .bindTooltip(`${d.type}, ${d.bredd} m bred, ${d.djup} m djup${d.ersatter ? ' (övertagen)' : ''}`, {sticky: true})
+        .addTo(netLayer).on('click', click);
+    } else {
+      L.polygon(lls, {color: sel ? SEL : WATER_COLOR, weight: sel ? 4 : 1.5, fillColor: WATER_COLOR, fillOpacity: 0.45, interactive: on})
+        .bindTooltip(`${d.type}, ${d.djup} m djup${d.ersatter ? ' (övertagen)' : ''}`, {sticky: true}).addTo(netLayer).on('click', click);
+    }
+  }
+  if (on && selDraw && isNet(selDraw)) {             // styrpunkter: dra, högerklick eller Alt+klick tar bort, mittpunkter lägger till
+    const d = selDraw, closed = d.kind === 'vatten' && !isWaterLine(d), line = d.kind === 'väg' || isWaterLine(d);
+    d.points.forEach((p, i) => {
+      L.circleMarker(ll(...p), {radius: i === selPt ? 8 : 6, color: '#1d6fd6', fillColor: i === selPt ? '#1d6fd6' : '#fff',
+        fillOpacity: 1, weight: 2}).addTo(editLayer)
+        .on('mousedown', e => {
+          L.DomEvent.stop(e);
+          if (e.originalEvent.altKey || e.originalEvent.button === 2) return;
+          selPt = i;
+          dragHandle(e.latlng, ln => { d.points[i] = xy(ln); draw(); }, () => {
+            if (line && (i === 0 || i === d.points.length - 1) && d.kind === 'väg') d.points[i] = snapPoint(d.points[i], d);
+            saveDrawings(); draw(); panel();
+          });
+        })
+        .on('click', e => { L.DomEvent.stop(e); if (e.originalEvent.altKey) removePoint(d, i); })
+        .on('contextmenu', e => { L.DomEvent.stop(e); removePoint(d, i); });
+    });
+    const n = d.points.length;
+    for (let i = 0; i < (closed ? n : n - 1); i++) {
+      const a = d.points[i], b = d.points[(i + 1) % n], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      L.circleMarker(ll(...mid), {radius: 4, color: '#1d6fd6', fillColor: '#1d6fd6', fillOpacity: 0.5, weight: 1}).addTo(editLayer)
+        .bindTooltip('Dra för att lägga till en punkt', {direction: 'top'})
+        .on('mousedown', e => {
+          L.DomEvent.stop(e);
+          d.points.splice(i + 1, 0, mid); selPt = i + 1;
+          dragHandle(e.latlng, ln => { d.points[i + 1] = xy(ln); draw(); }, () => { saveDrawings(); draw(); panel(); });
+        })
+        .on('click', L.DomEvent.stop);
+    }
+  }
+}
+function removePoint(d, i) {
+  const min = d.kind === 'vatten' && !isWaterLine(d) ? 3 : 2;
+  if (d.points.length <= min) return;
+  d.points.splice(i, 1); selPt = -1; saveDrawings(); draw(); panel();
+}
+function numInput(id, val, min, max, step, w = 58) {
+  return `<input type="number" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}" style="width:${w}px">`;
+}
+function panelVag() {
+  const nr = drawings.filter(d => d.kind === 'väg').length, nw = drawings.filter(d => d.kind === 'vatten').length;
+  const no = drawings.filter(d => d.ersatter && d.kind !== 'bort').length, nb = drawings.filter(d => d.kind === 'bort').length;
+  let h = `<h2>Ny väg</h2><div class="row"><select id="np">${Object.entries(D.profiles).map(([k, [t, w]]) =>
+      `<option value="${k}" ${k === roadProfile ? 'selected' : ''}>${k} (${t === 'asfaltväg' ? 'asfalt' : 'grus'}, ${w} m)</option>`).join('')}</select>
+    <button id="nv" class="${tool === 'väg' ? 'on' : ''}">Rita väg</button></div>
+    <h2>Nytt vatten</h2><div class="row"><select id="nwt">${Object.keys(D.waterLines).concat(Object.keys(D.waterAreas)).map(k =>
+      `<option ${k === waterType ? 'selected' : ''}>${k}</option>`).join('')}</select>
+    <button id="nw" class="${tool === 'vatten' ? 'on' : ''}">Rita ${D.waterLines[waterType] ? 'linje' : 'yta'}</button></div>
+    <p class="muted">Klicka punkt för punkt, dubbelklicka eller tryck <kbd>Enter</kbd> för att avsluta. Vägarnas ändar fäster
+    mot andra vägar inom 3 m. Klicka på en väg eller ett vatten från datan för att ta över det och ändra det.</p>
+    <p class="muted">${nr} ritade vägar, ${nw} ritade vatten, ${no} övertagna från datan, ${nb} borttagna från datan.
+    ${D.roads.length || D.waters.length ? '' : '<b>Bygg kartan en gång</b> så visas vägarna och vattnet från datan.'}</p>`;
+  if (selGen) {
+    const f = selGen.f, road = selGen.kind === 'väg';
+    h += `<h2>${road ? 'Väg' : f.linje ? 'Vattendrag' : 'Vattenyta'} från datan</h2>
+      <div>${esc(f.klass)}${road ? `, ${genRoadStyle(f)[1]} m` : ''}</div>
+      <div class="row"><button id="ad" class="primary">Ta över och ändra</button><button id="rmg">Ta bort helt</button></div>
+      <p class="muted">När du tar över blir den en ritad ${road ? 'väg' : 'linje eller yta'} med samma form, och bygget använder
+      den i stället för originalet. Tar du bort kopian kommer originalet tillbaka.</p>`;
+  }
+  const d = selDraw && isNet(selDraw) ? selDraw : null;
+  if (d && d.kind === 'väg') {
+    const v = d.vagren || {bredd: 0, typ: 'gräs'};
+    h += `<h2>Vald väg${d.ersatter ? ' (övertagen)' : ''}</h2>
+      <div class="row">profil <select id="vp"><option value="">egen</option>${Object.keys(D.profiles).map(k =>
+        `<option ${k === d.profil ? 'selected' : ''}>${k}</option>`).join('')}</select></div>
+      <div class="row">ytskikt <select id="vt">${Object.keys(ROAD_TYPES).map(t => `<option ${t === d.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        bredd ${numInput('vw', d.width, 2, 15, 0.5)} m</div>
+      <div class="row">kurvor <input type="range" id="vk" min="0" max="100" value="${Math.round((+d.kurva || 0) * 100)}" style="width:140px">
+        <span class="muted">${(+d.kurva || 0) ? 'mjuka' : 'raka'}</span></div>
+      <div class="row">vägren ${numInput('vvb', v.bredd, 0, 5, 0.5)} m <select id="vvt">${Object.keys(VERGE_COLORS).map(t =>
+        `<option ${t === v.typ ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="row"><label><input type="checkbox" id="vdk" ${d.dike ? 'checked' : ''}> diken</label>
+        ${d.dike ? `bredd ${numInput('vdb', d.dike.bredd, 0.5, 6, 0.5, 50)} djup ${numInput('vdd', d.dike.djup, 0.1, 3, 0.1, 50)} m` : ''}</div>
+      <div class="row"><label><input type="checkbox" id="vbk" ${d.vagbank ? 'checked' : ''}> vägbank</label>
+        ${d.vagbank ? `utjämning ${numInput('vbu', d.vagbank.utjamning, 2, 200, 2, 54)} slänt ${numInput('vbs', d.vagbank.slant, 1, 30, 1, 46)} m` : ''}</div>
+      <p class="muted">Vägbanken jämnar ut terrängen längs vägen: höjden i mitten utjämnas över så många meter och möter
+      terrängen så långt ut. Diken grävs utanför vägrenen.</p>`;
+  } else if (d && isWaterLine(d)) {
+    h += `<h2>Valt vattendrag${d.ersatter ? ' (övertaget)' : ''}</h2>
+      <div class="row"><select id="wt">${Object.keys(D.waterLines).map(t => `<option ${t === d.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        bredd ${numInput('wb', d.bredd, 0.5, 30, 0.5)} djup ${numInput('wd', d.djup, 0.1, 5, 0.1)} m</div>
+      <div class="row">kurvor <input type="range" id="wk" min="0" max="100" value="${Math.round((+d.kurva || 0) * 100)}" style="width:140px"></div>`;
+  } else if (d) {
+    h += `<h2>Vald ${d.type}${d.ersatter ? ' (övertagen)' : ''}</h2>
+      <div class="row"><select id="wt">${Object.keys(D.waterAreas).map(t => `<option ${t === d.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        djup ${numInput('wd', d.djup, 0.3, 10, 0.1)} m</div>`;
+  }
+  if (d) {
+    const canSplit = (d.kind === 'väg' || isWaterLine(d)) && selPt > 0 && selPt < d.points.length - 1;
+    h += `<div class="row">${canSplit ? '<button id="vsp">Dela vid vald punkt</button>' : ''}
+      <button id="dd">${d.ersatter ? 'Ta bort ändringen (originalet tillbaka)' : 'Ta bort'}</button></div>
+      <p class="muted">Dra de stora punkterna, dra en liten punkt för att lägga till en ny, högerklicka (eller
+      <kbd>Alt</kbd>+klicka) för att ta bort en punkt. Klicka på en punkt för att välja den, för att dela där.</p>`;
+  }
+  return h;
+}
+function bindVag(on) {
+  const d = selDraw;
+  const set = (fn, live) => e => { fn(e.target); if (!live) saveDrawings(); draw(); if (!live) panel(); };
+  on('np', 'onchange', e => { roadProfile = e.target.value; });
+  on('nv', 'onclick', () => { map.doubleClickZoom.disable(); startTool(tool === 'väg' ? null : 'väg'); });
+  on('nwt', 'onchange', e => { waterType = e.target.value; panel(); });
+  on('nw', 'onclick', () => { map.doubleClickZoom.disable(); startTool(tool === 'vatten' ? null : 'vatten'); });
+  on('ad', 'onclick', () => adopt(selGen));
+  on('rmg', 'onclick', () => removeGen(selGen));
+  on('vsp', 'onclick', () => splitAt(d, selPt));
+  if (!d) return;
+  on('vp', 'onchange', set(t => { d.profil = t.value; if (t.value) [d.type, d.width] = D.profiles[t.value]; }));
+  on('vt', 'onchange', set(t => { d.type = t.value; d.profil = ''; }));
+  on('vw', 'onchange', set(t => { d.width = parseFloat(t.value) || d.width; d.profil = ''; }));
+  for (const id of ['vk', 'wk']) {
+    on(id, 'oninput', set(t => { d.kurva = t.value / 100; }, true));
+    on(id, 'onchange', set(t => { d.kurva = t.value / 100; }));
+  }
+  on('vvb', 'onchange', set(t => { d.vagren = {...(d.vagren || {typ: 'gräs'}), bredd: Math.max(0, parseFloat(t.value) || 0)}; }));
+  on('vvt', 'onchange', set(t => { d.vagren = {...(d.vagren || {bredd: 1}), typ: t.value}; }));
+  on('vdk', 'onchange', set(t => { if (t.checked) d.dike = {bredd: 1.5, djup: 0.5}; else delete d.dike; }));
+  on('vdb', 'onchange', set(t => { d.dike.bredd = parseFloat(t.value) || 1.5; }));
+  on('vdd', 'onchange', set(t => { d.dike.djup = parseFloat(t.value) || 0.5; }));
+  on('vbk', 'onchange', set(t => { if (t.checked) d.vagbank = {utjamning: 30, slant: 6}; else delete d.vagbank; }));
+  on('vbu', 'onchange', set(t => { d.vagbank.utjamning = parseFloat(t.value) || 30; }));
+  on('vbs', 'onchange', set(t => { d.vagbank.slant = parseFloat(t.value) || 6; }));
+  on('wt', 'onchange', set(t => { d.type = t.value; }));
+  on('wb', 'onchange', set(t => { d.bredd = parseFloat(t.value) || d.bredd; }));
+  on('wd', 'onchange', set(t => { d.djup = parseFloat(t.value) || d.djup; }));
+}
+
 // --- Rita kartan --------------------------------------------------------------------------------
 function draw() {
   drawStart();
   footLayer.clearLayers(); placeLayer.clearLayers(); drawLayer.clearLayers(); treeLayer.clearLayers(); editLayer.clearLayers();
+  drawNet();
   const done = new Set(placed.map(p => p.ref));
   for (const b of D.buildings) {
     if (hideSmall && b.area < 30) continue;
@@ -426,7 +693,7 @@ function draw() {
     poly.on('click', e => { L.DomEvent.stop(e); selFoot = b; selPlace = placed.find(p => p.ref === b.id) || null; draw(); panel(); });
   }
   for (const d of drawings) {
-    if (d.kind === 'träd') continue;
+    if (d.kind !== 'yta') continue;
     const isSel = d === selDraw, c = colorOf(d), dash = (d.type === 'sudda vägar' || d.type === 'inga träd') ? '6 4' : null;
     const opts = {color: isSel ? '#1d6fd6' : c, weight: isSel ? 3 : 2, dashArray: dash, interactive: mode === 'mala'};
     const shape = d.kind === 'yta'
@@ -439,7 +706,7 @@ function draw() {
       selDraw = d; draw(); panel();
     });
   }
-  if (selDraw && selDraw.kind !== 'träd' && mode === 'mala') {     // flyttbara hörn
+  if (selDraw && selDraw.kind === 'yta' && mode === 'mala') {     // flyttbara hörn
     selDraw.points.forEach((p, i) => {
       L.circleMarker(ll(...p), {radius: 6, color: '#1d6fd6', fillColor: '#fff', fillOpacity: 1, weight: 2}).addTo(editLayer)
         .on('mousedown', e => { L.DomEvent.stop(e); dragHandle(e.latlng, ln => { selDraw.points[i] = xy(ln); draw(); }, () => { saveDrawings(); }); })
@@ -447,10 +714,10 @@ function draw() {
     });
   }
   if (current) {
-    const pts = current.points.map(p => ll(...p));
-    (current.kind === 'yta' ? L.polygon(pts, {color: '#1d6fd6', dashArray: '4 4', fillOpacity: 0.15, interactive: false})
+    const pts = (current.kind === 'yta' ? current.points : curve(current.points, current.kurva)).map(p => ll(...p));
+    (current.kind === 'yta' || (current.kind === 'vatten' && !isWaterLine(current)) ? L.polygon(pts, {color: '#1d6fd6', dashArray: '4 4', fillOpacity: 0.15, interactive: false})
                             : L.polyline(pts, {color: '#1d6fd6', dashArray: '4 4', interactive: false})).addTo(editLayer);
-    pts.forEach(p => L.circleMarker(p, {radius: 4, color: '#1d6fd6', interactive: false}).addTo(editLayer));
+    current.points.forEach(p => L.circleMarker(ll(...p), {radius: 4, color: '#1d6fd6', interactive: false}).addTo(editLayer));
   }
   for (const d of drawings) {
     if (d.kind !== 'träd') continue;
@@ -522,8 +789,8 @@ function drawGenerated() {     // träden från senaste bygget: barrträd mörkg
 function drawStats() {
   const el = document.getElementById('stats');
   if (!el) return;
-  const nt = drawings.filter(d => d.kind === 'träd').length;
-  el.textContent = `${placed.length} byggnader, ${drawings.length - nt} ritade ytor och vägar, ${nt} utsatta träd`;
+  const n = k => drawings.filter(d => d.kind === k).length;
+  el.textContent = `${placed.length} byggnader, ${n('yta')} ytor, ${n('väg')} vägar, ${n('vatten')} vatten, ${n('träd')} utsatta träd`;
 }
 
 // --- Sidopanelen --------------------------------------------------------------------------------
@@ -593,21 +860,12 @@ function panelMala() {
       `<option ${t === areaType ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <button id="ta" class="${tool === 'yta' ? 'on' : ''}">Rita yta</button></div>
     <div class="muted"><span class="sw" style="background:${AREA_TYPES[areaType]}"></span>${AREA_HELP[areaType]}</div>
-    <h2>Rita väg</h2><div class="row"><select id="rt">${Object.keys(ROAD_TYPES).map(t =>
-      `<option ${t === roadType ? 'selected' : ''}>${t}</option>`).join('')}</select>
-    bredd <input type="number" id="rw" min="2" max="15" step="0.5" value="${roadWidth}" style="width:60px"> m
-    <button id="tv" class="${tool === 'väg' ? 'on' : ''}">Rita väg</button></div>
-    <p class="muted">Klicka punkt för punkt i kartan. Dubbelklicka eller tryck <kbd>Enter</kbd> för att avsluta,
+    <p class="muted">Vägar, åar och sjöar ritas under <b>Vägar &amp; vatten</b>. Klicka punkt för punkt i kartan. Dubbelklicka eller tryck <kbd>Enter</kbd> för att avsluta,
     <kbd>Backspace</kbd> tar bort senaste punkten, <kbd>Esc</kbd> avbryter. Ytor tar över det som fanns där,
     i den ordning de ritas.</p>`;
-  if (selDraw && selDraw.kind !== 'träd') {
-    h += `<h2>Vald ${selDraw.kind}</h2><div class="row">`;
-    if (selDraw.kind === 'yta') {
-      h += `<select id="st">${Object.keys(AREA_TYPES).map(t => `<option ${t === selDraw.type ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
-    } else {
-      h += `<select id="st">${Object.keys(ROAD_TYPES).map(t => `<option ${t === selDraw.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
-        bredd <input type="number" id="sw" min="2" max="15" step="0.5" value="${selDraw.width}" style="width:60px"> m`;
-    }
+  if (selDraw && selDraw.kind === 'yta') {
+    h += `<h2>Vald yta</h2><div class="row">`;
+    h += `<select id="st">${Object.keys(AREA_TYPES).map(t => `<option ${t === selDraw.type ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
     h += `<button id="dd">Ta bort</button></div><p class="muted">Dra i de blå hörnen för att ändra formen.</p>`;
   }
   return h;
@@ -666,17 +924,18 @@ function panelStart() {
 function panel() {
   let h = `<div class="tabs"><button data-m="bygg" class="${mode === 'bygg' ? 'on' : ''}">Byggnader</button>
     <button data-m="mala" class="${mode === 'mala' ? 'on' : ''}">Måla mark</button>
+    <button data-m="vag" class="${mode === 'vag' ? 'on' : ''}">Vägar &amp; vatten</button>
     <button data-m="trad" class="${mode === 'trad' ? 'on' : ''}">Träd</button>
     <button data-m="start" class="${mode === 'start' ? 'on' : ''}">Start</button>
     <button data-m="fordon" class="${mode === 'fordon' ? 'on' : ''}">Maskiner</button></div>
     <div id="stats" class="stats"></div><div id="history"></div>`;
-  h += mode === 'bygg' ? panelBygg() : mode === 'mala' ? panelMala() : mode === 'trad' ? panelTrad() : mode === 'start' ? panelStart() : panelFordon();
+  h += mode === 'bygg' ? panelBygg() : mode === 'mala' ? panelMala() : mode === 'vag' ? panelVag() : mode === 'trad' ? panelTrad() : mode === 'start' ? panelStart() : panelFordon();
   h += `<h2>Bygg</h2><div class="row"><button class="primary" id="build" ${building ? 'disabled' : ''}>
       ${building ? 'Bygger …' : 'Bygg kartan'}</button></div><pre id="log" ${buildLog ? '' : 'hidden'}>${esc(buildLog)}</pre>`;
   side.innerHTML = h; drawStats(); showHistory();
   const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
   side.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
-    mode = b.dataset.m; tool = null; current = null; selDraw = null; selFoot = null; selPlace = null;
+    mode = b.dataset.m; tool = null; current = null; selDraw = null; selFoot = null; selPlace = null; selGen = null; selPt = -1;
     map.doubleClickZoom.enable(); draw(); drawGenerated(); drawVehicles(); panel();
   });
   // Byggnader
@@ -696,13 +955,11 @@ function panel() {
   bindList();
   // Måla mark
   on('at', 'onchange', e => { areaType = e.target.value; panel(); });
-  on('rt', 'onchange', e => { roadType = e.target.value; });
-  on('rw', 'onchange', e => { roadWidth = parseFloat(e.target.value) || 4; });
   on('ta', 'onclick', () => { map.doubleClickZoom.disable(); startTool('yta'); });
-  on('tv', 'onclick', () => { map.doubleClickZoom.disable(); startTool('väg'); });
   on('st', 'onchange', e => { selDraw.type = e.target.value; saveDrawings(); draw(); });
-  on('sw', 'onchange', e => { selDraw.width = parseFloat(e.target.value) || selDraw.width; saveDrawings(); draw(); });
   on('dd', 'onclick', removeDraw);
+  // Vägar och vatten
+  if (mode === 'vag') bindVag(on);
   // Träd
   on('tt', 'onchange', e => { treeType = e.target.value; });
   on('tp', 'onclick', () => startTool(tool === 'träd' ? null : 'träd'));
@@ -796,17 +1053,20 @@ map.on('click', e => {
   if (mode === 'start' && tool === 'gard') {
     start.gard = xy(e.latlng).map(Math.round); tool = null; saveStart(); draw(); panel(); return;
   }
-  if (mode === 'mala' && (tool === 'yta' || tool === 'väg')) {
-    if (!current) current = tool === 'yta' ? {kind: 'yta', type: areaType, points: []}
-                                           : {kind: 'väg', type: roadType, width: roadWidth, points: []};
+  if (mode === 'mala' && tool === 'yta') {
+    if (!current) current = {kind: 'yta', type: areaType, points: []};
     current.points.push(xy(e.latlng)); draw(); return;
+  }
+  if (mode === 'vag' && (tool === 'väg' || tool === 'vatten')) {
+    if (!current) current = tool === 'väg' ? newRoad() : newWater();
+    current.points.push(tool === 'väg' ? snapPoint(xy(e.latlng), null) : xy(e.latlng)); draw(); return;
   }
   if (mode === 'trad' && tool === 'träd' && treeType) {
     const t = D.treeTypes.find(t => t.stage === treeType);
     const d = {kind: 'träd', type: t.stage, art: t.art, points: [xy(e.latlng)]};
     drawings.push(d); selDraw = d; saveDrawings(); draw(); panel(); return;
   }
-  selFoot = selPlace = selDraw = null;
+  selFoot = selPlace = selDraw = selGen = null; selPt = -1;
   if (selVeh) { selVeh = null; drawVehicles(); }
   draw(); panel();
 });
@@ -839,7 +1099,7 @@ document.addEventListener('keydown', e => {
   else if (mode === 'fordon' && (k === 'q' || k === 'Q')) rotateVeh(big ? -15 : -1);
   else if (mode === 'fordon' && (k === 'e' || k === 'E')) rotateVeh(big ? 15 : 1);
   else if (mode === 'start' && (k === 'e' || k === 'E')) rotateFarm(big ? 15 : 1);
-  else if (k === 'Escape') { selFoot = selPlace = selDraw = selVeh = newVeh = null; tool = null; draw(); drawVehicles(); panel(); }
+  else if (k === 'Escape') { selFoot = selPlace = selDraw = selVeh = newVeh = selGen = null; tool = null; draw(); drawVehicles(); panel(); }
   else return;
   e.preventDefault();
 });
@@ -848,6 +1108,9 @@ fetch('api/data').then(r => r.json()).then(d => {
   D = d; placed = d.placed || []; drawings = d.drawings || []; D.doors = d.doors || {};
   D.genTrees = d.genTrees || []; D.treeTypes = d.treeTypes || []; D.fields = d.fields || []; D.farmSize = d.farmSize || 100;
   D.vehicles = d.vehicles || []; D.vehicleCatalog = d.vehicleCatalog || [];
+  D.roads = d.roads || []; D.waters = d.waters || []; D.roadStyle = d.roadStyle || {};
+  D.profiles = d.profiles || {'grusväg': ['grusväg', 3.5]}; D.waterLines = d.waterLines || {'bäck': [2.4, 0.7]};
+  D.waterAreas = d.waterAreas || {'damm': 1.5};
   D.vehCat = Object.fromEntries(D.vehicleCatalog.map(c => [c.file.toLowerCase(), c]));
   VE = Object.assign({flytt: {}, bort: [], nya: [], lankar: [], lossa: []}, d.vehicleEdits || {});
   const s0 = d.start || {};
@@ -890,7 +1153,8 @@ fetch('api/data').then(r => r.json()).then(d => {
     };
     ctl.addTo(map);
   }
-  Object.assign(overlays, {'Verkliga byggnader': footLayer, 'Ritade ytor och vägar': drawLayer,
+  map.on('zoomend', drawNet);                       // bredderna i meter följer zoomen
+  Object.assign(overlays, {'Verkliga byggnader': footLayer, 'Ritade ytor': drawLayer, 'Vägar och vatten': netLayer,
     'Placerade byggnader': placeLayer, 'Utsatta träd': treeLayer, 'Träd från senaste bygget': genLayer, 'Maskiner': vehLayer,
     'Fält och startgård': startLayer});
   L.control.layers(bases, overlays, {collapsed: false}).addTo(map);

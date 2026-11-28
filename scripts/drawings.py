@@ -1,22 +1,46 @@
-"""Ritningar från byggeditorn (läget "Måla mark") som build_map.py lägger ovanpå datan.
+"""Ritningar från byggeditorn (lägena "Måla mark", "Vägar & vatten" och "Träd") som build_map.py
+lägger ovanpå datan.
 
-maps/<namn>/ritningar.json: [{"kind": "yta" | "väg", "type": ..., "points": [[x, y], ...], "width": m}]
-med x, y i meter från kartans mitt (x österut, y norrut).
+maps/<namn>/ritningar.json: en lista med objekt, x, y i meter från kartans mitt (x österut, y norrut):
 
-Ytor tar över det som fanns där innan, i den ordning de ritades:
+Ytor ({"kind": "yta", "type": ..., "points": [[x, y], ...]}) tar över det som fanns där innan, i den
+ordning de ritades:
 - gräs, gårdsplan, asfaltyta: marktextur, inga fält, ingen skog och inga träd
 - åker: ett nytt fält (eget markområde), fält och skog som fanns där tas bort
 - skog: skogsmark och träd
 - sudda vägar: vägar inom ytan tas bort (marken under blir gräs)
 - inga träd: de automatiska träden inom ytan tas bort, marken ändras inte
-Vägar: grusväg eller asfaltväg med vald bredd.
-Träd ({"kind": "träd", "type": "oak_stage04", "art": "oak", "points": [[x, y]]}): ett träd av vald art
-och storlek på platsen, oavsett vad som finns där.
+
+Vägar ({"kind": "väg", "type": "grusväg" | "asfaltväg", "width": m, "points": styrpunkter}) med
+valfria fält:
+- "profil": förvalet vägen ritades med (ROAD_PROFILES), bara som etikett
+- "kurva": 0 = raka linjer mellan styrpunkterna, upp till 1 = mjuka kurvor (spline() nedan,
+  samma formel som i byggeditorn)
+- "vagren": {"bredd": m, "typ": "grus" | "gräs"} en remsa på var sida om vägbanan
+- "dike": {"bredd": m, "djup": m} diken på båda sidor, utanför vägrenen
+- "vagbank": {"utjamning": m, "slant": m} terrängen jämnas ut längs vägen (höjden i mitten
+  utjämnad över "utjamning" meter) och möter den verkliga terrängen "slant" meter ut
+- "ersatter": id för en väg från datan (build/<namn>/vagar.json) som ritningen tar över
+
+Vatten ({"kind": "vatten", "type": ..., "points": [...]}):
+- linjer "å", "bäck", "dike" med "bredd" och "djup" (m) och "kurva" som vägarna
+- ytor "sjö", "damm" med "djup" (m från vattenytan till botten)
+- "ersatter": id för ett vattendrag eller en vattenyta från datan (build/<namn>/vatten.json)
+
+Borttaget ({"kind": "bort", "ersatter": id}): en väg eller ett vatten från datan som inte ska vara med.
+
+Träd ({"kind": "träd", "type": "oak_stage04", "art": "oak", "points": [[x, y]]}): ett träd av vald
+art och storlek på platsen, oavsett vad som finns där.
 """
+import hashlib
 import json
 
+import numpy as np
+import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
+
+import water
 
 AREA_LAYER = {"gräs": "grass01", "åker": "mudDark01", "gårdsplan": "gravelSmall01",
               "asfaltyta": "asphalt01", "skog": "forestLeaves01", "sudda vägar": "grass01"}
@@ -25,6 +49,74 @@ CLEARS_ROADS = {"gräs", "åker", "skog", "sudda vägar"}     # ytor som tar bor
 NO_TREES = "inga träd"
 GROUND_TYPES = set(AREA_LAYER)                               # ytor som ändrar marken
 MIN_FIELD_HA = 0.1
+ROAD_PROFILES = {"riksväg": ("asfaltväg", 7.0), "småväg": ("asfaltväg", 5.0), "grusväg": ("grusväg", 3.5),
+                 "brukningsväg": ("grusväg", 3.0), "gårdsväg": ("grusväg", 3.0)}
+VERGE_LAYER = {"grus": "gravel01", "gräs": "grass01"}
+WATER_LINES = {"å": (6.0, 1.2), "bäck": (2.4, 0.7), "dike": (1.5, 0.5)}    # standardbredd och -djup, m
+WATER_AREAS = {"sjö": 2.0, "damm": 1.5}                                    # standarddjup, m
+SPLINE_STEP = 2.0                                                          # m mellan punkterna längs en kurva
+
+
+def spline(points, kurva=0.0, step=SPLINE_STEP):
+    """Kurva genom styrpunkterna (kardinal-spline, Catmull-Rom vid kurva = 1). kurva = 0 ger
+    styrpunkterna som de är. Samma formel som curve() i tools/byggeditor.html."""
+    pts = [tuple(map(float, p)) for p in points]
+    k = max(0.0, min(1.0, float(kurva or 0)))
+    if k == 0 or len(pts) < 3:
+        return pts
+    P = np.array(pts)
+    m = np.zeros_like(P)
+    m[1:-1] = k * (P[2:] - P[:-2]) / 2
+    m[0], m[-1] = k * (P[1] - P[0]), k * (P[-1] - P[-2])
+    out = [pts[0]]
+    for i in range(len(P) - 1):
+        n = max(2, int(np.ceil(np.hypot(*(P[i + 1] - P[i])) / step)))
+        t = np.arange(1, n + 1) / n
+        h00, h10, h01, h11 = 2 * t**3 - 3 * t**2 + 1, t**3 - 2 * t**2 + t, -2 * t**3 + 3 * t**2, t**3 - t**2
+        seg = h00[:, None] * P[i] + h10[:, None] * m[i] + h01[:, None] * P[i + 1] + h11[:, None] * m[i + 1]
+        out += [tuple(q) for q in seg]
+    return out
+
+
+def feature_id(kind, geom):
+    """Stabilt id för en väg, ett vattendrag eller en vattenyta från datan: samma data ger samma id
+    vid varje bygge, så att byggeditorn kan ta över just det objektet ("ersatter")."""
+    key = "%s|%.0f|%.0f|%.0f|%.0f|%.0f" % (kind, *geom.bounds, geom.length)
+    return hashlib.sha1(key.encode()).hexdigest()[:12]
+
+
+def _parts(geom, kind):
+    if geom.geom_type == kind:
+        return [geom]
+    return [g for g in getattr(geom, "geoms", []) if g.geom_type == kind]
+
+
+def water_parts(areas):
+    """Vattenytorna som enkla polygoner (en multipolygon blir flera), så att de kan tas över en och en."""
+    out = []
+    for cls, g in areas:
+        out += [(cls, p) for p in _parts(g, "Polygon")] if cls == "water" else [(cls, g)]
+    return out
+
+
+def save_for_editor(build_dir, osm, world):
+    """Vägarna och vattnet ur datan (före ritningarna) för byggeditorns läge Vägar & vatten:
+    build/<namn>/vagar.json och vatten.json, med id, klass och koordinater i meter från mitten."""
+    import json as _json
+    sq = world.square(-50)
+
+    def rel(coords):
+        return [[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in coords]
+    areas, roads, waterways = osm[0], osm[1], osm[2]
+    vagar = [{"id": feature_id(c, ln), "klass": c, "points": rel(ln.simplify(0.5).coords)}
+             for c, ln in roads if ln.intersects(sq)]
+    vatten = [{"id": feature_id(k, ln), "klass": k, "linje": True, "points": rel(ln.simplify(0.5).coords)}
+              for k, ln in waterways if ln.intersects(sq)]
+    vatten += [{"id": feature_id("water", p), "klass": "vattenyta", "linje": False,
+                "points": rel(p.simplify(1.0).exterior.coords)[:-1]}
+               for c, p in water_parts(areas) if c == "water" and p.intersects(sq)]
+    (build_dir / "vagar.json").write_text(_json.dumps(vagar, ensure_ascii=False), encoding="utf-8")
+    (build_dir / "vatten.json").write_text(_json.dumps(vatten, ensure_ascii=False), encoding="utf-8")
 
 
 def load(project, world):
@@ -34,11 +126,18 @@ def load(project, world):
         return []
     out = []
     for d in json.loads(path.read_text(encoding="utf-8")):
+        if d.get("kind") == "bort" and d.get("ersatter"):   # en väg eller ett vatten från datan, borttaget
+            out.append({**d, "geom": None})
+            continue
         pts = [(world.e0 + x, world.n0 + y) for x, y in d.get("points", [])]
         if d.get("kind") == "yta" and len(pts) >= 3 and (d.get("type") in AREA_LAYER or d.get("type") == NO_TREES):
             geom = Polygon(pts).buffer(0)
         elif d.get("kind") == "väg" and len(pts) >= 2 and d.get("type") in ROAD_LAYER:
-            geom = LineString(pts)
+            geom = LineString(spline(pts, d.get("kurva")))
+        elif d.get("kind") == "vatten" and d.get("type") in WATER_LINES and len(pts) >= 2:
+            geom = LineString(spline(pts, d.get("kurva")))
+        elif d.get("kind") == "vatten" and d.get("type") in WATER_AREAS and len(pts) >= 3:
+            geom = Polygon(pts).buffer(0)
         elif d.get("kind") == "träd" and pts and d.get("type") and d.get("art"):
             geom = Point(pts[0])
         else:
@@ -52,11 +151,44 @@ def areas_of(drawings, types=GROUND_TYPES):
     return [d["geom"] for d in drawings if d["kind"] == "yta" and d["type"] in types]
 
 
-def apply_land(osm, drawings, road_style):
-    """OSM-tupeln med ritningarna: vägar tas bort och läggs till, skog och gårdsplaner ändras."""
+def road_width(d):
+    return float(d.get("width") or 4)
+
+
+def side_bands(d):
+    """(vägren, diken) som ytor för en ritad väg, eller tomma ytor."""
+    line, half = d["geom"], road_width(d) / 2
+    verge = float((d.get("vagren") or {}).get("bredd") or 0)
+    ditch = float((d.get("dike") or {}).get("bredd") or 0) if d.get("dike") else 0.0
+    empty = Polygon()
+    band_v = line.buffer(half + verge, cap_style="flat").difference(line.buffer(half, cap_style="flat")) \
+        if verge > 0 else empty
+    band_d = line.buffer(half + verge + ditch, cap_style="flat").difference(
+        line.buffer(half + verge, cap_style="flat")) if ditch > 0 else empty
+    return band_v, band_d
+
+
+def water_kind(d):
+    return f"ritad {d['type']} {float(d.get('bredd') or WATER_LINES[d['type']][0]):g} m"
+
+
+def apply_land(osm, drawings, road_style, water_cut=None):
+    """OSM-tupeln med ritningarna: vägar och vatten tas bort och läggs till, skog och gårdsplaner ändras.
+    road_style och water_cut (build_map.ROAD_STYLE, WATER_CUT) får de ritade klasserna."""
     if not drawings:
         return osm
     areas, roads, waterways, rail, buildings, places = osm
+    replaced = {d["ersatter"] for d in drawings if d.get("ersatter")}
+    if replaced:   # vägar och vatten från datan som byggeditorn har tagit över
+        n0 = len(roads) + len(waterways)
+        roads = [(c, ln) for c, ln in roads if feature_id(c, ln) not in replaced]
+        waterways = [(k, ln) for k, ln in waterways if feature_id(k, ln) not in replaced]
+        parts = water_parts(areas)
+        areas = [(c, g) for c, g in parts if not (c == "water" and feature_id("water", g) in replaced)]
+        gone = n0 + len(parts) - len(roads) - len(waterways) - len(areas)
+        if gone < len(replaced):
+            print(f"  Varning: {len(replaced) - gone} vägar eller vatten som byggeditorn tog över finns inte "
+                  f"längre i datan (ny data?). De ritade kopiorna används ändå.")
     clear = unary_union(areas_of(drawings, CLEARS_ROADS))
     if not clear.is_empty:
         new_roads = []
@@ -68,10 +200,20 @@ def apply_land(osm, drawings, road_style):
         roads = new_roads
     for d in drawings:
         if d["kind"] == "väg":
-            width = float(d.get("width") or 4)
+            width = road_width(d)
             cls = f"ritad {d['type']} {width:g} m"
             road_style[cls] = (ROAD_LAYER[d["type"]], width)
             roads.append((cls, d["geom"]))
+        elif d["kind"] == "vatten" and d["type"] in WATER_LINES:
+            width, depth = WATER_LINES[d["type"]]
+            width, depth = float(d.get("bredd") or width), float(d.get("djup") or depth)
+            kind = water_kind(d)
+            water.STREAM_PARAMS[kind] = (width, depth)
+            if water_cut is not None:
+                water_cut[kind] = width / 2 + 1.0
+            waterways.append((kind, d["geom"]))
+        elif d["kind"] == "vatten":
+            areas.append(("water", d["geom"]))
     covered = unary_union(areas_of(drawings))
     if not covered.is_empty:   # ritade ytor tar över skog och gårdsplaner under sig
         kept = []
@@ -88,8 +230,9 @@ def apply_land(osm, drawings, road_style):
 
 
 def apply_fields(fields, drawings, cut, inner, shrink):
-    """Fälten utan ritade ytor, plus ritade åkrar som nya fält (eget block, okänd gröda)."""
-    covered = unary_union(areas_of(drawings))
+    """Fälten utan ritade ytor (och utan ritade vägars vägrenar och diken), plus ritade åkrar som nya
+    fält (eget block, okänd gröda)."""
+    covered = unary_union(areas_of(drawings) + [b for d in drawings if d["kind"] == "väg" for b in side_bands(d)])
     if covered.is_empty:
         return fields
     out = []
@@ -110,8 +253,79 @@ def apply_fields(fields, drawings, cut, inner, shrink):
 
 
 def overrides(drawings):
-    """[(marklager, yta)] att måla över fält och skog, i ritordning."""
-    return [(AREA_LAYER[d["type"]], d["geom"]) for d in drawings if d["kind"] == "yta" and d["type"] in AREA_LAYER]
+    """[(marklager, yta)] att måla över fält och skog, i ritordning. Ritade vägars vägrenar kommer med
+    (vägbanan målas ovanpå av build_map.ground_labels), diken blir gräs."""
+    out = []
+    for d in drawings:
+        if d["kind"] == "yta" and d["type"] in AREA_LAYER:
+            out.append((AREA_LAYER[d["type"]], d["geom"]))
+        elif d["kind"] == "väg":
+            verge, ditch = side_bands(d)
+            if not verge.is_empty:
+                out.append((VERGE_LAYER.get((d.get("vagren") or {}).get("typ"), "gravel01"), verge))
+            if not ditch.is_empty:
+                out.append(("grass01", ditch))
+    return out
+
+
+def lake_depths(drawings):
+    """[(yta, djup)] för ritade sjöar och dammar (water.build_water)."""
+    return [(d["geom"], float(d.get("djup") or WATER_AREAS[d["type"]]))
+            for d in drawings if d["kind"] == "vatten" and d["type"] in WATER_AREAS]
+
+
+def roadbed(game, world, drawings):
+    """Vägbank och diken för ritade vägar: höjdkartan (spelets höjder, 2 m per pixel) jämnas ut längs
+    vägar med "vagbank" och sänks i dikena. Körs efter att gårdsplanerna har planats."""
+    n = game.shape[0]
+    upp = world.size / (n - 1)
+    for d in drawings:
+        if d["kind"] != "väg" or not (d.get("vagbank") or d.get("dike")):
+            continue
+        line, half = d["geom"], road_width(d) / 2
+        verge = float((d.get("vagren") or {}).get("bredd") or 0)
+        bank, dike = d.get("vagbank") or {}, d.get("dike") or {}
+        slope = float(bank.get("slant") or 6) if bank else 0.0
+        dw, dd = (float(dike.get("bredd") or 1.5), float(dike.get("djup") or 0.5)) if dike else (0.0, 0.0)
+        reach = half + verge + max(slope, dw) + upp
+        minx, miny, maxx, maxy = line.buffer(reach).bounds
+        c0 = max(int((minx - world.e0 + world.half) / upp), 0)
+        c1 = min(int((maxx - world.e0 + world.half) / upp) + 2, n)
+        r0 = max(int((world.n0 + world.half - maxy) / upp), 0)
+        r1 = min(int((world.n0 + world.half - miny) / upp) + 2, n)
+        if c0 >= c1 or r0 >= r1:
+            continue
+        ys, xs = np.mgrid[r0:r1, c0:c1]
+        ex = world.e0 - world.half + xs * upp
+        ny = world.n0 + world.half - ys * upp
+        pts = shapely.points(ex.ravel(), ny.ravel())
+        dist = shapely.distance(line, pts).reshape(ex.shape)
+        near = dist <= reach
+        if not near.any():
+            continue
+        win = game[r0:r1, c0:c1]
+        along = shapely.line_locate_point(line, pts).reshape(ex.shape)
+        if bank:   # vägens höjdprofil: terrängen längs mittlinjen, utjämnad
+            step = upp
+            s = np.arange(0, line.length + step, step)
+            cps = np.array([line.interpolate(x).coords[0] for x in s])
+            cc = np.clip(((cps[:, 0] - world.e0 + world.half) / upp).round().astype(int), 0, n - 1)
+            rr = np.clip(((world.n0 + world.half - cps[:, 1]) / upp).round().astype(int), 0, n - 1)
+            prof = game[rr, cc].astype(float)
+            k = max(1, int(float(bank.get("utjamning") or 30) / step))
+            if k > 1:
+                pad = np.pad(prof, k // 2, mode="edge")
+                prof = np.convolve(pad, np.ones(k) / k, mode="valid")[:len(s)]
+            target = np.interp(along, s, prof)
+            flat = half + verge + dw                         # vägbana, vägren och diken på samma nivå
+            w = np.clip(1 - (dist - flat) / max(slope, 0.1), 0, 1)
+            w = w * w * (3 - 2 * w)
+            win[near] = (win * (1 - w) + target * w)[near]
+        if dike:   # rännor mitt i dikena, mjuk form
+            mid = half + verge + dw / 2
+            u = np.clip(1 - np.abs(dist - mid) / (dw / 2 + 0.01), 0, 1)
+            cut = dd * (0.5 - 0.5 * np.cos(np.pi * u))
+            win[near] = np.maximum(win[near] - cut[near], 0.5)
 
 
 def no_tree_zone(drawings):
