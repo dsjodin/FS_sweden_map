@@ -185,7 +185,25 @@ def main():
         build["log"] += f"\nKlart (kod {proc.wait()})."
         build["running"] = False
 
+    import forhandsvisning
+    import speltexturer
+    preview = forhandsvisning.Preview(project, world)
+    tex_dir = ROOT / "build" / "speltexturer"
+
+    def textures():
+        """Spelets marktexturer (speltexturer.py), meter per upprepning och färger att falla tillbaka på."""
+        path = tex_dir / "texturer.json"
+        info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"files": []}
+        info["unitSize"] = info.get("unitSize") or speltexturer.unit_sizes()
+        info["layers"] = bm.GROUND_NAMES
+        info["colors"] = {k: list(v) for k, v in bm.OVERVIEW_COLORS.items()}
+        return info
+
     files = {"/": (TEMPLATE, "text/html; charset=utf-8"),
+             "/js/editor3d.js": (ROOT / "tools" / "editor3d.js", "text/javascript; charset=utf-8"),
+             "/prev/index.png": (preview.dir / "nu_index.png", "image/png"),
+             "/prev/marklager.png": (preview.dir / "nu_marklager.png", "image/png"),
+             "/prev/hojd.bin": (preview.dir / "nu_hojd.bin", "application/octet-stream"),
              "/bg/ortofoto.jpg": (out / "ortofoto.jpg", "image/jpeg"),
              "/bg/overview.png": (overview, "image/png"),
              "/bg/marklager.png": (project.build / "marklager.png", "image/png")}
@@ -219,6 +237,12 @@ def main():
                                                   "farmSize": obj.FARM_SIZE}).encode())
             if path == "/api/build":
                 return self.send(200, json.dumps(build).encode())
+            if path == "/api/texturer":
+                return self.send(200, json.dumps(textures()).encode())
+            if path.startswith("/tex/"):
+                f = tex_dir / Path(path).name
+                if f.suffix == ".png" and f.exists():
+                    return self.send(200, f.read_bytes(), "image/png")
             if path in files and files[path][0].exists():
                 return self.send(200, files[path][0].read_bytes(), files[path][1])
             if path.startswith("/fimg/"):
@@ -252,6 +276,11 @@ def main():
                 DOORS.write_text(json.dumps(json.loads(body or b"{}"), indent=1, ensure_ascii=False, sort_keys=True)
                                  + "\n", encoding="utf-8")
                 return self.send(200, b'{"ok": true}')
+            if self.path == "/api/preview":
+                if not preview.ready():
+                    return self.send(409, json.dumps({"error": "Bygg kartan en gång (med den här versionen av "
+                                                               "build_map.py) så finns underlaget."}).encode())
+                return self.send(200, json.dumps(preview.compute(json.loads(body or b"{}").get("drawings", []))).encode())
             if self.path == "/api/geom":
                 try:
                     return self.send(200, json.dumps(geom_op(json.loads(body or b"{}"))).encode())

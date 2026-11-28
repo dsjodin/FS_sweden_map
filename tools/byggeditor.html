@@ -3,6 +3,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Byggeditor</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script type="importmap">{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 <style>
   :root { --bg: #f4f2ec; --panel: #fff; --fg: #1f2421; --muted: #6a706b; --line: #ddd8cc; --accent: #2f6b3a; --sel: #1d6fd6; }
   @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
@@ -10,7 +12,13 @@
   html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
   #app { display: grid; grid-template-columns: 1fr 370px; height: 100%; }
   @media (max-width: 800px) { #app { grid-template-columns: 1fr; grid-template-rows: 60% 40%; } }
-  #map { background: #2a2f2b; }
+  #mapwrap { position: relative; min-height: 0; }
+  #map { background: #2a2f2b; height: 100%; }
+  #view3d { position: absolute; inset: 0; z-index: 1200; background: #bcd3e6; }
+  #view3d canvas { display: block; }
+  .v3info { position: absolute; left: 12px; bottom: 12px; background: #fffd; color: #1f2421; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
+  .v3btn { position: absolute; left: 12px; top: 12px; }
+  .ctl3d button { display: block; width: 100%; margin: 0; border-radius: 0; border: 0; border-bottom: 1px solid #ccc; background: #fff; color: #1f2421; font-weight: 600; }
   #map.drawing { cursor: crosshair; }
   #side { overflow: auto; border-left: 1px solid var(--line); background: var(--panel); padding: 12px 14px; }
   h2 { font-size: 15px; margin: 10px 0 6px; }
@@ -36,7 +44,7 @@
           border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; box-shadow: 0 2px 10px #0004; }
   kbd { border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 11px; }
 </style></head>
-<body><div id="app"><div id="map"></div><div id="side"></div></div><div id="note" hidden></div>
+<body><div id="app"><div id="mapwrap"><div id="map"></div><div id="view3d" hidden><button class="v3btn primary" id="to2d">Tillbaka till kartan</button></div></div><div id="side"></div></div><div id="note" hidden></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 // --- Tillstånd ----------------------------------------------------------------------------------
@@ -73,7 +81,7 @@ let saveTimer, drawTimer;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => fetch('api/save', {method: 'POST', body: JSON.stringify(placed)}), 400);
-  drawStats(); record();
+  drawStats(); record(); if (view3d && view3d.visible) view3d.refreshObjects();
 }
 let startTimer;
 function saveStart() {
@@ -84,7 +92,7 @@ function saveStart() {
 function saveDrawings() {
   clearTimeout(drawTimer);
   drawTimer = setTimeout(() => fetch('api/drawings', {method: 'POST', body: JSON.stringify(drawings)}), 400);
-  drawStats(); record();
+  drawStats(); record(); schedulePreview();
 }
 
 // --- Ångra och gör om ---------------------------------------------------------------------------
@@ -130,7 +138,8 @@ function restore(s) {                       // skriv tillbaka ett tidigare tills
   fetch('api/start', {method: 'POST', body: JSON.stringify(start)});
   fetch('api/vehicles', {method: 'POST', body: JSON.stringify(VE)});
   if (doorsChanged) fetch('api/doors', {method: 'POST', body: JSON.stringify(D.doors)});
-  draw(); drawGenerated(); drawVehicles(); panel();
+  draw(); drawGenerated(); drawVehicles(); panel(); schedulePreview();
+  if (view3d && view3d.visible) view3d.refreshObjects();
 }
 function undo() {
   const e = undoStack.pop();
@@ -867,6 +876,60 @@ function bindPlanting(on) {
   on('pse', 'onclick', set(() => { d.seed = Math.floor(Math.random() * 1e9); }));
 }
 
+// --- Förhandsvisning och 3D ------------------------------------------------------------------------
+// Servern räknar om marklagren, vägbankarna och vattnet med ritningarna (scripts/forhandsvisning.py),
+// en halv sekund efter senaste ändringen. Resultatet visas som bakgrund i kartan
+// ("Förhandsvisning med ritningarna") och i 3D-vyn (tools/editor3d.js).
+let view3d = null, previewMeta = null, previewTimer = null, previewLayer = null, previewOn = false, texInfo = null, previewBusy = false;
+function schedulePreview() {
+  if (!previewOn && !(view3d && view3d.visible)) return;
+  clearTimeout(previewTimer); previewTimer = setTimeout(runPreview, 500);
+}
+async function runPreview() {
+  if (previewBusy) { schedulePreview(); return null; }
+  previewBusy = true;
+  try {
+    const r = await fetch('api/preview', {method: 'POST', body: JSON.stringify({drawings})}), j = await r.json();
+    if (!r.ok) { note(j.error || 'Förhandsvisningen misslyckades.'); return null; }
+    previewMeta = j;
+    if (previewLayer) previewLayer.setUrl('prev/marklager.png?v=' + j.version);
+    if (view3d && view3d.visible) await view3d.load(j, texInfo);
+    return j;
+  } catch (e) { note('Förhandsvisningen misslyckades: ' + e); return null; }
+  finally { previewBusy = false; }
+}
+function allTrees() {                                  // träden som 3D-vyn ritar: [x, y, storlek]
+  const gone = noTreeAreas(), out = D.genTrees.filter(([x, y]) => !gone.some(a => inside([x, y], a.points)));
+  for (const d of drawings) {
+    if (d.kind === 'träd') out.push([d.points[0][0], d.points[0][1], d.type]);
+    else if (d.kind === 'trädrad' || d.kind === 'plantering') out.push(...treesOf(d));
+  }
+  return out;
+}
+async function open3D() {
+  const el = document.getElementById('view3d');
+  try {
+    if (!view3d) {
+      note('Laddar 3D-vyn …');
+      const m = await import('./js/editor3d.js');
+      texInfo = await (await fetch('api/texturer')).json();
+      view3d = new m.View3D(el, {center: () => xy(map.getCenter()), trees: allTrees, buildings: () => placed});
+      document.getElementById('to2d').onclick = close3D;
+    }
+    const meta = await runPreview() || previewMeta;
+    if (!meta) return;
+    view3d.show(xy(map.getCenter()));
+    await view3d.load(meta, texInfo);
+    view3d.lookAt(xy(map.getCenter()));
+    if (!texInfo.files.length) note('Spelets marktexturer saknas, marken visas i enkla färger. Se tools/spel_export.ps1.');
+  } catch (e) { note('3D-vyn kunde inte startas: ' + e); console.error(e); }
+}
+function close3D() {
+  if (!view3d) return;
+  const t = view3d.controls.target;
+  view3d.hide(); map.panTo(ll(t.x, -t.z));
+}
+
 // --- Rita kartan --------------------------------------------------------------------------------
 function draw() {
   if (FREEHAND.includes(tool)) { map.dragging.disable(); map.boxZoom.disable(); }   // Shift+dra suddar i stället för att zooma
@@ -1295,6 +1358,7 @@ map.on('click', e => {
 map.on('dblclick', () => { if (current) { finishDrawing(); tool = null; map.doubleClickZoom.enable(); panel(); } });
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (view3d && view3d.visible) { if (e.key === 'Escape') close3D(); return; }   // 3D-vyn har egna tangenter
   const k = e.key, big = e.shiftKey;
   if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z' || k === 'y' || k === 'Y')) {
     if (current && (k === 'z' || k === 'Z') && !big) { current.points.pop(); draw(); }   // under ritning: senaste punkten
@@ -1350,8 +1414,12 @@ fetch('api/data').then(r => r.json()).then(d => {
   if (ml) bases['Marklager (tydliga kanter)'] = groundLayer = L.imageOverlay(ml.file + '?v=' + Date.now(), bounds(ml), {pane: 'bakgrund'});
   if (ov) bases['Spelets karta'] = overviewLayer = L.imageOverlay(ov.file + '?v=' + Date.now(), bounds(ov), {pane: 'bakgrund'});
   if (ortho) bases['Ortofoto'] = L.imageOverlay(ortho.file, bounds(ortho), {pane: 'bakgrund'});
+  previewLayer = L.imageOverlay('prev/marklager.png', bounds({half: D.half}), {pane: 'bakgrund'});
+  bases['Förhandsvisning med ritningarna'] = previewLayer;
+  map.on('baselayerchange', e => { previewOn = e.layer === previewLayer; if (previewOn) runPreview(); });
   bases['Ingen bakgrund'] = L.layerGroup();
   Object.values(bases)[0].addTo(map);
+  if (Object.values(bases)[0] === previewLayer) { previewOn = true; setTimeout(runPreview, 0); }
   const overlays = {};
   if (ortho && (ov || ml)) {
     let op = 0.4;
@@ -1380,6 +1448,15 @@ fetch('api/data').then(r => r.json()).then(d => {
     'Placerade byggnader': placeLayer, 'Utsatta träd': treeLayer, 'Träd från senaste bygget': genLayer, 'Maskiner': vehLayer,
     'Fält och startgård': startLayer});
   L.control.layers(bases, overlays, {collapsed: false}).addTo(map);
+  const c3 = L.control({position: 'topleft'});
+  c3.onAdd = () => {
+    const div = L.DomUtil.create('div', 'leaflet-bar ctl3d');
+    div.innerHTML = '<button title="Visa kartan i 3D med ritningarna">3D</button>';
+    L.DomEvent.disableClickPropagation(div);
+    div.querySelector('button').onclick = open3D;
+    return div;
+  };
+  c3.addTo(map);
   L.rectangle([[-D.half, -D.half], [D.half, D.half]], {color: '#fff', weight: 1, dashArray: '6 4', fill: false, interactive: false}).addTo(map);
   map.fitBounds([[-D.half, -D.half], [D.half, D.half]]);
   lastSnap = snapshot();

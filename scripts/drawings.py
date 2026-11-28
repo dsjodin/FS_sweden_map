@@ -125,8 +125,13 @@ def load(project, world):
     path = project.dir / "ritningar.json"
     if not path.exists():
         return []
+    return parse(json.loads(path.read_text(encoding="utf-8")), world)
+
+
+def parse(items, world):
+    """Ritningar (som i ritningar.json) med geometrier i SWEREF 99 TM. Ofullständiga hoppas över."""
     out = []
-    for d in json.loads(path.read_text(encoding="utf-8")):
+    for d in items:
         if d.get("kind") == "bort" and d.get("ersatter"):   # en väg eller ett vatten från datan, borttaget
             out.append({**d, "geom": None})
             continue
@@ -177,13 +182,14 @@ def water_kind(d):
     return f"ritad {d['type']} {float(d.get('bredd') or WATER_LINES[d['type']][0]):g} m"
 
 
-def apply_land(osm, drawings, road_style, water_cut=None):
+def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
     """OSM-tupeln med ritningarna: vägar och vatten tas bort och läggs till, skog och gårdsplaner ändras.
-    road_style och water_cut (build_map.ROAD_STYLE, WATER_CUT) får de ritade klasserna."""
+    road_style och water_cut (build_map.ROAD_STYLE, WATER_CUT) får de ritade klasserna. replace=False:
+    originalen som ritningarna ersätter är redan borttagna (byggeditorns förhandsvisning)."""
     if not drawings:
         return osm
     areas, roads, waterways, rail, buildings, places = osm
-    replaced = {d["ersatter"] for d in drawings if d.get("ersatter")}
+    replaced = {d["ersatter"] for d in drawings if d.get("ersatter")} if replace else set()
     if replaced:   # vägar och vatten från datan som byggeditorn har tagit över
         n0 = len(roads) + len(waterways)
         roads = [(c, ln) for c, ln in roads if feature_id(c, ln) not in replaced]

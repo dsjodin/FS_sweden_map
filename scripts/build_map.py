@@ -287,7 +287,11 @@ def surrounding_fields(project, world):
 def ground_labels(osm, world, fields, res, overrides=()):
     """Etikettbild (index i GROUND) för marklagren, 1 pixel per meter. overrides = [(marklager, yta)]
     från byggeditorns ritningar målas över fält och skog, före vägarna."""
-    areas, roads = osm[0], osm[1]
+    return paint_over(ground_base(osm[0], world, fields, res), osm[1], world, overrides)
+
+
+def ground_base(areas, world, fields, res):
+    """Marklagren utan ritningar och vägar: gräs, skog, gårdsplaner och tätorter, fälten."""
     img = Image.new("L", (res, res), 0)
     d = ImageDraw.Draw(img)
     idx = {name: i for i, (name, _) in enumerate(GROUND)}
@@ -301,6 +305,17 @@ def ground_labels(osm, world, fields, res, overrides=()):
             draw_polygon(d, geom, world, res, idx["gravelSmall01"], idx["grass01"])
     for geom, _, _ in fields:
         draw_polygon(d, geom.buffer(FIELD_SHRINK), world, res, idx["mudDark01"])
+    return np.array(img)
+
+
+def paint_over(base, roads, world, overrides=()):
+    """Byggeditorns ytor (overrides) och sedan vägarna, grus först och asfalt överst, ovanpå
+    ground_base. Används av bygget och av byggeditorns förhandsvisning (forhandsvisning.py)."""
+    res = base.shape[0]
+    img = Image.fromarray(base.astype(np.uint8))
+    d = ImageDraw.Draw(img)
+    idx = {name: i for i, (name, _) in enumerate(GROUND)}
+    sq = world.square(-50)
     for layer, geom in overrides:
         draw_polygon(d, geom, world, res, idx[layer], idx[layer])
     for layer in ("gravel01", "asphalt01"):  # grus först, asfalt överst
@@ -343,7 +358,8 @@ def build(project, args):
     if properties:
         fields = fastigheter.assign_fields(fields, properties, MIN_FIELD_HA)
         print(f"  Fastigheter: {len(properties)} inom kartan, {len(fields)} fält efter delning längs gränserna")
-    labels = ground_labels(osm, world, fields, cfg.weight_res, drawn.overrides(drawings))
+    base_labels = ground_base(osm[0], world, fields, cfg.weight_res)
+    labels = paint_over(base_labels, osm[1], world, drawn.overrides(drawings))
 
     # Farmlands. FS25 tillåter bara ett fält per markområde ("There already exists field X on farmland Y",
     # fält nummer två och framåt försvinner), så varje fält blir ett eget markområde, med fält nummer N på
@@ -406,11 +422,16 @@ def build(project, args):
     obj.flatten(game, world, [s_ for s_ in sites if not (keep_terrain and s_ is farm)])
     if keep_terrain:
         farm.height = float(height_sampler(game, world)(farm.e, farm.n))
+    preview_dir = project.build / "forhandsvisning"     # underlag för byggeditorns förhandsvisning
+    preview_dir.mkdir(exist_ok=True)
+    np.save(preview_dir / "hojd_bas.npy", game.astype(np.float32))
+    Image.fromarray(base_labels.astype(np.uint8)).save(preview_dir / "marklager_bas.png")
     drawn.roadbed(game, world, drawings)                    # vägbank och diken för ritade vägar
     water_meshes = water.build_water(game, world, areas, osm[2],   # sänker terrängen under vattnet
                                      [(ROAD_STYLE[c][1], ln) for c, ln in roads], drawn.lake_depths(drawings))
     if game.max() > gen_i3d.HEIGHT_SCALE or game.min() < 0:
         sys.exit("Höjderna hamnar utanför heightScale efter planering.")
+    np.save(preview_dir / "hojd.npy", game.astype(np.float32))
     dem = np.round(game / gen_i3d.HEIGHT_SCALE * 65535).astype(np.uint16)
     height_at = height_sampler(game, world)
     idx_yard = [name for name, _ in GROUND].index("gravelSmall01")
@@ -420,6 +441,7 @@ def build(project, args):
     # (Måla mark) går före inne på gårdsplanerna.
     own_yard = bool(chosen["gard"]) and not chosen["byggnader"]
     # Vägarna (grus och asfalt i marklagren) ligger kvar: gårdsplanerna målas bara runt dem.
+    before_yard = labels.copy()
     free = ~np.isin(labels, [GROUND_NAMES.index("gravel01"), GROUND_NAMES.index("asphalt01")])
     on_site = mask_of([s_.box for s_ in sites], world, labels.shape[0]) & free
     labels[mask_of([farm.box] if own_yard else [], world, labels.shape[0]) & free] = GROUND_NAMES.index("grass01")
@@ -427,6 +449,7 @@ def build(project, args):
                     if not (own_yard and s_ is farm)], world, labels.shape[0]) & free] = idx_yard
     for layer, geom in drawn.overrides(drawings):
         labels[mask_of([geom], world, labels.shape[0]) & on_site] = GROUND_NAMES.index(layer)
+    Image.fromarray(np.where(labels != before_yard, labels, 255).astype(np.uint8)).save(preview_dir / "gardsplaner.png")
     spawn_pt = Point(*farm.at(-15, min(38, farm.length / 2 - 2)))   # framför gårdshuset
     keep_clear = ([Point(p).buffer(VEHICLE_CLEAR) for p in vehicle_points(project, world)]
                   + [spawn_pt.buffer(5), Point(*farm.at(min(38, farm.width / 2 - 6), 0)).buffer(25)])
@@ -797,7 +820,7 @@ EDITOR_COLORS = {   # tydliga färger för byggeditorns marklager-bakgrund
     "mudDark01": (150, 105, 60), "gravel01": (215, 210, 190), "asphalt01": (60, 62, 68)}
 
 
-def save_ground_image(path, labels, water, world):
+def save_ground_image(path, labels, water, world, compress_level=6):
     """Marklagren som tydlig bild för byggeditorn (build/<namn>/marklager.png, 1 pixel per meter):
     en klar färg per marktyp, vatten blått och mörka kanter mellan olika marktyper."""
     palette = np.array([EDITOR_COLORS[name] for name in GROUND_NAMES], np.uint8)
@@ -809,7 +832,7 @@ def save_ground_image(path, labels, water, world):
     edge[1:, :] |= lab[1:, :] != lab[:-1, :]
     edge[:, 1:] |= lab[:, 1:] != lab[:, :-1]
     img[edge] = (img[edge] * 0.45).astype(np.uint8)
-    Image.fromarray(img).save(path)
+    Image.fromarray(img).save(path, compress_level=compress_level)
 
 
 def save_farmland_image(path, farm):

@@ -128,6 +128,18 @@ på Windows-datorn (spelets maskinfiler och butiksbilder i en zip), kopiera zip-
 `data/fordon/` och kör `python scripts/fordon_katalog.py`. Moddarnas maskiner i `data/mods`
 kommer också med. Ändringarna sparas i `maps/<namn>/fordon_andringar.json`.
 
+**Förhandsvisning och 3D.** Välj bakgrunden "Förhandsvisning med ritningarna" så räknar servern
+om marklagren, vägbankarna och vattnet med dina ritningar en halv sekund efter varje ändring,
+med samma kod som bygget (`scripts/forhandsvisning.py`, ungefär 0,3 s för en 1 km-karta och
+1 s för 4 km). Knappen **3D** visar samma sak i 3D med träd och byggnader: vrid med musen, gå med
+<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, <kbd>Esc</kbd> tillbaka till kartan. Det kräver ett bygge med den här
+versionen av `build_map.py` (underlaget sparas i `build/<namn>/forhandsvisning/`). Marken ritas med
+spelets egna texturer om du har exporterat dem: kör `tools/spel_export.ps1` på Windows-datorn,
+kopiera zip-filen till servern och kör `python scripts/speltexturer.py data/FS25_speltexturer.zip`.
+Texturerna stannar på dina egna datorer. 3D-vyn är ingen kopia av spelets grafik: byggnader är
+lådor med rätt mått, träden enkla former med rätt storlek, och gräs och grödor ritas inte.
+Höjderna, marken, vägarna och vattnet kommer däremot från samma uträkning som bygget.
+
 <kbd>Ctrl</kbd>+<kbd>Z</kbd> ångrar och <kbd>Ctrl</kbd>+<kbd>Y</kbd> gör om, i alla lägen (knapparna och listan
 "Senaste ändringar" står överst i panelen). Historiken finns bara så länge sidan är öppen. Under en pågående
 ritning tar <kbd>Ctrl</kbd>+<kbd>Z</kbd> bort senaste punkten.
