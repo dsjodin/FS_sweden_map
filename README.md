@@ -92,7 +92,13 @@ den. Placeringarna sparas i `maps/<namn>/byggnader.json` och blir byggnader i
 kartan när `build_map.py` körs (knappen "Bygg kartan"). Moddarna blir beroenden.
 
 Läget **Måla mark** ritar ytor (gräs, åker, gårdsplan, asfaltyta, skog, sudda
-vägar, inga träd).
+vägar, inga träd), punkt för punkt eller med **penseln**: måla med musen och vald
+radie, så slås draget ihop med ytor av samma typ. Med <kbd>Shift</kbd> suddar penseln.
+Under **Byggnader** fyller **lasso** ett helt område: varje kontur utan byggnad inne
+i slingan får den moddbyggnad som passar bäst i storlek, bland dem som filtret visar.
+I läget **Träd** ritas också **trädrader** (en sida eller allé på båda sidor) och
+**planteringar** som fyller en yta, med avstånd, oregelbundenhet och blandad ålder.
+Samma inställningar ger samma träd i editorn och i bygget.
 
 Läget **Vägar & vatten** ritar vägar efter profil (riksväg, småväg, grusväg,
 brukningsväg, gårdsväg) och vatten (å, bäck, dike som linjer, sjö och damm som

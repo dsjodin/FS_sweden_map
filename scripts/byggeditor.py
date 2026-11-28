@@ -45,20 +45,6 @@ DEFAULT_SIZE = 10.0      # m, för byggnader utan mått i moddens XML
 DOORS = ROOT / "maps" / "modellriktning.json"   # dörrens sida per modell (grader från lokal +z), gemensam för kartorna
 
 
-def tree_types():
-    """Alla trädarter och storlekar i spelet, svenska arter först."""
-    import fs25_objects as obj
-    out = []
-    for art, (name, stages, swedish) in obj.TREE_SPECIES.items():
-        for stage in stages:
-            num = re.search(r"stage(\d+)", stage)
-            var = re.search(r"(?i)var_?(\d+)", stage)
-            label = f"{name}, storlek {int(num.group(1))}" + (f" (variant {int(var.group(1))})" if var else "")
-            out.append({"art": art, "stage": f"{art}_{stage}", "label": label if swedish else label + " – utländsk",
-                        "swedish": swedish})
-    return sorted(out, key=lambda t: (not t["swedish"], t["label"]))
-
-
 def footprint(poly):
     """Mitt, längd, bredd och långsidans vinkel (grader moturs från öster) för en byggnadskontur."""
     rect = poly.minimum_rotated_rectangle
@@ -224,7 +210,7 @@ def main():
                 drawn = json.loads(drawings.read_text(encoding="utf-8")) if drawings.exists() else []
                 chosen = json.loads(start.read_text(encoding="utf-8")) if start.exists() else {}
                 return self.send(200, json.dumps({**data, "placed": placed, "doors": doors, "drawings": drawn,
-                                                  "treeTypes": tree_types(), "genTrees": generated_trees(),
+                                                  "treeTypes": drawn.tree_types(), "genTrees": generated_trees(),
                                                   "start": chosen, "fields": build_fields(), **vehicles(),
                                                   "roads": build_json("vagar.json"), "waters": build_json("vatten.json"),
                                                   "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,

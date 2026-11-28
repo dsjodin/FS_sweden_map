@@ -30,10 +30,11 @@ Vatten ({"kind": "vatten", "type": ..., "points": [...]}):
 Borttaget ({"kind": "bort", "ersatter": id}): en väg eller ett vatten från datan som inte ska vara med.
 
 Träd ({"kind": "träd", "type": "oak_stage04", "art": "oak", "points": [[x, y]]}): ett träd av vald
-art och storlek på platsen, oavsett vad som finns där.
+art och storlek på platsen, oavsett vad som finns där. Trädrader och planteringar: se planted().
 """
 import hashlib
 import json
+import re
 
 import numpy as np
 import shapely
@@ -137,6 +138,10 @@ def load(project, world):
         elif d.get("kind") == "vatten" and d.get("type") in WATER_LINES and len(pts) >= 2:
             geom = LineString(spline(pts, d.get("kurva")))
         elif d.get("kind") == "vatten" and d.get("type") in WATER_AREAS and len(pts) >= 3:
+            geom = Polygon(pts).buffer(0)
+        elif d.get("kind") == "trädrad" and len(pts) >= 2 and d.get("type"):
+            geom = LineString(pts)
+        elif d.get("kind") == "plantering" and len(pts) >= 3 and d.get("type"):
             geom = Polygon(pts).buffer(0)
         elif d.get("kind") == "träd" and pts and d.get("type") and d.get("art"):
             geom = Point(pts[0])
@@ -332,7 +337,98 @@ def no_tree_zone(drawings):
     return unary_union(areas_of(drawings, (GROUND_TYPES - {"skog"}) | {NO_TREES}))
 
 
-def trees(drawings, tree_file):
-    """Utsatta träd som (e, n, steg, fil) i samma form som fs25_objects.tree_points."""
-    return [(d["geom"].x, d["geom"].y, d["type"], tree_file(d["art"], d["type"]))
-            for d in drawings if d["kind"] == "träd"]
+def trees(drawings, tree_file, world=None):
+    """Utsatta träd, trädrader och planteringar som (e, n, steg, fil) i samma form som
+    fs25_objects.tree_points."""
+    out = [(d["geom"].x, d["geom"].y, d["type"], tree_file(d["art"], d["type"]))
+           for d in drawings if d["kind"] == "träd"]
+    rows = [d for d in drawings if d["kind"] in ("trädrad", "plantering")]
+    if rows and world is not None:
+        types = tree_types()
+        for d in rows:
+            out += [(world.e0 + x, world.n0 + y, st, tree_file(st.split("_")[0], st)) for x, y, st in planted(d, types)]
+    return out
+
+
+def tree_types():
+    """Alla trädarter och storlekar i spelet, svenska arter först."""
+    import fs25_objects as obj
+    out = []
+    for art, (name, stages, swedish) in obj.TREE_SPECIES.items():
+        for stage in stages:
+            num = re.search(r"stage(\d+)", stage)
+            var = re.search(r"(?i)var_?(\d+)", stage)
+            label = f"{name}, storlek {int(num.group(1))}" + (f" (variant {int(var.group(1))})" if var else "")
+            out.append({"art": art, "stage": f"{art}_{stage}", "label": label if swedish else label + " – utländsk",
+                        "swedish": swedish})
+    return sorted(out, key=lambda t: (not t["swedish"], t["label"]))
+
+# --- Trädrader och planteringar ----------------------------------------------------------------
+# {"kind": "trädrad", "type": stage, "art": art, "points": linje, "avstand": m, "sidor": 1 | 2,
+#  "forskjutning": m, "jitter": 0..1, "blandad": bool, "seed": heltal}: träd längs linjen, på en sida
+#  eller båda, forskjutning meter från linjen. {"kind": "plantering", ..., "points": yta, "kant": m}:
+#  träd i ett skakat rutnät inne i ytan, minst kant meter från kanten. Samma seed ger samma träd, och
+#  byggeditorn räknar ut träden på samma sätt (treesOf() i tools/byggeditor.html).
+MAX_PLANTED = 5000
+
+
+def mulberry32(seed):
+    """Liten slumpgenerator som ger samma tal som mulberry32() i byggeditorn."""
+    a = int(seed) & 0xFFFFFFFF
+
+    def rnd():
+        nonlocal a
+        a = (a + 0x6D2B79F5) & 0xFFFFFFFF
+        t = ((a ^ (a >> 15)) * (1 | a)) & 0xFFFFFFFF
+        t = ((t + (((t ^ (t >> 7)) * (61 | t)) & 0xFFFFFFFF)) & 0xFFFFFFFF) ^ t
+        return ((t ^ (t >> 14)) & 0xFFFFFFFF) / 4294967296
+    return rnd
+
+
+def _stages(art, stage, mixed, types):
+    if not mixed:
+        return [stage]
+    same = [t["stage"] for t in types if t["art"] == art]
+    return same or [stage]
+
+
+def planted(d, types):
+    """[(x, y, stage)] i ritningens koordinater (meter från mitten) för en trädrad eller plantering."""
+    rnd = mulberry32(d.get("seed") or 1)
+    gap = max(2.0, float(d.get("avstand") or 8))
+    jit = max(0.0, min(1.0, float(d.get("jitter") or 0))) * gap * 0.4
+    stages = _stages(d.get("art"), d.get("type"), d.get("blandad"), types)
+    pick = (lambda: stages[min(int(rnd() * len(stages)), len(stages) - 1)]) if len(stages) > 1 else (lambda: stages[0])
+    out = []
+    pts = [tuple(map(float, p)) for p in d.get("points", [])]
+    if d["kind"] == "trädrad" and len(pts) >= 2:
+        line = LineString(pts)
+        off = float(d.get("forskjutning") or 0)
+        sides = [off, -off] if int(d.get("sidor") or 1) == 2 else [off]
+        s = gap / 2
+        while s <= line.length:
+            p, q = line.interpolate(max(s - 0.5, 0)), line.interpolate(min(s + 0.5, line.length))
+            tx, ty = q.x - p.x, q.y - p.y
+            ln = (tx * tx + ty * ty) ** 0.5 or 1.0
+            c = line.interpolate(s)
+            for o in sides:
+                jx, jy = (rnd() * 2 - 1) * jit, (rnd() * 2 - 1) * jit
+                out.append((c.x - ty / ln * o + jx, c.y + tx / ln * o + jy, pick()))
+            s += gap
+    elif d["kind"] == "plantering" and len(pts) >= 3:
+        poly = Polygon(pts).buffer(0)
+        core = poly.buffer(-float(d.get("kant") or 0)) if float(d.get("kant") or 0) > 0 else poly
+        if core.is_empty:
+            return []
+        minx, miny, maxx, maxy = poly.bounds
+        y = miny + gap / 2
+        while y < maxy and len(out) < MAX_PLANTED:
+            x = minx + gap / 2
+            while x < maxx and len(out) < MAX_PLANTED:
+                jx, jy = (rnd() * 2 - 1) * jit, (rnd() * 2 - 1) * jit
+                stage = pick()
+                if core.contains(Point(x + jx, y + jy)):
+                    out.append((x + jx, y + jy, stage))
+                x += gap
+            y += gap
+    return [(round(x, 2), round(y, 2), st) for x, y, st in out]

@@ -444,7 +444,7 @@ def build(project, args):
         before = len(trees)
         trees = obj.has_canopy(trees, chm_path)
         print(f"  Laserdata: {before - len(trees)} skogsträd borttagna där det inte står träd")
-    trees += drawn.trees(drawings, obj.tree_file)         # träd utsatta i byggeditorn
+    trees += drawn.trees(drawings, obj.tree_file, world)  # träd, trädrader och planteringar från byggeditorn
     loose_path = project.lm / "trad.json"
     loose = []
     if loose_path.exists():   # åkerholmar, trädrader och gårdsträd: [[e, n], ...] under "points"
