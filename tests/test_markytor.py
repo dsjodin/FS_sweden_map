@@ -117,6 +117,20 @@ def test_grasets_zoner():
             bm.apply_edges(bm.EDGE_DEFAULTS)
 
 
+def test_vagarnas_bredd():
+    """En väg på 3 m blir 3 m bred i marklagret (förut 2 m med Pillows linjer)."""
+    size = 256
+    with tempfile.TemporaryDirectory() as t:
+        world = bm.World(NS(size=size, config={"center": {"lon": 15.0, "lat": 59.2}}, build=Path(t)))
+        bm.ROAD_STYLE["test 3 m"] = ("gravel01", 3.0)
+        try:
+            line = LineString([(world.e0, world.n0 - 100), (world.e0 + 2, world.n0 + 100)])
+            lab = bm.paint_over(np.zeros((size, size), np.uint8), [("test 3 m", line)], world)
+            assert (lab[size // 2] == bm.GROUND_NAMES.index("gravel01")).sum() == 3
+        finally:
+            del bm.ROAD_STYLE["test 3 m"]
+
+
 def test_forhandsvisningen_malar_falten():
     size = 512
     with tempfile.TemporaryDirectory() as t:

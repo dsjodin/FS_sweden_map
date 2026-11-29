@@ -385,14 +385,28 @@ def paint_over(base, roads, world, overrides=()):
     sq = world.square(-50)
     for layer, geom in overrides:
         draw_polygon(d, geom, world, res, idx[layer], idx[layer])
+    out = np.array(img)
     for layer in ("gravel01", "asphalt01"):  # grus först, asfalt överst
-        for cls, line in roads:
-            name, width = ROAD_STYLE[cls]
-            if name != layer or not line.intersects(sq):
-                continue
-            d.line([world.px(x, y, res) for x, y in line.coords], fill=idx[name],
-                   width=max(1, int(round(width * res / world.size))), joint="curve")
-    return np.array(img)
+        surfaces = [road_surface(line, ROAD_STYLE[cls][1]) for cls, line in roads
+                    if ROAD_STYLE[cls][0] == layer and line.intersects(sq)]
+        out[mask_of(surfaces, world, res)] = idx[layer]   # pixlar vars mitt ligger på vägbanan
+    return out
+
+
+_surfaces = {}
+
+
+def road_surface(line, width):
+    """Vägbanan som yta med exakt bredd. Pillows linjer med bredd blev upp till en pixel för smala (en
+    3 m väg blev 2 m med en pixel per meter). Ytorna sparas, så att förhandsvisningen inte buffrar om
+    datans vägar varje gång."""
+    key = (line.wkb, width)
+    g = _surfaces.get(key)
+    if g is None:
+        if len(_surfaces) > 20000:
+            _surfaces.clear()
+        g = _surfaces[key] = line.buffer(width / 2, quad_segs=4)
+    return g
 
 
 def build(project, args):
