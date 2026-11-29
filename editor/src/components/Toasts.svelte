@@ -1,0 +1,15 @@
+<script lang="ts">
+  import { editor } from '../lib/state.svelte';
+</script>
+
+<div class="toasts" aria-live="polite">
+  {#each editor.notes as n (n.id)}<div class="toast" class:fel={n.kind === 'fel'}>{n.text}</div>{/each}
+</div>
+
+<style>
+  .toasts { position: fixed; left: 50%; bottom: 44px; transform: translateX(-50%); z-index: 2000; display: flex; flex-direction: column;
+            gap: 6px; align-items: center; pointer-events: none; }
+  .toast { max-width: 560px; padding: 8px 14px; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--accent);
+           border-radius: 8px; box-shadow: var(--shadow); }
+  .toast.fel { border-left-color: var(--danger); }
+</style>

@@ -1,0 +1,69 @@
+// Datan från byggeditor.py (/api/data) och det som editorn sparar. Koordinater i meter från kartans
+// mitt: x österut, y norrut.
+export type Pt = [number, number];
+
+export interface Building {          // Topografi 10:s byggnadskontur
+  id: number; type: string; purpose: string; main: boolean; area: number;
+  poly: Pt[]; cx: number; cy: number; length: number; width: number; angle: number;
+}
+export interface CatalogItem {       // moddbyggnad (mod_katalog.py)
+  path: string; mod: string; name: string; category?: string; file: string;
+  width: number; length: number; guess?: boolean; thumb?: string | null;
+}
+export interface Placed {            // placerad moddbyggnad (byggnader.json)
+  ref: number | string; file: string; mod: string; name: string; thumb?: string | null;
+  w: number; l: number; x: number; y: number; rot: number;
+}
+export interface Vagren { bredd: number; typ: string }
+export interface Dike { bredd: number; djup: number }
+export interface Vagbank { utjamning: number; slant: number }
+
+export interface Drawing {           // ritningar.json (scripts/drawings.py)
+  kind: 'yta' | 'väg' | 'vatten' | 'träd' | 'trädrad' | 'plantering' | 'bort';
+  type?: string; points?: Pt[];
+  width?: number; profil?: string; kurva?: number; vagren?: Vagren; dike?: Dike; vagbank?: Vagbank;
+  bredd?: number; djup?: number;
+  art?: string; avstand?: number; sidor?: number; forskjutning?: number; jitter?: number;
+  blandad?: boolean; seed?: number; kant?: number;
+  ersatter?: string; vad?: string;
+}
+export interface Start {             // start.json
+  gard: Pt | null; falt: Pt[]; bredd: number; langd: number; vridning: number;
+  byggnader: boolean; plana: boolean;
+}
+export interface Field { nr: number; fruit: string; ha: number; poly: Pt[]; start?: boolean }
+export interface Vehicle { id: string; file: string; group: string; x: number; y: number; h: number | null; rot: number; ny?: boolean }
+export interface VehicleEdits {      // fordon_andringar.json (scripts/fordon.py)
+  flytt: Record<string, { a: number; tx: number; ty: number }>;
+  bort: string[];
+  nya: { id: string; file: string; mod: string | null; name: string; x: number; y: number; rot: number }[];
+  lankar: [string, string][];
+  lossa: string[];
+}
+export interface VehicleCatalogItem { file: string; name: string; brand?: string; category?: string; width?: number; length?: number; thumb?: string; mod?: string }
+export interface TreeType { art: string; stage: string; label: string; swedish: boolean }
+export interface GenRoad { id: string; klass: string; points: Pt[] }
+export interface GenWater { id: string; klass: string; linje: boolean; points: Pt[] }
+export interface Background { name: string; file: string; half: number }
+
+export interface Data {
+  title: string; half: number; buildings: Building[]; backgrounds: Background[]; catalog: CatalogItem[];
+  placed: Placed[]; doors: Record<string, number>; drawings: Drawing[]; treeTypes: TreeType[];
+  genTrees: [number, number, string][]; start: Partial<Start>; fields: Field[];
+  vehicles: Vehicle[]; vehicleEdits: Partial<VehicleEdits>; vehicleCatalog: VehicleCatalogItem[]; farmSize: number;
+  roads: GenRoad[]; waters: GenWater[]; profiles: Record<string, [string, number]>;
+  waterLines: Record<string, [number, number]>; waterAreas: Record<string, number>;
+  roadStyle: Record<string, [string, number]>;
+}
+
+export interface PreviewMeta {
+  ok: boolean; version: number; ms: number; n: number; cell: number; size: number; labelRes: number;
+  layers: string[]; water: [string, [number, number, number][], [number, number, number][]][];
+}
+export interface TextureInfo { files: string[]; unitSize: Record<string, number>; layers: string[]; colors: Record<string, number[]> }
+
+export interface Proposal { id: number; typ: 'ritning' | 'byggnad' | 'bort' | 'start' | 'startfalt'; text: string; data: any }
+export interface ClaudeStatus {
+  available?: boolean; why?: string; running: boolean; error?: string | null; log: string[]; answer?: string;
+  proposals: Proposal[]; usage?: { input: number; output: number; cache_read: number; cache_write: number }; usd?: number;
+}

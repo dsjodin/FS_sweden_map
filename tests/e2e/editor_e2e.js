@@ -1,0 +1,121 @@
+// Webbläsartest av byggeditorn mot testservern (tests/e2e/mockserver.py). Kör:
+//   python tests/e2e/mockserver.py 8790 &
+//   node tests/e2e/editor_e2e.js [http://127.0.0.1:8790] [mapp för skärmbilder]
+// Playwright behövs (npm i -g playwright eller i editor/). Testet ritar, väljer, drar, ändrar
+// egenskaper, ångrar, och gör samma sak i 3D-vyn, och kontrollerar det som sparas.
+const { chromium } = require('playwright');
+const URL = process.argv[2] || 'http://127.0.0.1:8790';
+const OUT = process.argv[3] || '.';
+let failed = 0;
+const ok = (cond, what) => { console.log((cond ? 'ok   ' : 'FEL  ') + what); if (!cond) failed++; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+(async () => {
+  const b = await chromium.launch();
+  const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+  const errs = [];
+  p.on('pageerror', e => errs.push(e.message));
+  p.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(m.text()); });
+  await p.goto(URL + '/');
+  await p.waitForSelector('.bar');
+  await p.waitForFunction(() => window.byggeditor?.ui.preview);              // förhandsvisningen är klar
+  const E = (f, a) => p.evaluate(f, a);
+  const saved = async () => (await (await p.request.get(URL + '/api/saved')).json());
+  // Vänta tills det som sparats uppfyller villkoret (sparandet sker 350 ms efter ändringen, och med
+  // 3D-vyn i en mjukvarurenderad webbläsare kan det dröja flera sekunder).
+  const until = async (cond, ms = 10000) => {
+    for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(200)) { const s = await saved(); try { if (cond(s)) return true; } catch { } }
+    return false;
+  };
+  const at = async pt => E(pt => window.byggeditor.toScreen(pt), pt);
+  const click = async pt => { const [x, y] = await at(pt); await p.mouse.click(x, y); await p.waitForTimeout(90); };
+  const drag = async (a, z) => {
+    const [x0, y0] = await at(a), [x1, y1] = await at(z);
+    await p.mouse.move(x0, y0); await p.mouse.down();
+    for (let i = 1; i <= 8; i++) await p.mouse.move(x0 + (x1 - x0) * i / 8, y0 + (y1 - y0) * i / 8);
+    await p.mouse.up(); await p.waitForTimeout(150);
+  };
+  const shot = name => p.screenshot({ path: `${OUT}/${name}.png` });
+  await p.request.post(URL + '/api/reset');
+  await E(() => window.byggeditor.setView([20, 20], 1));
+
+  // --- Mark: rita en yta, ångra och gör om
+  const D = s => s['/api/drawings'], P = s => s['/api/save'];
+  await p.keyboard.press('2'); await p.keyboard.press('a');
+  for (const q of [[-60, 60], [-20, 60], [-20, 100], [-60, 100]]) await click(q);
+  await p.keyboard.press('Enter');
+  ok(await until(s => D(s).length === 1 && D(s)[0].kind === 'yta'), 'Mark: ytan sparas');
+  await p.keyboard.press('Control+z');
+  ok(await until(s => D(s).length === 0), 'Mark: ångra tar bort ytan');
+  await p.keyboard.press('Control+y');
+  ok(await until(s => D(s).length === 1), 'Mark: gör om lägger tillbaka den');
+  await shot('2d-mark');
+
+  // --- Vägar: rita en väg, ändra bredden i egenskapspanelen, dra en punkt
+  await p.keyboard.press('3'); await p.keyboard.press('r');
+  for (const q of [[30, 120], [60, 140], [90, 120]]) await click(q);
+  await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+  ok(await p.isVisible('text=Vald väg'), 'Vägar: den nya vägen är vald');
+  const w = p.locator('aside >> text=Bredd').locator('..').locator('input').first();
+  await w.fill('6'); await w.press('Enter');
+  ok(await until(s => D(s).some(d => d.kind === 'väg' && d.width === 6)), 'Vägar: bredden 6 m sparas');
+  await drag([60, 140], [60, 160]);
+  ok(await until(s => D(s).some(d => d.kind === 'väg' && Math.abs(d.points[1][1] - 160) < 1.5)), 'Vägar: punkten går att dra');
+  await shot('2d-vag');
+
+  // --- Byggnader: välj kontur, ta den som passar bäst, dra och vrid den
+  await p.keyboard.press('1'); await click([10, 5]);
+  ok(await p.isVisible('text=Passar bäst'), 'Byggnader: konturen visar bästa förslag');
+  await p.locator('aside button.item').first().click();
+  ok(await until(s => P(s).length === 1 && P(s)[0].name === 'Röd lada'), 'Byggnader: ladan placeras på konturen');
+  await drag([10, 5], [30, 5]);
+  ok(await until(s => Math.abs(P(s)[0].x - 30) < 1.5), 'Byggnader: ladan går att dra');
+  const rot0 = P(await saved())[0].rot;
+  await p.keyboard.press('e');
+  ok(await until(s => P(s)[0].rot !== rot0), 'Byggnader: E vrider');
+  await p.keyboard.press('Escape');
+
+  // --- Katalogen
+  await p.keyboard.press('p'); await p.waitForSelector('.dialog');
+  ok(await p.locator('.dialog .card').count() === 2, 'Katalogen: två byggnader');
+  await p.locator('.dialog .card', { hasText: 'Bostadshus' }).click();
+  await click([-100, -100]);
+  ok(await until(s => P(s).length === 2), 'Katalogen: fri placering');
+
+  // --- Mörkt läge
+  await E(() => { window.byggeditor.ui.theme = 'mörkt'; }); await p.waitForTimeout(200);
+  await shot('2d-mork'); await E(() => { window.byggeditor.ui.theme = 'ljust'; });
+
+  // --- 3D: samma verktyg
+  await p.keyboard.press('Tab');
+  await p.waitForFunction(() => window.byggeditor.ready3d(), null, { timeout: 30000 });
+  await p.waitForTimeout(1500);
+  await shot('3d');
+  await drag([30, 5], [40, 15]);
+  ok(await until(s => Math.abs(P(s)[0].x - 40) < 2.5 && Math.abs(P(s)[0].y - 15) < 2.5), '3D: byggnaden går att dra');
+  await p.keyboard.press('2'); await p.keyboard.press('a');
+  for (const q of [[60, -20], [90, -20], [90, 10]]) await click(q);
+  await p.keyboard.press('Enter');
+  ok(await until(s => D(s).filter(d => d.kind === 'yta').length === 2), '3D: en yta ritas med klick');
+  await p.keyboard.press('3'); await click([60, 160]); await p.waitForTimeout(300);
+  ok(await p.isVisible('text=Vald väg'), '3D: vägen väljs med klick');
+  await drag([90, 120], [100, 110]);
+  ok(await until(s => Math.abs(D(s).find(d => d.kind === 'väg').points[2][0] - 100) < 2.5), '3D: vägens punkt går att dra');
+  await shot('3d-vag');
+  await p.keyboard.press('Tab'); await p.waitForTimeout(300);
+  ok(await p.isVisible('.map'), 'Tab: tillbaka till 2D');
+
+  // --- Claude (låtsad i testservern)
+  await p.keyboard.press('c'); await p.fill('.drawer textarea', 'allé av ek till gården');
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.prop', { timeout: 15000 });
+  await p.waitForFunction(() => !window.byggeditor.claude.running, null, { timeout: 15000 });
+  const n0 = D(await saved()).length;
+  await p.click('text=Godkänn valda');
+  ok(await until(s => D(s).length === n0 + 2), 'Claude: två förslag godkänns');
+  await shot('claude');
+
+  ok(errs.length === 0, 'inga fel i sidan' + (errs.length ? ': ' + errs.join(' | ') : ''));
+  await b.close();
+  process.exit(failed ? 1 : 0);
+})();

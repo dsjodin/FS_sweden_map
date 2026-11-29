@@ -1,0 +1,219 @@
+// Åtgärder som verktygen, egenskapspanelen, tangentbordet och Claude delar. Varje åtgärd ändrar
+// tillståndet och avslutar med editor.commit(), så att det sparas och blir ett steg att ångra.
+import { api } from './api';
+import { bboxOf, curve, fit, inside, nearestOnSegment, overlaps, placeOnContour, startRot, wrap180 } from './geo';
+import { editor } from './state.svelte';
+import type { Building, CatalogItem, Drawing, GenRoad, GenWater, Pt } from './types';
+import { allVehicles, members, removeGroup, rotateGroup } from './vehicles';
+
+export const isNet = (d: Drawing) => d.kind === 'väg' || d.kind === 'vatten';
+export const isWaterLine = (d: Drawing) => d.kind === 'vatten' && !!editor.data?.waterLines[d.type || ''];
+export const isArea = (d: Drawing) => d.kind === 'yta' || d.kind === 'plantering' || (d.kind === 'vatten' && !isWaterLine(d));
+export const replacedIds = () => new Set(editor.drawings.filter(d => d.ersatter).map(d => d.ersatter!));
+
+// --- Byggnader ------------------------------------------------------------------------------------
+export function placeOn(b: Building, c: CatalogItem) {
+  editor.placed = editor.placed.filter(p => p.ref !== b.id);
+  const p = placeOnContour(b, c);
+  editor.placed.push(p);
+  editor.sel = { kind: 'placed', p: editor.placed[editor.placed.length - 1] };
+  editor.commit('placed');
+}
+
+export function placeFree(c: CatalogItem | NonNullable<typeof editor.opts.freeItem>, at: Pt) {
+  const angle = editor.start.gard ? (editor.start.vridning + 180) % 180 : 0;   // vriden som gårdsplanen
+  const p = { ref: 'fri-' + Date.now(), file: c.path, mod: c.mod, name: c.name, thumb: c.thumb, w: c.width, l: c.length,
+              x: at[0], y: at[1], rot: startRot({ angle }, c) };
+  editor.placed.push(p);
+  editor.sel = { kind: 'placed', p: editor.placed[editor.placed.length - 1] };
+  editor.commit('placed');
+}
+
+export function rotateSelected(deg: number) {
+  const s = editor.sel;
+  if (s?.kind === 'placed') { s.p.rot = wrap180(s.p.rot + deg); editor.commit('placed'); }
+  else if (s?.kind === 'vehicle') { rotateGroup(editor.data!, editor.VE, s.id, deg); editor.commit('vehicles'); }
+  else if (editor.mode === 'start' && editor.start.gard) { editor.start.vridning = wrap180(editor.start.vridning + deg); editor.commit('start'); }
+}
+
+export function nudge(dx: number, dy: number) {
+  const s = editor.sel;
+  if (s?.kind === 'placed') { s.p.x += dx; s.p.y += dy; editor.commit('placed'); }
+  else if (s?.kind === 'vehicle') {
+    for (const v of members(editor.data!, editor.VE, s.id)) {
+      const e = editor.VE.flytt[v.id] || (editor.VE.flytt[v.id] = { a: 0, tx: 0, ty: 0 });
+      e.tx += dx; e.ty += dy;
+    }
+    editor.commit('vehicles');
+  } else if (s?.kind === 'drawing' && s.d.kind === 'träd' && s.d.points) {
+    s.d.points[0] = [s.d.points[0][0] + dx, s.d.points[0][1] + dy]; editor.commit('drawings');
+  }
+}
+
+/** Dörren sitter delta grader moturs från pilen: vrid alla av modellen, pilen står kvar. */
+export function fixDoor(delta: number) {
+  const s = editor.sel;
+  if (s?.kind !== 'placed') return;
+  const file = s.p.file;
+  editor.doors[file] = (((editor.doors[file] || 0) + delta) % 360 + 360) % 360;
+  for (const p of editor.placed) if (p.file === file) p.rot = wrap180(p.rot - delta);
+  editor.commit('placed', 'doors');
+}
+
+export function deleteSelected() {
+  const s = editor.sel;
+  if (s?.kind === 'placed') { editor.placed = editor.placed.filter(p => p !== s.p); editor.sel = null; editor.commit('placed'); }
+  else if (s?.kind === 'drawing') { editor.drawings = editor.drawings.filter(d => d !== s.d); editor.sel = null; editor.commit('drawings'); }
+  else if (s?.kind === 'vehicle') { removeGroup(editor.data!, editor.VE, s.id); editor.sel = null; editor.commit('vehicles'); }
+}
+
+/** Lasso: bästa moddbyggnaden på varje kontur utan byggnad inne i slingan. */
+export function lassoFill(poly: Pt[], cands: CatalogItem[]) {
+  const d = editor.data!, done = new Set(editor.placed.map(p => p.ref));
+  if (!cands.length) { editor.note('Inga byggnader i katalogen matchar filtret.', 'fel'); return; }
+  let n = 0, skip = 0;
+  for (const b of d.buildings) {
+    if (done.has(b.id) || (editor.opts.hideSmall && b.area < 30) || !inside([b.cx, b.cy], poly)) continue;
+    let best: CatalogItem | null = null, bs = Infinity;
+    for (const c of cands) { const s = fit(b, c); if (s < bs) { bs = s; best = c; } }
+    if (!best || bs > editor.opts.lassoMax) { skip++; continue; }
+    editor.placed.push(placeOnContour(b, best)); n++;
+  }
+  editor.sel = null; editor.commit('placed');
+  editor.note(`${n} byggnader placerade` + (skip ? `, ${skip} konturer utan byggnad inom ${editor.opts.lassoMax} m avvikelse` : '') + '.');
+}
+
+// --- Ritningar ------------------------------------------------------------------------------------
+/** Penseldraget slås ihop med (eller dras bort från) ytor av samma typ som det rör (servern räknar). */
+export async function finishBrush(pts: Pt[], erase: boolean) {
+  const r = editor.opts.brushRadius, type = editor.opts.areaType, bb = bboxOf(pts, r);
+  const targets = editor.drawings.filter(d => d.kind === 'yta' && d.type === type && overlaps(bboxOf(d.points!), bb));
+  if (erase && !targets.length) return;
+  try {
+    const res = await api.geomStroke({ points: pts, radius: r, erase, simplify: 0.5, with: targets.map(d => d.points!) });
+    const at = targets.length ? editor.drawings.indexOf(targets[0]) : editor.drawings.length;
+    const rest = editor.drawings.filter(d => !targets.includes(d));
+    rest.splice(Math.min(at, rest.length), 0, ...res.polygons.map(p => ({ kind: 'yta' as const, type, points: p })));
+    editor.drawings = rest; editor.sel = null; editor.commit('drawings');
+  } catch (e) { editor.note('Penseln: ' + (e as Error).message, 'fel'); }
+}
+
+export function finishCurrent() {
+  const c = editor.current;
+  if (!c) return;
+  const pts = (c.points || []).filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) > 0.5);
+  if (pts.length >= (isArea(c) ? 3 : 2)) {
+    c.points = pts;
+    editor.drawings.push(c);
+    editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - 1], pt: -1 };
+    editor.commit('drawings');
+  }
+  editor.current = null; editor.tool = 'valj';
+}
+
+export function removePoint(d: Drawing, i: number) {
+  if (!d.points || d.points.length <= (isArea(d) ? 3 : 2)) return;
+  d.points.splice(i, 1);
+  if (editor.sel?.kind === 'drawing') editor.sel.pt = -1;
+  editor.commit('drawings');
+}
+
+/** Dela en ritad väg eller ett vattendrag vid styrpunkt i. */
+export function splitAt(d: Drawing, i: number) {
+  if (!d.points || i <= 0 || i >= d.points.length - 1) return;
+  const rest: Drawing = JSON.parse(JSON.stringify(d));
+  delete rest.ersatter;
+  rest.points = d.points.slice(i); d.points = d.points.slice(0, i + 1);
+  editor.drawings.splice(editor.drawings.indexOf(d) + 1, 0, rest);
+  editor.commit('drawings');
+}
+
+/** Väglinjer som en ny väg kan fästa mot. */
+function netLines(exclude: Drawing | null): Pt[][] {
+  const gone = replacedIds(), d = editor.data!;
+  return d.roads.filter(f => !gone.has(f.id)).map(f => f.points)
+    .concat(editor.drawings.filter(x => x.kind === 'väg' && x !== exclude && x.points).map(x => curve(x.points!, x.kurva)));
+}
+
+/** Närmaste punkt på en annan väg inom reach meter (korsningar). */
+export function snapPoint(p: Pt, exclude: Drawing | null, reach = 3): Pt {
+  let best: Pt | null = null, bd = reach;
+  for (const line of netLines(exclude)) for (let i = 0; i < line.length - 1; i++) {
+    const { q, d } = nearestOnSegment(p, line[i], line[i + 1]);
+    if (d < bd) { bd = d; best = [Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10]; }
+  }
+  return best || p;
+}
+
+/** Ta över en väg eller ett vatten från datan som en ritad kopia. */
+export function adoptGen(what: 'väg' | 'vatten', f: GenRoad | GenWater) {
+  const d = editor.data!;
+  let n: Drawing;
+  if (what === 'väg') {
+    const [layer, width] = d.roadStyle[f.klass] || ['gravel01', 4];
+    n = { kind: 'väg', profil: '', type: layer === 'asphalt01' ? 'asfaltväg' : 'grusväg', width, kurva: 0,
+          vagren: { bredd: 0, typ: 'gräs' }, points: f.points.map(p => [...p] as Pt), ersatter: f.id };
+  } else if ((f as GenWater).linje) {
+    n = { kind: 'vatten', type: 'bäck', bredd: d.waterLines['bäck']?.[0] ?? 2.4, djup: d.waterLines['bäck']?.[1] ?? 0.7, kurva: 0,
+          points: f.points.map(p => [...p] as Pt), ersatter: f.id };
+  } else {
+    n = { kind: 'vatten', type: 'sjö', djup: d.waterAreas['sjö'] ?? 2, points: f.points.map(p => [...p] as Pt), ersatter: f.id };
+  }
+  editor.drawings.push(n);
+  editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - 1], pt: -1 };
+  editor.commit('drawings');
+}
+
+export function removeGen(what: 'väg' | 'vatten', f: GenRoad | GenWater) {
+  editor.drawings.push({ kind: 'bort', ersatter: f.id, vad: what === 'väg' ? f.klass : (f as GenWater).linje ? 'vattendrag' : 'vattenyta' });
+  editor.sel = null; editor.commit('drawings');
+}
+
+// --- Träd -----------------------------------------------------------------------------------------
+const square = (x: number, y: number, h = 1.5): Pt[] => [[x - h, y - h], [x + h, y - h], [x + h, y + h], [x - h, y + h]];
+
+/** Ett träd från bygget bort: ett litet "inga träd"-område tar bort det vid nästa bygge. */
+export function removeGenTree(x: number, y: number) {
+  editor.drawings.push({ kind: 'yta', type: 'inga träd', points: square(x, y) });
+  editor.commit('drawings');
+}
+
+/** Ett träd från bygget blir ett utsatt träd som går att flytta och byta art på. */
+export function adoptGenTree(x: number, y: number, stage: string): Drawing {
+  editor.drawings.push({ kind: 'yta', type: 'inga träd', points: square(x, y) });
+  editor.drawings.push({ kind: 'träd', type: stage, art: stage.split('_')[0], points: [[x, y]] });
+  const d = editor.drawings[editor.drawings.length - 1];
+  editor.sel = { kind: 'drawing', d, pt: -1 };
+  return d;
+}
+
+export function newPlanting(kind: 'trädrad' | 'plantering'): Drawing {
+  const t = editor.data!.treeTypes.find(t => t.stage === editor.opts.treeType) || editor.data!.treeTypes[0];
+  const seed = Math.floor(Math.random() * 1e9);
+  return kind === 'trädrad'
+    ? { kind, type: t.stage, art: t.art, avstand: 8, sidor: 2, forskjutning: 4, jitter: 0.15, blandad: false, seed, points: [] }
+    : { kind, type: t.stage, art: t.art, avstand: 6, kant: 1, jitter: 0.5, blandad: true, seed, points: [] };
+}
+
+export function newRoad(): Drawing {
+  const [type, width] = editor.data!.profiles[editor.opts.roadProfile] || ['grusväg', 3.5];
+  return { kind: 'väg', profil: editor.opts.roadProfile, type, width, kurva: 0.5, vagren: { bredd: 0, typ: 'gräs' }, points: [] };
+}
+
+export function newWater(): Drawing {
+  const d = editor.data!, t = editor.opts.waterType, line = d.waterLines[t];
+  return line ? { kind: 'vatten', type: t, bredd: line[0], djup: line[1], kurva: 0.5, points: [] }
+              : { kind: 'vatten', type: t, djup: d.waterAreas[t], points: [] };
+}
+
+// --- Maskiner -------------------------------------------------------------------------------------
+export function addVehicle(at: Pt) {
+  const v = editor.opts.newVehicle;
+  if (!v) return;
+  const id = 'ny' + Date.now();
+  editor.VE.nya.push({ id, file: v.file, mod: v.mod || null, name: v.name, x: at[0], y: at[1], rot: 0 });
+  editor.sel = { kind: 'vehicle', id }; editor.opts.newVehicle = null; editor.tool = 'valj';
+  editor.commit('vehicles');
+}
+
+export const vehicleCount = () => (editor.data ? allVehicles(editor.data, editor.VE).length : 0);
