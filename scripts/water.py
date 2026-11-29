@@ -87,9 +87,9 @@ def snap_lines(game, world, waterways):
     return out
 
 
-def road_banks(game, world, transform, water_polys, roads):
+def road_banks(game, world, transform, water_polys, roads, open_zone=None):
     """Där en väg korsar en vattenyta (höjdmodellen saknar broar) byggs en vägbank i vägens
-    höjd strax utanför vattnet, så att vägen går att köra på."""
+    höjd strax utanför vattnet, så att vägen går att köra på. Inte där en bro går (open_zone)."""
     for width, line in roads:
         for poly in water_polys:
             if not line.intersects(poly):
@@ -102,27 +102,33 @@ def road_banks(game, world, transform, water_polys, roads):
             pts = np.array(pts)
             level = float(np.median(_sample(game, world, pts[:, 0], pts[:, 1])))
             bank = line.buffer(width / 2 + 1.5).intersection(poly.buffer(3))
+            if open_zone is not None:
+                bank = bank.difference(open_zone)
             if bank.is_empty:
                 continue
             m = rasterize([(bank, 1)], out_shape=game.shape, transform=transform, dtype="uint8") > 0
             game[m] = np.maximum(game[m], level)
 
 
-def build_water(game, world, areas, waterways, roads=(), lake_depths=()):
+def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges=()):
     """Sänker terrängen (game, spelets höjder) under vattnet och returnerar vattenytorna som
     [(namn, vertices [(e, n, höjd)], trianglar [(i, j, k)])]. roads = [(bredd, linje)]:
     under vägar blir det varken vatten eller ränna (trummor och broar). lake_depths = [(yta, djup)]
     för byggeditorns ritade sjöar och dammar, andra vattenytor får LAKE_DEPTH. Vattendrag med en
-    klass i STREAM_PARAMS får sin egen bredd och sitt eget djup."""
+    klass i STREAM_PARAMS får sin egen bredd och sitt eget djup. bridges = brornas ytor (broar.footprint):
+    där går vattnet och rännan under vägen, och ingen vägbank byggs."""
     n = game.shape[0]
     transform, _upp = _grid(world, n)
     road_zone = shapely.union_all([ln.buffer(w / 2 + ROAD_GAP) for w, ln in roads]) if roads else None
+    open_zone = shapely.union_all(list(bridges)) if bridges else None
+    if road_zone is not None and open_zone is not None:
+        road_zone = road_zone.difference(open_zone)          # under broarna: vattnet går igenom
     if road_zone is not None:
         shapely.prepare(road_zone)
     inner_sq = world.square(4)
     road_banks(game, world, transform,
                [p for c, g in areas if c == "water" for p in _polys(g.intersection(inner_sq)) if p.area > 50],
-               [(w, ln) for w, ln in roads if ln.intersects(inner_sq)])
+               [(w, ln) for w, ln in roads if ln.intersects(inner_sq)], open_zone)
     low = np.array(Image.fromarray(game.astype(np.float32)).filter(ImageFilter.MinFilter(2 * SHORE_SEARCH + 1)))
     bed = np.array(Image.fromarray(game.astype(np.float32)).filter(ImageFilter.MinFilter(3)))   # dikesbotten
     inner = world.square(4)

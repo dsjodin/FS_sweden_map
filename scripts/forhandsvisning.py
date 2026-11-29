@@ -29,6 +29,7 @@ from shapely.ops import unary_union
 
 import build_map as bm
 import drawings as drawn
+import broar
 import water
 
 HEIGHT_STEP = 2           # var annan höjdpunkt: 4 m mellan punkterna i 3D-vyn
@@ -108,9 +109,10 @@ class Preview:
         self._fields_cache = (key, out)
         return out
 
-    def compute(self, items, edges=None):
+    def compute(self, items, edges=None, bridges=None):
         """Räkna om med ritningarna items (listan i ritningar.json) och kanterna edges (som kanter.json).
-        Skriver bilderna och höjderna i forhandsvisning/ och returnerar beskrivningen för byggeditorn."""
+        bridges: brornas inställningar (som maps/<namn>/broar.json). Skriver bilderna och höjderna i
+        forhandsvisning/ och returnerar beskrivningen för byggeditorn, med broarna."""
         with self.lock:
             t0 = time.time()
             tider, tp = {}, [t0]
@@ -131,6 +133,11 @@ class Preview:
             replaced = {d["ersatter"] for d in items if d.get("ersatter")}
             areas, roads, waterways = drawn.apply_land(self._data(replaced), ds, bm.ROAD_STYLE, bm.WATER_CUT,
                                                        replace=False)[:3]
+            found = broar.crossings([(bm.ROAD_STYLE[c][1], ln) for c, ln in roads], waterways,
+                                    [p for c, g in areas if c == "water" for p in water._polys(g) if p.area > 50])
+            all_bridges = broar.resolve(found, bridges or [], w)
+            bro = [b for b in all_bridges if b["typ"] == "bro"]
+            holes = [broar.footprint(b) for b in bro]
             lap("vägar och vatten")
             if own:
                 base = self._fields(base, replaced, roads, edges)
@@ -138,16 +145,19 @@ class Preview:
             houses = self._load("byggnader.json", lambda p: [Polygon([(w.e0 + x, w.n0 + y) for x, y in b])
                                                             for b in json.loads(p.read_text(encoding="utf-8"))]) \
                 if (self.dir / "byggnader.json").exists() else []
-            labels = bm.paint_over(base.copy(), roads, w, drawn.overrides(ds, houses))
+            labels = bm.paint_over(base.copy(), roads, w, drawn.overrides(ds, houses), holes)
             free = ~np.isin(labels, [bm.GROUND_NAMES.index("gravel01"), bm.GROUND_NAMES.index("asphalt01")])
             sel = (yard != 255) & free
             labels[sel] = yard[sel]
             lap("marklager")
             game = h0.copy()
             drawn.roadbed(game, w, ds)
+            broar.deck_heights(game, w, bro)
+            broar.ramps(game, w, bro)
             lap("vägbankar")
             meshes = water.build_water(game, w, areas, waterways, [(bm.ROAD_STYLE[c][1], ln) for c, ln in roads],
-                                       drawn.lake_depths(ds))
+                                       drawn.lake_depths(ds), [broar.opening(b) for b in bro])
+            bmesh = {b["id"]: broar.mesh(b, lambda e, n: float(water._sample(game, w, e, n))) for b in bro}
             lap("vattnet")
             Image.fromarray(labels.astype(np.uint8)).save(self.dir / "nu_index.png", compress_level=1)
             # Färgbilden till 2D-kartan: 2 m per pixel på kartor större än 2 km räcker och går fyra gånger fortare.
@@ -165,7 +175,8 @@ class Preview:
                    for name, verts, faces in meshes]
             return {"ok": True, "version": self.version, "ms": round((time.time() - t0) * 1000),
                     "n": int(h.shape[0]), "cell": cell, "size": w.size, "labelRes": int(labels.shape[0]),
-                    "layers": bm.GROUND_NAMES, "water": rel, "tider": tider}
+                    "layers": bm.GROUND_NAMES, "water": rel, "tider": tider,
+                    "broar": broar.for_editor(all_bridges, [bmesh.get(b["id"], []) for b in all_bridges], w)}
 
     def window(self, x, y, r):
         """Höjderna med full upplösning (2 m) i en kvadrat runt (x, y) (meter från mitten, y norrut), för

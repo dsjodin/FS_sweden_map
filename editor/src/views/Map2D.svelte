@@ -11,6 +11,7 @@
   import { hitTest } from '../lib/hittest';
   import { claude } from '../lib/claude.svelte';
   import { noTreeTest } from '../lib/plain.svelte';
+  import { allBridges, rect, shape } from '../lib/bridges';
   import { editor } from '../lib/state.svelte';
   import * as tools from '../lib/tools';
   import type { Pt } from '../lib/types';
@@ -228,6 +229,21 @@
       }
       return () => { g.removeLayer(mine); };
     });
+  });
+
+  // --- Broar där vägar korsar vatten -----------------------------------------------------------
+  $effect(() => {
+    if (!ready) return;
+    const g = group('bridges'), canvas = rend('bridges'); g.clearLayers();
+    if (!ui.layers.net) return;
+    const sel = editor.sel, on = editor.mode === 'vag';
+    void JSON.stringify(editor.broar);
+    for (const b of allBridges()) {
+      const s = shape(b), isSel = sel?.kind === 'bridge' && sel.id === b.id;
+      const col = s.typ === 'bro' ? '#8d6e63' : s.typ === 'trumma' ? WATER : '#9e9e9e';
+      L.polygon(rect(b).map(ll), { renderer: canvas, interactive: false, color: isSel ? SEL : col, weight: isSel ? 3 : on ? 2 : 1,
+        dashArray: s.typ === 'bro' ? undefined : '4 3', fillColor: col, fillOpacity: s.typ === 'bro' ? (on ? 0.75 : 0.5) : 0.15 }).addTo(g);
+    }
   });
 
   // --- Träd -------------------------------------------------------------------------------------

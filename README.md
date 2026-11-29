@@ -133,6 +133,14 @@ sätter ut träd av vald art och storlek. Ritningarna sparas i
 `maps/<namn>/ritningar.json` och läggs ovanpå datan av `build_map.py`
 (se `scripts/drawings.py`).
 
+**Broar.** Där en väg korsar ett vattendrag eller en vattenyta lägger bygget en bro: vattnet och
+rännan fortsätter under den, vägen går upp till däcket från terrängen, och bron blir en modell med
+kollision i kartan (betong som standard). I läget Vägar & vatten syns broarna som bruna rutor. Klicka
+på en för att byta till trumma (vattnet i rör under vägen) eller vägbank, välja variant (betong, trä,
+sten eller en bro ur moddkatalogen), ändra längd, bredd, fri höjd över vattnet och räcken, och vrida
+den. Dra den för att flytta den längs vägen. Ändringarna sparas i `maps/<namn>/broar.json` och gäller
+korsningen närmast, även om vägen ritas om lite (se `scripts/broar.py`).
+
 Läget **Start** väljer var startgården står (en gul gårdsplan som går att dra, med valfri
 bredd, längd och vridning, med eller utan spelets gårdshus, maskinhall och silo) och vilka
 fält du äger från start (klicka på fälten från senaste bygget). Valen sparas i

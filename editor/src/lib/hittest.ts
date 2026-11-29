@@ -5,7 +5,8 @@ import { genParts, insideArea, isArea, isNet, isWaterLine, openFields, openLand,
 import { corners, curve, distToLine, farmCorners, inside, nearestOnSegment, treeRadius, treesOf } from './geo';
 import { noTreeTest } from './plain.svelte';
 import { editor } from './state.svelte';
-import type { BaseField, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt } from './types';
+import type { BaseField, Bridge, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt } from './types';
+import { allBridges, rect } from './bridges';
 import { allVehicles, inRect, pose, vehInfo } from './vehicles';
 
 export type Hit =
@@ -18,6 +19,7 @@ export type Hit =
   | { kind: 'gen'; what: 'väg' | 'vatten'; f: GenRoad | GenWater }
   | { kind: 'genfield'; f: BaseField }
   | { kind: 'genhandle'; part: number; i: number }          // en punkt i det valda från datan
+  | { kind: 'bridge'; b: Bridge }
   | { kind: 'genmid'; part: number; i: number; at: Pt }     // en ny punkt på en kant i det valda från datan
   | { kind: 'genland'; a: LandArea }
   | { kind: 'vehicle'; id: string }
@@ -88,6 +90,7 @@ export function hitTest(p: Pt, tol: number): Hit | null {
       return null;
     }
     case 'vag': {
+      for (const b of allBridges()) if (inside(p, rect(b))) return { kind: 'bridge', b };   // broarna först
       for (let i = editor.drawings.length - 1; i >= 0; i--) {
         const d = editor.drawings[i];
         if (!isNet(d) || !d.points) continue;

@@ -91,6 +91,8 @@ export interface GrassZones {
   mark: GrassKind; tomt: GrassKind; slaget: number; vagren: number; akerren: number;
   lawns: Pt[][]; fields: Pt[][]; areas: { pts: Pt[]; kind: GrassKind }[];
 }
+/** Brornas färger per material (broar.MATERIALS). */
+const BRIDGE_COLORS: Record<string, number> = { betong: 0x9e9e99, sten: 0x857f75, mur: 0x8c7366, tra: 0x6b4d30, stal: 0x5a5e66 };
 /** Tuvans höjd i meter per gräshöjd (0 = inga tuvor, bara marken). */
 const GRASS_HEIGHT: Record<GrassKind, number> = { klippt: 0, kort: 0.13, mellan: 0.32, högt: 0.6, örter: 0.55 };
 
@@ -578,6 +580,20 @@ export class Scene3D {
   /** Vägarnas mittlinjer och halva bredd (m): gräset slutar vid vägens verkliga kant, inte i trappsteg. */
   setRoads(list: { pts: Pt[]; half: number }[]) { this.roads = list; this.grassAt = null; }
   setGrassZones(z: GrassZones) { this.zones = z; this.grassAt = null; }
+
+  /** Broarna från förhandsvisningen: trianglar per material i kartans meter (broar.for_editor). */
+  setBridges(list: { mesh: [string, [number, number, number][], [number, number, number][], [number, number, number][]][] }[]) {
+    const g = this.group('bridges');
+    for (const b of list) for (const [name, verts, normals, tris] of b.mesh) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(verts.flatMap(([x, y, z]) => [x, z, -y]), 3));
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals.flatMap(([x, y, z]) => [x, z, -y]), 3));
+      geo.setIndex(tris.flat());
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: BRIDGE_COLORS[name] ?? 0x9e9e9e, roughness: 0.9 }));
+      mesh.castShadow = mesh.receiveShadow = true;
+      g.add(mesh);
+    }
+  }
   setVehicles(list: Vehicle3D[]) { this.vehicles = list; if (this.h) this.buildVehicles(); }
   /** Överlägget i två delar: konturerna (live = false) byggs om sällan, det som dras i (live = true) ofta. */
   setOverlay(o: Overlay3D, live = false) {

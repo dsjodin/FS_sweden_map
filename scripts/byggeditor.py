@@ -134,6 +134,7 @@ def main():
     project = open_map(args.map)
 
     import build_map as bm
+    import broar
     world = bm.World(project)
     out = project.build / "editor"
     print("Förbereder byggnader och bakgrunder ...")
@@ -277,6 +278,7 @@ def main():
                                                   "fieldsBase": build_json("falt_bas.json"),
                                                   "landAreas": build_json("markytor.json"),
                                                   "kanter": bm.load_edges(project),
+                                                  "broar": broar.load(project),
                                                   "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,
                                                   "waterAreas": drawn.WATER_AREAS,
                                                   "roadStyle": {k: v for k, v in bm.ROAD_STYLE.items()},
@@ -352,6 +354,10 @@ def main():
             if self.path == "/api/start":
                 start.write_text(json.dumps(json.loads(body or b"{}"), indent=1) + "\n", encoding="utf-8")
                 return self.send(200, b'{"ok": true}')
+            if self.path == "/api/broar":
+                (project.dir / "broar.json").write_text(json.dumps(json.loads(body or b"[]"), indent=1, ensure_ascii=False)
+                                                        + "\n", encoding="utf-8")
+                return self.send(200, b'{"ok": true}')
             if self.path == "/api/kanter":
                 req = json.loads(body or b"{}")
                 vals = bm.clean_edges(req)
@@ -396,7 +402,8 @@ def main():
                     return self.send(409, json.dumps({"error": "Bygg kartan en gång (med den här versionen av "
                                                                "build_map.py) så finns underlaget."}).encode())
                 req = json.loads(body or b"{}")
-                return self.send(200, json.dumps(preview.compute(req.get("drawings", []), req.get("kanter"))).encode())
+                return self.send(200, json.dumps(preview.compute(req.get("drawings", []), req.get("kanter"),
+                                                                 req.get("broar"))).encode())
             if self.path == "/api/geom":
                 try:
                     return self.send(200, json.dumps(geom_op(json.loads(body or b"{}"))).encode())

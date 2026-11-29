@@ -51,7 +51,7 @@ class UI {
     if (this.previewBusy) { this.again = true; return; }
     this.previewBusy = true;
     try {
-      const m = await api.preview($state.snapshot(editor.drawings), $state.snapshot(editor.kanter));
+      const m = await api.preview($state.snapshot(editor.drawings), $state.snapshot(editor.kanter), $state.snapshot(editor.broar));
       this.preview = m; this.previewError = null; this.version++;
       this.onPreview(m);
     } catch (e) {
@@ -68,7 +68,8 @@ class UI {
     try {
       const snap = <T>(v: T): T => $state.snapshot(v) as T;
       await Promise.all([api.savePlaced(snap(editor.placed)), api.saveDrawings(snap(editor.drawings)),
-                         api.saveStart(snap(editor.start)), api.saveVehicles(snap(editor.VE)), api.saveKanter(snap(editor.kanter))]);
+                         api.saveStart(snap(editor.start)), api.saveVehicles(snap(editor.VE)), api.saveKanter(snap(editor.kanter)),
+                         api.saveBroar(snap(editor.broar))]);
       const r = await api.buildStart();
       if (!r.ok) this.buildLog += 'Ett bygge pågår redan, visar dess logg.\n';
     } catch (e) {

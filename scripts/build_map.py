@@ -65,6 +65,7 @@ from analyze_area import load_features  # noqa: E402
 import fs25_objects as obj  # noqa: E402
 import landcover  # noqa: E402
 import water  # noqa: E402
+import broar  # noqa: E402
 import drawings as drawn  # noqa: E402
 import prefab_trees  # noqa: E402
 import fastigheter  # noqa: E402
@@ -375,9 +376,10 @@ def ground_base(areas, world, fields, res, buildings=()):
     return np.array(img)
 
 
-def paint_over(base, roads, world, overrides=()):
+def paint_over(base, roads, world, overrides=(), holes=()):
     """Byggeditorns ytor (overrides) och sedan vägarna, grus först och asfalt överst, ovanpå
-    ground_base. Används av bygget och av byggeditorns förhandsvisning (forhandsvisning.py)."""
+    ground_base. Används av bygget och av byggeditorns förhandsvisning (forhandsvisning.py). holes =
+    brornas ytor: där målas ingen vägbana (vattnet och rännan syns under bron)."""
     res = base.shape[0]
     img = Image.fromarray(base.astype(np.uint8))
     d = ImageDraw.Draw(img)
@@ -386,6 +388,7 @@ def paint_over(base, roads, world, overrides=()):
     for layer, geom in overrides:
         draw_polygon(d, geom, world, res, idx[layer], idx[layer])
     out = np.array(img)
+    before = out.copy()
     # Spelet blandar marklagren mjukt mellan pixlarna, så en väg på N pixlar är rent grus bara på N - 1.
     # Vägen målas därför en pixel bredare: det rena gruset blir lika brett som vägens bredd, och
     # övergången till gräs ligger utanför.
@@ -394,6 +397,9 @@ def paint_over(base, roads, world, overrides=()):
         surfaces = [road_surface(line, ROAD_STYLE[cls][1] + px) for cls, line in roads
                     if ROAD_STYLE[cls][0] == layer and line.intersects(sq)]
         out[mask_of(surfaces, world, res)] = idx[layer]   # pixlar vars mitt ligger på vägbanan
+    if holes:
+        under = mask_of(list(holes), world, res)
+        out[under] = before[under]
     return out
 
 
@@ -441,6 +447,13 @@ def build(project, args):
         print(f"  Ritningar från byggeditorn: {sum(d['kind'] == 'yta' for d in drawings)} ytor, "
               f"{sum(d['kind'] == 'väg' for d in drawings)} vägar, {sum(d['kind'] == 'vatten' for d in drawings)} vatten")
     osm = drawn.apply_land(osm, drawings, ROAD_STYLE, WATER_CUT)
+    # Broar där vägarna korsar vatten (broar.py): bara geometrin nu, höjderna efter planeringen.
+    crossings = broar.crossings([(ROAD_STYLE[c][1], ln) for c, ln in osm[1]], osm[2],
+                                [p for c, g in osm[0] if c == "water" for p in water._polys(g) if p.area > 50])
+    bridge_items = broar.resolve(crossings, broar.load(project), world)
+    bro = [b for b in bridge_items if b["typ"] == "bro"]
+    if crossings:
+        print(f"  Korsningar mellan väg och vatten: {len(crossings)}, varav {len(bro)} broar")
     cut = obstacles(osm[1], osm[2], world, osm[0])
     skiften = load_skiften(project, world, cut)
     save_base_fields(project.build / "falt_bas.json", skiften, world)
@@ -452,7 +465,7 @@ def build(project, args):
         fields = fastigheter.assign_fields(fields, properties, MIN_FIELD_HA)
         print(f"  Fastigheter: {len(properties)} inom kartan, {len(fields)} fält efter delning längs gränserna")
     base_labels = ground_base(osm[0], world, fields, cfg.weight_res, osm[4])
-    labels = paint_over(base_labels, osm[1], world, drawn.overrides(drawings, osm[4]))
+    labels = paint_over(base_labels, osm[1], world, drawn.overrides(drawings, osm[4]), [broar.footprint(b) for b in bro])
 
     # Farmlands. FS25 tillåter bara ett fält per markområde ("There already exists field X on farmland Y",
     # fält nummer två och framåt försvinner), så varje fält blir ett eget markområde, med fält nummer N på
@@ -528,8 +541,14 @@ def build(project, args):
         [[[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in b.exterior.coords]
          for b in osm[4] if b.geom_type == "Polygon" and b.intersects(sq)]), encoding="utf-8")
     drawn.roadbed(game, world, drawings)                    # vägbank och diken för ritade vägar
+    broar.deck_heights(game, world, bro)                    # däcket i vägens höjd, över vattnet
+    broar.ramps(game, world, bro)
     water_meshes = water.build_water(game, world, areas, osm[2],   # sänker terrängen under vattnet
-                                     [(ROAD_STYLE[c][1], ln) for c, ln in roads], drawn.lake_depths(drawings))
+                                     [(ROAD_STYLE[c][1], ln) for c, ln in roads], drawn.lake_depths(drawings),
+                                     [broar.opening(b) for b in bro])
+    bridge_meshes = [broar.mesh(b, lambda e, n: float(water._sample(game, world, e, n))) for b in bro]
+    (project.build / "broar.json").write_text(json.dumps(broar.for_editor(bridge_items, [[]] * len(bridge_items), world),
+                                                         ensure_ascii=False), encoding="utf-8")   # korsningarna
     if game.max() > gen_i3d.HEIGHT_SCALE or game.min() < 0:
         sys.exit("Höjderna hamnar utanför heightScale efter planering.")
     np.save(preview_dir / "hojd.npy", game.astype(np.float32))
@@ -617,7 +636,7 @@ def build(project, args):
     gen_i3d.emit_layer_block = emit_layer_block
     i3d_path = maps_dir / cfg.i3d
     local_files = gen_i3d.build(cfg, str(i3d_path))
-    add_fields_to_i3d(i3d_path, fields, world, height_at, spawn_pt, trees, farm, water_meshes)
+    add_fields_to_i3d(i3d_path, fields, world, height_at, spawn_pt, trees, farm, water_meshes, (bro, bridge_meshes))
 
     # Data: fs25-empty-map skriver tomma lager, sedan ersätter vi med våra.
     gen_data.build(cfg, str(data_dir))
@@ -676,7 +695,7 @@ def build(project, args):
             f"{names.get(i, 'övrig mark')}{' (startgård)' if i <= n_start else ''}\n"
             for i in range(1, n_named + n_other + 1) if ha[i] > 0), encoding="utf-8")
     placements = load_placements(project) + [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]])
-                                             for site, pl in edited]
+                                             for site, pl in edited] + broar.placements(bro, world)
     obj.write_placeables(maps_dir / "placeables.xml", farm, mill, world, placements, chosen["byggnader"])
     obj.write_fields_xml(maps_dir / "fields.xml", fields)
     obj.patch_map_xml(maps_dir / "map.xml")
@@ -752,7 +771,7 @@ def load_land(project, world):
     return (areas, roads, waterways, rail, buildings, places), sources
 
 
-def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm, water_meshes=()):
+def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm, water_meshes=(), bridges=((), ())):
     import xml.etree.ElementTree as ET
     tree = ET.parse(i3d_path)
     root = tree.getroot()
@@ -789,6 +808,7 @@ def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm,
     obj.add_store_spawn(root, farm, world, nid, height_at)
     files_cache = {}
     water.add_to_i3d(root, water_meshes, world, nid, lambda f: obj.add_file(root, f, files_cache))
+    broar.add_to_i3d(root, bridges[0], bridges[1], world, nid, lambda f: obj.add_file(root, f, files_cache))
     ET.indent(root, space="  ")
     tree.write(i3d_path, encoding="iso-8859-1", xml_declaration=True)
 

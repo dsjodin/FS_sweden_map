@@ -92,6 +92,26 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(await until(s => D(s).some(d => d.kind === 'väg' && Math.abs(d.points[1][1] - 160) < 1.5)), 'Vägar: punkten går att dra');
   await shot('2d-vag');
 
+  // --- Broar: korsningen mellan vägen och bäcken
+  const br = await E(() => (window.byggeditor.ui.preview.broar || []).map(b => [b.x, b.y, b.typ]));
+  ok(br.length >= 1 && br[0][2] === 'bro', `Broar: korsningen får en bro (${JSON.stringify(br)})`);
+  if (br.length) {
+    await E(p => window.byggeditor.setView(p, 2), [br[0][0], br[0][1]]);
+    await click([br[0][0], br[0][1]]);
+    ok(await p.isVisible('text=Korsning med'), 'Broar: bron väljs med klick');
+    await p.locator('aside select').first().selectOption('tra');
+    ok(await until(s => (s['/api/broar'] || []).some(b => b.variant === 'tra')), 'Broar: varianten trä sparas');
+    await p.click('text=Trumma');
+    ok(await until(s => s['/api/broar'].some(b => b.typ === 'trumma')), 'Broar: trumma sparas');
+    await p.waitForFunction(() => (window.byggeditor.ui.preview.broar || [])[0]?.typ === 'trumma', null, { timeout: 10000 });
+    ok(true, 'Broar: förhandsvisningen räknar om med trumman');
+    for (let i = 0; i < 4 && await E(() => window.byggeditor.editor.broar.some(b => b.typ || b.variant)); i++)
+      await p.keyboard.press('Control+z');                                   // ändringar inom en sekund är ett steg
+    ok(await until(s => !s['/api/broar'].some(b => b.typ === 'trumma' || b.variant === 'tra')), 'Broar: ångra');
+    await shot('2d-bro');
+    await E(() => window.byggeditor.setView([20, 20], 1));
+  }
+
   // --- Byggnader: välj kontur, ta den som passar bäst, dra och vrid den
   await p.keyboard.press('1'); await click([10, 5]);
   ok(await p.isVisible('text=Passar bäst'), 'Byggnader: konturen visar bästa förslag');

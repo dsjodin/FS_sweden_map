@@ -8,6 +8,8 @@
   import Num from '../Num.svelte';
   import Section from '../Section.svelte';
   import Slider from '../Slider.svelte';
+  import BridgePanel from './BridgePanel.svelte';
+  import { allBridges } from '../../lib/bridges';
 
   const D = $derived(editor.data!);
   const sel = $derived(editor.sel);
@@ -22,7 +24,10 @@
   const live = () => editor.onDrawingsChanged();
   function set(fn: (d: Drawing) => void) { if (d) { fn(d); save(); } }
   const pct = (v: number) => Math.round(v * 100) + ' %';
+  const bridge = $derived(editor.sel?.kind === 'bridge' ? allBridges().find(x => x.id === (editor.sel as { id: string }).id) ?? null : null);
 </script>
+
+{#if bridge}<BridgePanel b={bridge} />{/if}
 
 {#if editor.tool === 'väg' || editor.tool === 'valj'}
   <Section title="Ny väg">
@@ -129,7 +134,8 @@
 
 <Section>
   <p class="muted small">{counts.roads} ritade vägar, {counts.waters} ritade vatten, {counts.adopted} övertagna och {counts.removed} borttagna från datan.
-    {#if !D.roads.length && !D.waters.length}<b>Bygg kartan en gång</b> så visas vägarna och vattnet från datan.{/if}</p>
+    {#if !D.roads.length && !D.waters.length}<b>Bygg kartan en gång</b> så visas vägarna och vattnet från datan.{/if}
+    {allBridges().length} korsningar mellan väg och vatten: klicka på en bro (brun ruta) för att ändra den.</p>
 </Section>
 
 <style>

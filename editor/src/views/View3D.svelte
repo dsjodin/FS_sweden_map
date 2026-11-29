@@ -5,6 +5,7 @@
   import { onMount } from 'svelte';
   import { isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
   import { plain } from '../lib/plain.svelte';
+  import { allBridges, rect } from '../lib/bridges';
   import { api } from '../lib/api';
   import { describeHit } from '../lib/describe';
   import { corners, curve, farmCorners, inside } from '../lib/geo';
@@ -88,6 +89,7 @@
     }
     for (const ln of genOutline()) { lines.push({ pts: ln.pts, color: SEL, closed: ln.closed }); ln.pts.forEach(p => points.push({ p, color: 0xffffff })); }
     if (sel?.kind === 'placed') lines.push({ pts: corners(sel.p), color: SEL, closed: true });
+    if (sel?.kind === 'bridge') { const b = allBridges().find(x => x.id === sel.id); if (b) lines.push({ pts: rect(b), color: SEL, closed: true }); }
     if (sel?.kind === 'foot') lines.push({ pts: sel.b.poly, color: SEL, closed: true });
     if (sel?.kind === 'vehicle') {
       for (const v of allVehicles(editor.data!, editor.VE)) if (v.id === sel.id) {
@@ -191,6 +193,8 @@
     zoneTimer = setTimeout(() => s?.setGrassZones(zones), 250);
   });
   let zoneTimer: ReturnType<typeof setTimeout> | undefined;
+  // Broarna från förhandsvisningen.
+  $effect(() => { if (ready && visible && s) s.setBridges((ui.preview?.broar || []).filter(b => b.typ === 'bro')); });
   // Konturerna: läser inte punkterna i det valda, så en dragning bygger inte om dem.
   $effect(() => {
     if (!ready || !visible) return;

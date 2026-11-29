@@ -9,6 +9,7 @@ import type { Hit } from './hittest';
 import { editor } from './state.svelte';
 import type { CatalogItem, Pt } from './types';
 import { moveGroup, toggleLink } from './vehicles';
+import { base, settingsFor } from './bridges';
 
 export interface PointerEv { p: Pt; hit: Hit | null; shift: boolean; alt: boolean; button: number }
 
@@ -104,6 +105,13 @@ export function down(ev: PointerEv): boolean {
     }
     case 'gen': editor.sel = { kind: 'gen', what: hit.what, f: hit.f }; return true;
     case 'genfield': editor.sel = { kind: 'genfield', id: hit.f.id }; return true;
+    case 'bridge': {                                             // dra bron längs vägen
+      const b = hit.b, s = settingsFor(b, true)!, { u } = base(b), s0 = s.skift ?? 0;
+      editor.sel = { kind: 'bridge', id: b.id };
+      drag = { move: q => { s.skift = Math.round((s0 + (q[0] - start[0]) * u[0] + (q[1] - start[1]) * u[1]) * 10) / 10; },
+               end: () => editor.commit('broar') };
+      return true;
+    }
     case 'genland': editor.sel = { kind: 'genland', a: hit.a }; return true;
     case 'vehicle': {
       if (ev.shift && editor.sel?.kind === 'vehicle') {

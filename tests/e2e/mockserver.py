@@ -39,7 +39,7 @@ n = size // 2 + 1
 ys, xs = np.mgrid[0:n, 0:n]
 np.save(pv / "hojd_bas.npy", (30 + 0.02 * xs + 4 * np.sin(ys / 25.0) + 2 * np.cos(xs / 17.0)).astype(np.float32))
 (proj.build / "vagar.json").write_text(json.dumps(DATA_ROADS := [{"id": "r1", "klass": "länsväg", "points": [[-400, -50], [0, -40], [400, -60]]},
-            {"id": "r2", "klass": "grusväg/brukningsväg", "points": [[0, -40], [10, 150]]}]))
+            {"id": "r2", "klass": "grusväg/brukningsväg", "points": [[0, -40], [10, 150], [20, 260]]}]))
 (proj.build / "vatten.json").write_text(json.dumps([{"id": "w1", "klass": "vattendrag", "linje": True, "points": [[-400, 200], [-100, 180], [300, 230]]},
              {"id": "w2", "klass": "vattenyta", "linje": False, "points": [[200, 300], [320, 300], [300, 400], [210, 380]]}]))
 PREV = forhandsvisning.Preview(proj, world)
@@ -78,13 +78,13 @@ DATA = {"title": "test", "half": 500, "backgrounds": [], "catalog": [
   "genTrees": [[100, 100, "oak_stage04"]], "start": {}, "fields": [{"nr": 1, "fruit": "vete", "ha": 3.2, "start": True,
   "poly": [[-200,-200],[-100,-200],[-100,-100],[-200,-100]]}], "vehicles": [], "vehicleEdits": {}, "vehicleCatalog": [], "farmSize": 100,
   "roads": [{"id": "r1", "klass": "länsväg", "points": [[-400, -50], [0, -40], [400, -60]]},
-            {"id": "r2", "klass": "grusväg/brukningsväg", "points": [[0, -40], [10, 150]]}],
+            {"id": "r2", "klass": "grusväg/brukningsväg", "points": [[0, -40], [10, 150], [20, 260]]}],
   "waters": [{"id": "w1", "klass": "vattendrag", "linje": True, "points": [[-400, 200], [-100, 180], [300, 230]]},
              {"id": "w2", "klass": "vattenyta", "linje": False, "points": [[200, 300], [320, 300], [300, 400], [210, 380]]}],
   "profiles": {"riksväg": ["asfaltväg", 7.0], "småväg": ["asfaltväg", 5.0], "grusväg": ["grusväg", 3.5], "brukningsväg": ["grusväg", 3.0], "gårdsväg": ["grusväg", 3.0]},
   "waterLines": {"å": [6.0, 1.2], "bäck": [2.4, 0.7], "dike": [1.5, 0.5]}, "waterAreas": {"sjö": 2.0, "damm": 1.5},
   "roadStyle": {"länsväg": ["asphalt01", 7], "grusväg/brukningsväg": ["gravel01", 3.5]},
-  "fieldsBase": FIELDS_BASE, "landAreas": LAND, "kanter": bm.EDGE_DEFAULTS}
+  "fieldsBase": FIELDS_BASE, "landAreas": LAND, "kanter": bm.EDGE_DEFAULTS, "broar": []}
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body, ct="application/json"):
@@ -129,7 +129,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, b'{"started": true}')
         if self.path == "/api/preview":
             req = json.loads(body)
-            return self.send(200, json.dumps(PREV.compute(req.get("drawings", []), req.get("kanter"))).encode())
+            return self.send(200, json.dumps(PREV.compute(req.get("drawings", []), req.get("kanter"), req.get("broar"))).encode())
         if self.path == "/api/geom":
             return self.send(200, json.dumps(byggeditor.geom_op(json.loads(body))).encode())
         if self.path == "/api/reset":                 # nytt test: glöm det som sparats

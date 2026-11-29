@@ -68,13 +68,29 @@ export interface Data {
   roads: GenRoad[]; waters: GenWater[]; profiles: Record<string, [string, number]>;
   waterLines: Record<string, [number, number]>; waterAreas: Record<string, number>;
   roadStyle: Record<string, [string, number]>;
-  fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter;
+  fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter; broar?: BridgeSettings[];
+}
+
+/** Det du ändrat på en bro (maps/<namn>/broar.json): gäller korsningen närmast (x, y). */
+export interface BridgeSettings {
+  x: number; y: number;
+  typ?: 'bro' | 'trumma' | 'vagbank'; variant?: 'betong' | 'tra' | 'sten' | 'modd'; modell?: string | null; mod?: string | null;
+  langd?: number | null; bredd?: number | null; hojd?: number; racken?: 'stal' | 'tra' | 'sten' | 'inga';
+  skift?: number; vridning?: number; lyft?: number;
+}
+/** En korsning mellan väg och vatten med sin bro, från förhandsvisningen (broar.for_editor). */
+export interface Bridge {
+  id: string; x: number; y: number; angle: number; span: number; road: number; water: string; h: number;
+  typ: 'bro' | 'trumma' | 'vagbank'; variant: 'betong' | 'tra' | 'sten' | 'modd'; modell: string | null;
+  langd: number; bredd: number; hojd: number; racken: 'stal' | 'tra' | 'sten' | 'inga'; skift: number; vridning: number; lyft: number;
+  mesh: [string, [number, number, number][], [number, number, number][], [number, number, number][]][];
 }
 
 export interface PreviewMeta {
   ok: boolean; version: number; ms: number; n: number; cell: number; size: number; labelRes: number;
   layers: string[]; water: [string, [number, number, number][], [number, number, number][]][];
   tider?: Record<string, number>;   // ms per del (forhandsvisning.py)
+  broar?: Bridge[];
 }
 export interface TextureInfo { files: string[]; unitSize: Record<string, number>; layers: string[]; colors: Record<string, number[]> }
 

@@ -1,0 +1,341 @@
+"""Broar där vägar korsar vatten.
+
+Bygget (build_map.py) och byggeditorns förhandsvisning (forhandsvisning.py) hittar varje ställe där
+en väg korsar ett vattendrag eller en vattenyta (crossings) och lägger en bro där. Under bron
+fortsätter vattnet och rännan (water.build_water får brornas ytor), vägen läggs i brons höjd fram till
+bron (ramps), och bron blir en egen modell med kollision i kartan (add_to_i3d), eller en placeable ur
+moddkatalogen.
+
+maps/<namn>/broar.json: det du har ändrat i byggeditorn, en lista med objekt. Varje objekt gäller den
+korsning som ligger närmast (x, y) (meter från kartans mitt), inom MATCH m, så att inställningarna
+följer med även om vägen ritas om lite:
+- "typ": "bro" (standard), "trumma" (vattnet i rör under vägen, som förut) eller "vagbank" (ingen
+  öppning: vägen på en bank genom vattnet)
+- "variant": "betong" (standard), "tra", "sten" eller "modd" (med "modell": placeable ur katalogen)
+- "langd", "bredd": m (saknas: efter vattnets och vägens bredd)
+- "hojd": fri höjd över vattnet till däckets undersida, m
+- "racken": "stal", "tra", "sten" eller "inga"
+- "skift": m längs vägen, "vridning": grader, "lyft": m upp (för en moddbro vars däck ligger högre)
+"""
+import hashlib
+import json
+import math
+
+import numpy as np
+import shapely
+from shapely.geometry import LineString, Point, Polygon
+
+import water
+
+MATCH = 12.0             # m: inställningarna i broar.json gäller korsningen närmast, inom så här långt
+END = 2.0                # m bro utanför vattnets kant (eller rännans) på var sida
+RAMP = 15.0              # m väg från brons ände ned till terrängen
+DECK = {"betong": 0.5, "tra": 0.35, "sten": 0.6, "modd": 0.0}       # däckets tjocklek, m
+DEFAULTS = {"typ": "bro", "variant": "betong", "racken": "stal", "hojd": 0.8, "skift": 0.0, "vridning": 0.0,
+            "lyft": 0.0, "langd": None, "bredd": None, "modell": None}
+TYPES = ("bro", "trumma", "vagbank")
+VARIANTS = ("betong", "tra", "sten", "modd")
+RAILS = ("stal", "tra", "sten", "inga")
+# Spelets texturer (finns i spelet, $data) och färgen i byggeditorns 3D-vy.
+MATERIALS = {
+    "betong": ("$data/maps/mapUS/textures/terrain/concrete01_diffuse.png", (0.62, 0.62, 0.6)),
+    "sten": ("$data/maps/mapAS/textures/terrain/rockFloorTiles01_diffuse.png", (0.52, 0.5, 0.46)),
+    "mur": ("$data/maps/textures/shared/bricksGeneric_diffuse.dds", (0.55, 0.45, 0.4)),
+    "tra": (None, (0.42, 0.3, 0.19)),
+    "stal": (None, (0.35, 0.37, 0.4)),
+}
+COLLISION = {"static": "true", "collisionFilterGroup": "0x100", "collisionFilterMask": "0xfffff9c3"}   # som terrängen
+
+
+def _lines(geom):
+    return water._lines(geom)
+
+
+def _dir(line, d):
+    """Vägens riktning (enhetsvektor) vid sträckan d längs linjen."""
+    a = np.array(line.interpolate(max(d - 1.0, 0)).coords[0])
+    b = np.array(line.interpolate(min(d + 1.0, line.length)).coords[0])
+    v = b - a
+    return v / (np.linalg.norm(v) or 1.0)
+
+
+def crossings(roads, waterways, water_polys):
+    """Korsningar mellan vägar [(bredd, linje)] och vattendrag [(klass, linje)] eller vattenytor
+    [polygon], i SWEREF: [{id, e, n, angle (grader moturs från öster, vägens riktning), span (m vatten
+    längs vägen), road (vägens bredd), water (klass)}]."""
+    out = []
+    for width, road in roads:
+        if road.length < 2:
+            continue
+        for kind, ww in waterways:
+            if not road.intersects(ww):
+                continue
+            w = water.STREAM_PARAMS.get(kind, (water.STREAM_WIDTH, water.STREAM_DEPTH))[0]
+            ditch = 2 * water.CUT_RINGS[-1][0] * w / water.STREAM_WIDTH          # rännans hela bredd
+            for p in shapely.get_parts(road.intersection(ww)):
+                if p.geom_type != "Point":
+                    continue
+                d = road.project(p)
+                u = _dir(road, d)
+                v = _dir(ww, ww.project(p))
+                sin = abs(u[0] * v[1] - u[1] * v[0])
+                out.append(_crossing(p.x, p.y, u, ditch / max(sin, 0.35), width, kind))
+        for poly in water_polys:
+            if not road.intersects(poly):
+                continue
+            for seg in _lines(road.intersection(poly)):
+                if seg.length < 0.5:
+                    continue
+                mid = seg.interpolate(0.5, normalized=True)
+                u = _dir(road, road.project(mid))
+                out.append(_crossing(mid.x, mid.y, u, seg.length, width, "vattenyta"))
+    out.sort(key=lambda c: (round(c["n"]), round(c["e"])))
+    seen, uniq = set(), []
+    for c in out:                                 # samma korsning från två delar av en väg: en gång
+        key = (round(c["e"] / 2), round(c["n"] / 2))
+        if key not in seen:
+            seen.add(key)
+            uniq.append(c)
+    return uniq
+
+
+def _crossing(e, n, u, span, width, kind):
+    cid = "bro:" + hashlib.sha1(f"{round(e)}|{round(n)}".encode()).hexdigest()[:10]
+    return {"id": cid, "e": float(e), "n": float(n), "angle": math.degrees(math.atan2(u[1], u[0])),
+            "span": float(span), "road": float(width), "water": kind}
+
+
+def load(project):
+    """Inställningarna i maps/<namn>/broar.json (meter från kartans mitt)."""
+    path = project.dir / "broar.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def resolve(found, settings, world):
+    """Broarna: korsningarna med standardvärdena och det som broar.json säger om den närmaste."""
+    out = []
+    for c in found:
+        best, bd = None, MATCH
+        for s in settings:
+            dd = math.hypot(world.e0 + float(s.get("x", 0)) - c["e"], world.n0 + float(s.get("y", 0)) - c["n"])
+            if dd < bd:
+                best, bd = s, dd
+        b = {**c, **DEFAULTS, **{k: v for k, v in (best or {}).items() if k in DEFAULTS and v is not None}}
+        b["langd"] = float(b["langd"] or c["span"] + 2 * END)
+        b["bredd"] = float(b["bredd"] or c["road"] + 1.0)
+        a = math.radians(b["angle"])
+        b["e"] += math.cos(a) * float(b["skift"])
+        b["n"] += math.sin(a) * float(b["skift"])
+        b["angle"] += float(b["vridning"])
+        out.append(b)
+    return out
+
+
+def bridges(found, settings, world):
+    """Bara de korsningar som blir broar (inte trumma eller vägbank)."""
+    return [b for b in resolve(found, settings, world) if b["typ"] == "bro"]
+
+
+def footprint(b, extra=0.0):
+    """Brons yta i marken (däcket), med extra m runt om."""
+    a = math.radians(b["angle"])
+    u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+    h, w = b["langd"] / 2 + extra, b["bredd"] / 2 + extra
+    c = np.array([b["e"], b["n"]])
+    return Polygon([c + u * h + v * w, c - u * h + v * w, c - u * h - v * w, c + u * h - v * w])
+
+
+def opening(b):
+    """Öppningen i vägbanken där vattnet går under bron: bron plus vägens trummzon (water.ROAD_GAP)."""
+    return footprint(b, water.ROAD_GAP + 0.5)
+
+
+def deck_heights(game, world, items):
+    """Däckets översida för varje bro: vägens höjd vid brofästena, men minst vattnet plus fri höjd
+    och däckets tjocklek. Vattnet räknas från lägsta terrängen under bron (dikesbotten eller strand)."""
+    for b in items:
+        a = math.radians(b["angle"])
+        u = np.array([math.cos(a), math.sin(a)])
+        c = np.array([b["e"], b["n"]])
+        ends = [c + u * s * (b["langd"] / 2 + 1.0) for s in (-1, 1)]
+        h_ends = [float(water._sample(game, world, p[0], p[1])) for p in ends]
+        span = [c + u * t for t in np.linspace(-b["langd"] / 2, b["langd"] / 2, 21)]
+        low = float(min(water._sample(game, world, p[0], p[1]) for p in span))
+        b["h"] = max(max(h_ends), low + water.WATER_ABOVE_BOTTOM + float(b["hojd"]) + DECK.get(b["variant"], 0.5)) + float(b["lyft"])
+    return items
+
+
+def ramps(game, world, items):
+    """Vägen upp till brons däck från terrängen, RAMP m på var sida (bara uppåt, mjukt)."""
+    n = game.shape[0]
+    upp = world.size / (n - 1)
+    for b in items:
+        a = math.radians(b["angle"])
+        u = np.array([math.cos(a), math.sin(a)])
+        c = np.array([b["e"], b["n"]])
+        reach = b["langd"] / 2 + RAMP
+        half = b["bredd"] / 2 + 1.0
+        r = math.hypot(reach, half) + upp
+        c0, c1 = max(int((c[0] - r - world.e0 + world.half) / upp), 0), min(int((c[0] + r - world.e0 + world.half) / upp) + 2, n)
+        r0, r1 = max(int((world.n0 + world.half - c[1] - r) / upp), 0), min(int((world.n0 + world.half - c[1] + r) / upp) + 2, n)
+        if c0 >= c1 or r0 >= r1:
+            continue
+        ys, xs = np.mgrid[r0:r1, c0:c1]
+        dx = world.e0 - world.half + xs * upp - c[0]
+        dy = world.n0 + world.half - ys * upp - c[1]
+        t = np.abs(dx * u[0] + dy * u[1])                      # längs vägen från brons mitt
+        s = np.abs(-dx * u[1] + dy * u[0])                     # tvärs vägen
+        on = (s <= half) & (t >= b["langd"] / 2 - 1.0) & (t <= reach)
+        if not on.any():
+            continue
+        f = np.clip((t - b["langd"] / 2) / RAMP, 0, 1)
+        f = f * f * (3 - 2 * f)
+        win = game[r0:r1, c0:c1]
+        target = b["h"] * (1 - f) + win * f
+        win[on] = np.maximum(win[on], target[on])
+
+
+# --- Brons modell ------------------------------------------------------------------------------------
+def _box(parts, mat, c, u, v, size, z0):
+    """En låda: mitt c (e, n), längd längs u, bredd längs v, höjd uppåt från z0."""
+    L, W, H = size
+    ex = np.array([u[0], u[1], 0.0]) * L / 2
+    ey = np.array([v[0], v[1], 0.0]) * W / 2
+    ez = np.array([0.0, 0.0, H])
+    o = np.array([c[0], c[1], z0])
+    corners = {k: o + sx * ex + sy * ey + sz * ez
+               for k, (sx, sy, sz) in enumerate([(-1, -1, 0), (1, -1, 0), (1, 1, 0), (-1, 1, 0),
+                                                 (-1, -1, 1), (1, -1, 1), (1, 1, 1), (-1, 1, 1)])}
+    faces = [((4, 5, 6, 7), (0, 0, 1)), ((3, 2, 1, 0), (0, 0, -1)),
+             ((0, 1, 5, 4), (-v[0], -v[1], 0)), ((2, 3, 7, 6), (v[0], v[1], 0)),
+             ((1, 2, 6, 5), (u[0], u[1], 0)), ((3, 0, 4, 7), (-u[0], -u[1], 0))]
+    verts, normals, uvs, tris = parts.setdefault(mat, ([], [], [], []))
+    for quad, nrm in faces:
+        k0 = len(verts)
+        p = [corners[i] for i in quad]
+        e1, e2 = p[1] - p[0], p[3] - p[0]
+        l1, l2 = float(np.linalg.norm(e1)), float(np.linalg.norm(e2))
+        for q, (s, t) in zip(p, ((0, 0), (l1, 0), (l1, l2), (0, l2))):
+            verts.append([float(q[0]), float(q[1]), float(q[2])])
+            normals.append([float(x) for x in nrm])
+            uvs.append([s / 2, t / 2])                         # 2 m per textur
+        # moturs sett utifrån (normalen pekar mot betraktaren)
+        if np.dot(np.cross(e1, e2), nrm) >= 0:
+            tris += [(k0, k0 + 1, k0 + 2), (k0, k0 + 2, k0 + 3)]
+        else:
+            tris += [(k0, k0 + 2, k0 + 1), (k0, k0 + 3, k0 + 2)]
+
+
+def mesh(b, ground=None):
+    """Brons modell: [(material, vertices [(e, n, höjd)], normaler, uv, trianglar)]. ground(e, n) ger
+    terrängens höjd för landfästena (saknas: 3 m under däcket)."""
+    if b["variant"] == "modd":
+        return []
+    a = math.radians(b["angle"])
+    u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+    c = np.array([b["e"], b["n"]])
+    L, W, top = b["langd"], b["bredd"], b["h"]
+    T = DECK.get(b["variant"], 0.5)
+    deck_mat = {"betong": "betong", "tra": "tra", "sten": "sten"}.get(b["variant"], "betong")
+    parts = {}
+    _box(parts, deck_mat, c, u, v, (L, W, T), top - T)                  # däcket
+    for s in (-1, 1):                                                   # landfästen ned i marken
+        p = c + u * s * (L / 2 - 0.4)
+        g = ground(p[0], p[1]) if ground else top - 3
+        bottom = min(g, top - T) - 1.0
+        _box(parts, "sten" if b["variant"] == "sten" else "betong", p, u, v, (0.8, W + 0.4, top - T - bottom), bottom)
+    rail = b["racken"]
+    if rail != "inga":
+        for s in (-1, 1):
+            side = c + v * s * (W / 2 - 0.15)
+            if rail == "sten":                                          # låg mur
+                _box(parts, "mur", side, u, v, (L, 0.3, 0.7), top)
+                continue
+            mat = "tra" if rail == "tra" else "stal"
+            for z, h in ((0.95, 0.1), (0.5, 0.08)):                     # ledare
+                _box(parts, mat, side, u, v, (L, 0.08, h), top + z)
+            k = max(2, int(L / 2) + 1)
+            for t in np.linspace(-L / 2 + 0.1, L / 2 - 0.1, k):         # stolpar
+                _box(parts, mat, side + u * t, u, v, (0.12, 0.12, 1.05), top)
+    return [(m, *parts[m]) for m in parts]
+
+
+# --- Kartan ------------------------------------------------------------------------------------------
+def add_to_i3d(root, items, meshes, world, nid, add_file):
+    """Brornas modeller i i3d-filen (som vattnet i water.add_to_i3d), med statisk kollision så att
+    fordonen kör på däcket. meshes = [mesh(b)] i samma ordning som items."""
+    import xml.etree.ElementTree as ET
+
+    if not any(meshes):
+        return
+    mats = root.find("Materials")
+    shapes = root.find("Shapes")
+    if shapes is None:
+        shapes = ET.Element("Shapes")
+        root.insert(list(root).index(mats) + 1, shapes)
+    mat_ids = {}
+
+    def material(name):
+        if name not in mat_ids:
+            tex, col = MATERIALS[name]
+            mid = str(max(int(m.get("materialId")) for m in mats) + 1)
+            attrs = {"name": f"bro_{name}_mat", "materialId": mid, "diffuseColor": f"{col[0]} {col[1]} {col[2]} 1",
+                     "specularColor": "0.2 1 0"}
+            el = ET.SubElement(mats, "Material", attrs)
+            if tex:
+                ET.SubElement(el, "Texture", {"fileId": add_file(tex)})
+            mat_ids[name] = mid
+        return mat_ids[name]
+
+    scene = root.find("Scene")
+    group = ET.SubElement(scene, "TransformGroup", {"name": "broar", "nodeId": nid()})
+    shape_id = len(shapes)
+    for b, parts in zip(items, meshes):
+        for name, verts, normals, uvs, tris in parts:
+            shape_id += 1
+            v = np.array(verts, dtype=float)
+            x, y, z = v[:, 0] - world.e0, v[:, 2], world.n0 - v[:, 1]
+            cx, cy, cz = float(x.mean()), float(y.min()), float(z.mean())
+            its = ET.SubElement(shapes, "IndexedTriangleSet", {"name": f"{b['id']}_{name}", "shapeId": str(shape_id)})
+            vs = ET.SubElement(its, "Vertices", {"count": str(len(v)), "normal": "true", "uv0": "true"})
+            for i in range(len(v)):
+                ne, nn, nz = normals[i]
+                ET.SubElement(vs, "v", {"p": f"{x[i] - cx:.3f} {y[i] - cy:.3f} {z[i] - cz:.3f}",
+                                        "n": f"{ne:.3f} {nz:.3f} {-nn:.3f}", "t0": f"{uvs[i][0]:.3f} {uvs[i][1]:.3f}"})
+            ts = ET.SubElement(its, "Triangles", {"count": str(len(tris))})
+            for a, bb, cc in tris:
+                ET.SubElement(ts, "t", {"vi": f"{a} {bb} {cc}"})
+            subs = ET.SubElement(its, "Subsets", {"count": "1"})
+            ET.SubElement(subs, "Subset", {"firstVertex": "0", "numVertices": str(len(v)), "firstIndex": "0",
+                                           "numIndices": str(3 * len(tris))})
+            ET.SubElement(group, "Shape", {"name": f"{b['id']}_{name}", "shapeId": str(shape_id),
+                                           "translation": f"{cx:.3f} {cy:.3f} {cz:.3f}", "nodeId": nid(),
+                                           "materialIds": material(name), "castsShadows": "true",
+                                           "receiveShadows": "true", **COLLISION})
+
+
+def placements(items, world):
+    """Moddbroarna som placeables (som byggeditorns byggnader): i vägens riktning och däckets höjd.
+    Modellens längd antas ligga längs dess lokala z-axel."""
+    out = []
+    for b in items:
+        if b["variant"] != "modd" or not b.get("modell"):
+            continue
+        out.append({"filename": b["modell"], "position": [b["e"] - world.e0, b["h"], -(b["n"] - world.n0)],
+                    "rotation": [0.0, (b["angle"] + 90.0) % 360 - 180, 0.0], "mod": b.get("mod")})
+    return out
+
+
+def for_editor(items, meshes, world):
+    """Broarna till byggeditorn (förhandsvisningen): läge, inställningar och modellen i meter från
+    kartans mitt."""
+    out = []
+    for b, parts in zip(items, meshes):
+        out.append({
+            "id": b["id"], "x": round(b["e"] - world.e0, 2), "y": round(b["n"] - world.n0, 2), "angle": round(b["angle"], 2),
+            "span": round(b["span"], 2), "road": b["road"], "water": b["water"], "h": round(b.get("h", 0.0), 2),
+            **{k: b[k] for k in DEFAULTS},
+            "mesh": [[name, [[round(p[0] - world.e0, 3), round(p[1] - world.n0, 3), round(p[2], 3)] for p in verts],
+                      [[round(c, 3) for c in nn] for nn in normals], tris] for name, verts, normals, _uv, tris in parts],
+        })
+    return out
