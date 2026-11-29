@@ -342,7 +342,9 @@ def texture_info(src, ref, mask=False):
         fmt = ""
         if data[:4] == b"DDS ":
             four = data[84:88]
-            fmt = DXGI.get(struct.unpack("<I", data[128:132])[0], "DX10 ?") if four == b"DX10" else four.decode("latin-1").strip("\0")
+            code = struct.unpack("<I", four)[0]
+            fmt = DXGI.get(struct.unpack("<I", data[128:132])[0], "DX10 ?") if four == b"DX10" else \
+                four.decode("latin-1").strip("\0") if four.isalnum() or not code else f"D3DFMT {code}"
             fmt = f"DDS {fmt or 'okomprimerad'}, "
         try:
             img = open_image(data)
