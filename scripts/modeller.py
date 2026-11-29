@@ -48,7 +48,7 @@ DECODER = ROOT / "tools" / "i3d_gpl" / "i3d_avkoda.py"
 IMPORTER = Path(os.environ.get("I3D_IMPORTER") or ROOT / "data" / "verktyg" / "blender-i3d-importer")   # containern: /opt
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
-VERSION = 6                                      # höj när GLB-filerna ska byggas om
+VERSION = 7                                      # höj när GLB-filerna ska byggas om
 NEED = "saknas.txt"                              # spelets filer som modellerna behöver (spel_export.ps1 -Lista)
 
 
@@ -307,11 +307,31 @@ def open_image(data):
     raise ValueError(f"DDS-formatet {DXGI.get(fmt, fmt)} kan inte läsas")
 
 
+def cutout_channel(img):
+    """Kanalen i en masktextur (spelets mMaskMap) som är lövens utskärning: mest bara mörkt och ljust,
+    lite mellanting. None om ingen kanal ser ut så."""
+    a = np.array(img.convert("RGBA"))
+    best, score = None, 0.12                     # högst 12 % mellanting
+    for c in range(4):
+        v = a[..., c]
+        low, high = (v < 64).mean(), (v > 192).mean()
+        mid = 1 - low - high
+        if low > 0.05 and high > 0.05 and mid < score:
+            best, score = c, mid
+    return best
+
+
+def channel_stats(img):
+    """Andelen mörkt och ljust i varje kanal, för --material."""
+    a = np.array(img.convert("RGBA"))
+    return ", ".join(f"{n} {(a[..., c] < 64).mean():.0%}/{(a[..., c] > 192).mean():.0%}" for c, n in enumerate("RGBA"))
+
+
 DXGI = {115: "B4G4R4A4", 85: "B5G6R5", 86: "B5G5R5A1", 71: "BC1", 72: "BC1 sRGB", 74: "BC2", 77: "BC3", 78: "BC3 sRGB", 80: "BC4", 83: "BC5", 95: "BC6H",
         98: "BC7", 99: "BC7 sRGB", 28: "RGBA8", 29: "RGBA8 sRGB", 87: "BGRA8", 91: "BGRA8 sRGB"}
 
 
-def texture_info(src, ref):
+def texture_info(src, ref, mask=False):
     """Kort text om en textur: filen som hittades, DDS-formatet, hur Pillow läser den och hur stor del
     som är genomskinlig (alfa under 128)."""
     for cand in (ref, re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I)):
@@ -331,6 +351,9 @@ def texture_info(src, ref):
         a = ""
         if img.mode in ("RGBA", "LA"):
             a = f", {(np.array(img.getchannel('A')) < 128).mean():.0%} genomskinligt"
+        if mask:
+            c = cutout_channel(img)
+            a += f"\n      kanaler (mörkt/ljust): {channel_stats(img)}; utskärning: {'RGBA'[c] if c is not None else 'ingen'}"
         return f"{cand.rsplit('/', 1)[-1]}: {fmt}{img.width}×{img.height}, läses som {img.mode}{a}"
     return "saknas"
 
@@ -370,7 +393,7 @@ def describe_materials(ref):
                 extra = f" ({el.get('name')})" if el.get("name") else ""
                 fname = files.get(el.get("fileId"), el.get("fileId"))
                 lines.append(f"  {el.tag}{extra}: {fname}")
-                lines.append(f"      {texture_info(src, Source.join(i3d_ref, fname))}")
+                lines.append(f"      {texture_info(src, Source.join(i3d_ref, fname), el.get('name') == 'mMaskMap')}")
             else:
                 lines.append(f"  {el.tag}: {dict(el.attrib)}")
         tint = material_tint(m, templates)
@@ -384,13 +407,26 @@ class Textures:
         self.src, self.base, self.files, self.cache, self.missing = src, i3d_ref, files, {}, set()
         self.game = set()                        # saknade filer ur spelet ($data/...), för saknas.txt
 
-    def get(self, file_id, kind):
-        """(png- eller jpeg-bytes, mime, har genomskinlighet) eller None."""
+    def image(self, file_id):
+        """Texturen som PIL-bild, eller None (saknas eller går inte att läsa)."""
         if file_id is None or file_id not in self.files:
             return None
         ref = Source.join(self.base, self.files[file_id])
-        if (ref, kind) in self.cache:
-            return self.cache[(ref, kind)]
+        for cand in (ref, re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I)):
+            try:
+                return open_image(self.src.read(cand))
+            except (ModelError, OSError, ValueError):
+                pass
+        return None
+
+    def get(self, file_id, kind, mask_id=None):
+        """(png- eller jpeg-bytes, mime, har genomskinlighet) eller None. mask_id: spelets masktextur
+        (mMaskMap) där lövens utskärning ligger när diffustexturen saknar alfa (träden)."""
+        if file_id is None or file_id not in self.files:
+            return None
+        ref = Source.join(self.base, self.files[file_id])
+        if (ref, kind, mask_id) in self.cache:
+            return self.cache[(ref, kind, mask_id)]
         res = None
         for cand in (ref, re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I)):
             try:
@@ -404,6 +440,12 @@ class Textures:
                 self.game.add(ref)
                 self.game.add(re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I))
         else:
+            mask = self.image(mask_id) if kind == "diffuse" and mask_id is not None else None
+            c = cutout_channel(mask) if mask is not None else None
+            if c is not None and (img.mode not in ("RGBA", "LA") or (np.array(img.getchannel("A")) < 128).mean() < 0.01):
+                cut = mask.convert("RGBA").getchannel("RGBA"[c]).resize(img.size, Image.BILINEAR)
+                img = img.convert("RGB")
+                img.putalpha(cut)
             if kind == "diffuse" and img.mode in ("RGBA", "LA"):
                 img = bleed(img.convert("RGBA"))
             if max(img.size) > TEX_MAX:
@@ -418,7 +460,7 @@ class Textures:
             else:
                 img.convert("RGB").save(buf, "JPEG", quality=85)
                 res = (buf.getvalue(), "image/jpeg", False)
-        self.cache[(ref, kind)] = res
+        self.cache[(ref, kind, mask_id)] = res
         return res
 
 
@@ -518,6 +560,7 @@ def convert(ref, dst):
     for m in root.iter("Material"):
         tex = m.find("Texture")
         nrm = m.find("Normalmap")
+        mask = next((c for c in m.findall("Custommap") if c.get("name") == "mMaskMap"), None)
         color = [float(x) for x in (m.get("diffuseColor") or "0.7 0.7 0.7 1").split()][:4]
         tint = None
         if needs_templates(m) and templates is None:
@@ -525,7 +568,8 @@ def convert(ref, dst):
         tint = material_tint(m, templates or {})
         mats[int(m.get("materialId"))] = {"color": (color + [1.0] * 4)[:4], "tint": tint,
                                          "tex": int(tex.get("fileId")) if tex is not None else None,
-                                         "nrm": int(nrm.get("fileId")) if nrm is not None else None}
+                                         "nrm": int(nrm.get("fileId")) if nrm is not None else None,
+                                         "mask": int(mask.get("fileId")) if mask is not None else None}
     shapes_el = root.find("Shapes")
     ext = shapes_el.get("externalShapesFile") if shapes_el is not None else None
     if not ext:
@@ -563,7 +607,7 @@ def convert(ref, dst):
             mid = mat_ids[k] if k < len(mat_ids) else (mat_ids[-1] if mat_ids else None)
             if mid not in mat_index:
                 info = mats.get(mid, {"color": [0.7, 0.7, 0.7, 1], "tex": None, "nrm": None})
-                diffuse = tex.get(info["tex"], "diffuse")    # saknas texturen: materialets egen färg, inte vitt
+                diffuse = tex.get(info["tex"], "diffuse", info.get("mask"))   # saknas texturen: materialets egen färg
                 color = info["color"] if diffuse is None else [1, 1, 1, 1]
                 if info.get("tint"):                         # shaderns färg (colorScale m.fl.) gånger texturen
                     color = list(info["tint"]) + [color[3]]

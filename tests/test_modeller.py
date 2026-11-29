@@ -103,6 +103,16 @@ def main(out=None):
             .replace('<Material name="spel" materialId="13"><Texture fileId="4"/></Material>',
                      '<Material name="spel" materialId="13" materialTemplateName="fendtRod"/>'))
         z.writestr("modell/trasig.i3d", re.sub(r'shapeId="(\d)"', r'shapeId="9\1"', I3D))
+        mask = Image.new("RGBA", (32, 32), (0, 128, 200, 255))      # som spelets träd: utskärningen i R
+        mask.paste((255, 128, 200, 255), (0, 10, 32, 32))
+        z.writestr("modell/textures/lov_mask.dds", tex(mask, "DDS"))
+        z.writestr("modell/textures/lov_rgb.png", tex(Image.new("RGB", (64, 64), (40, 120, 30)), "PNG"))
+        z.writestr("modell/mask.i3d", I3D.replace('<File fileId="4" filename="$data/shared/saknas_diffuse.png"/>',
+            '<File fileId="4" filename="$data/shared/saknas_diffuse.png"/><File fileId="5" filename="textures/lov_rgb.png"/>'
+            '<File fileId="6" filename="textures/lov_mask.dds"/>').replace(
+            '<Material name="lov" materialId="11"><Texture fileId="3"/></Material>',
+            '<Material name="lov" materialId="11" customShaderVariation="SEASONAL"><Custommap name="mMaskMap" fileId="6"/>'
+            '<Texture fileId="5"/></Material>'))
     modeller.MODS, modeller.OUT = mods, tmp / "ut"
     modeller.GAME = tmp / "spel"
     (modeller.GAME / "data/shared/detailLibrary").mkdir(parents=True)
@@ -163,6 +173,11 @@ def main(out=None):
     edge.paste((40, 120, 30, 255), (0, 0, 4, 8))
     b = np.array(modeller.bleed(edge))
     assert tuple(b[3, 6]) == (40, 120, 30, 0), b[3, 6]
+    lm = modeller.ensure("$moddir$FS25_TestLada/modell/mask.i3d")           # löv: alfa ur mMaskMap
+    assert lm["ok"], lm
+    assert [x.get("alphaMode") for x in glb_json(modeller.OUT / lm["fil"])["materials"]].count("MASK") == 1
+    mtext = modeller.describe_materials("$moddir$FS25_TestLada/modell/mask.i3d")
+    assert "utskärning: R" in mtext, mtext
     again = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")     # ur cachen
     assert again["fil"] == rep["fil"]
     bad = modeller.ensure("$moddir$FS25_Saknas/a.xml")
