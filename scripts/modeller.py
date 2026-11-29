@@ -49,7 +49,7 @@ IMPORTER = Path(os.environ.get("I3D_IMPORTER") or ROOT / "data" / "verktyg" / "b
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
 TEX_MAX_LEAVES = 2048                            # lövträdens texturer: atlasen med alla löv behöver mer
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
-VERSION = 9                                      # höj när GLB-filerna ska byggas om
+VERSION = 10                                      # höj när GLB-filerna ska byggas om
 NEED = "saknas.txt"                              # spelets filer som modellerna behöver (spel_export.ps1 -Lista)
 
 
@@ -327,6 +327,13 @@ def cutout_channel(img):
 LEAVES = "RG"
 
 
+def summer(img):
+    """Lövträdens texturer har en årstid per halva: den övre är sommar (grönt), den nedre höst (orange
+    och gult), och spelets shader väljer halva efter årstid. Formernas UV täcker hela texturen, så
+    sommarhalvan används som hel textur. Uppmätt på eken: övre halvan 0 % orange, nedre 34–51 %."""
+    return img.crop((0, 0, img.width, img.height // 2))
+
+
 def mask_alpha(mask, c):
     """Alfan ur masken: en kanal (index), eller den största av flera kanaler (t.ex. "RG")."""
     a = np.array(mask.convert("RGBA"))
@@ -499,8 +506,11 @@ class Textures:
         else:
             # Först ned till TEX_MAX: resten (mask, kanter) blir då snabbt och tar lite minne. Pillow
             # skalar RGBA med förmultiplicerad alfa, så genomskinliga kanter blir inte mörka.
+            if tree:
+                img = summer(img)
             img = small(img, size=TEX_MAX_LEAVES if tree else TEX_MAX)
             mask = self.image(mask_id) if kind == "diffuse" and mask_id is not None else None
+            mask = summer(mask) if tree and mask is not None else mask
             # Kanalen väljs på en nedskalning med närmaste pixel (skarpa värden), alfan skalas mjukt.
             c = (LEAVES if tree else cutout_channel(small(mask, Image.NEAREST))) if mask is not None else None
             mask = small(mask, size=max(img.size)) if mask is not None else None
@@ -681,7 +691,7 @@ def convert(ref, dst):
                 color = info["color"] if diffuse is None else [1, 1, 1, 1]
                 if info.get("tint"):                         # shaderns färg (colorScale m.fl.) gånger texturen
                     color = list(info["tint"]) + [color[3]]
-                mat_index[mid] = glb.material(color, diffuse, tex.get(info["nrm"], "normal"))
+                mat_index[mid] = glb.material(color, diffuse, tex.get(info["nrm"], "normal", None, info.get("tree", False)))
             prims.append({"attributes": attrs, "indices": glb.accessor(idx.astype(np.uint32), "SCALAR", 34963),
                           "material": mat_index[mid]})
             n_tris += len(idx) // 3

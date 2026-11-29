@@ -191,8 +191,10 @@ def main(out=None):
                                            .get(1, "diffuse", 2, tree=True)[0])).getchannel("A")) > 128).mean()
     assert both > one + 0.04, (one, both)
     leafy = modeller.Textures(Big(), "x/a.i3d", {1: "d_diffuse.png", 2: "m_mask.png"}).get(1, "diffuse", 2, tree=True)
-    assert max(Image.open(io.BytesIO(leafy[0])).size) == modeller.TEX_MAX_LEAVES      # lövträden: större texturer
-    assert any("löv (G)" in ln for ln in modeller.season_stats(Big(), "d_diffuse.png", "m_mask.png"))                                    # G täcker mer än R ensam
+    assert Image.open(io.BytesIO(leafy[0])).size == (2048, 2048)          # lövträden: sommarhalvan, större textur
+    assert any("löv (G)" in ln for ln in modeller.season_stats(Big(), "d_diffuse.png", "m_mask.png"))
+    two = Image.new("RGB", (8, 16), (40, 160, 30)); two.paste((200, 120, 20), (0, 8, 8, 16))   # sommar över, höst under
+    assert modeller.summer(two).size == (8, 8) and modeller.summer(two).getpixel((4, 4)) == (40, 160, 30)                                    # G täcker mer än R ensam
     mtext = modeller.describe_materials("$moddir$FS25_TestLada/modell/mask.i3d")
     assert "utskärning: R" in mtext, mtext
     again = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")     # ur cachen
