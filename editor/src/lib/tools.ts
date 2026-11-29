@@ -10,6 +10,7 @@ import { editor } from './state.svelte';
 import type { CatalogItem, Pt } from './types';
 import { moveGroup, toggleLink } from './vehicles';
 import { base, settingsFor } from './bridges';
+import { TERRAIN_NEW } from './legend';
 
 export interface PointerEv { p: Pt; hit: Hit | null; shift: boolean; alt: boolean; button: number }
 
@@ -157,7 +158,8 @@ export function click(ev: PointerEv) {
   const t = editor.tool, p = round(ev.p);
   if (['yta', 'väg', 'vatten', 'trädrad', 'plantering'].includes(t)) {
     if (!editor.current) editor.current = t === 'yta' ? { kind: 'yta', type: editor.opts.areaType, points: [],
-                                                          ...(editor.opts.areaType === 'gräshöjd' ? { grashojd: editor.opts.grassKind } : {}) }
+                                                          ...(editor.opts.areaType === 'gräshöjd' ? { grashojd: editor.opts.grassKind } : {}),
+                                                          ...(editor.opts.areaType === 'höjd' ? { terrang: { ...TERRAIN_NEW } } : {}) }
       : t === 'väg' ? newRoad() : t === 'vatten' ? newWater() : newPlanting(t as 'trädrad' | 'plantering');
     editor.current.points!.push(t === 'väg' ? snapPoint(p, null) : p);
     return;

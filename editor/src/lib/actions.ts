@@ -5,6 +5,7 @@ import { bboxOf, curve, fit, inside, nearestOnSegment, overlaps, placeOnContour,
 import { editor } from './state.svelte';
 import type { BaseField, Building, CatalogItem, Drawing, GenRoad, GenWater, LandArea, Pt } from './types';
 import { allVehicles, members, removeGroup, rotateGroup } from './vehicles';
+import { TERRAIN_NEW } from './legend';
 
 export const isNet = (d: Drawing) => d.kind === 'väg' || d.kind === 'vatten';
 export const isWaterLine = (d: Drawing) => d.kind === 'vatten' && !!editor.data?.waterLines[d.type || ''];
@@ -102,7 +103,8 @@ export async function finishBrush(pts: Pt[], erase: boolean) {
     const at = targets.length ? editor.drawings.indexOf(targets[0]) : editor.drawings.length;
     const rest = editor.drawings.filter(d => !targets.includes(d));
     rest.splice(Math.min(at, rest.length), 0, ...res.polygons.map(p => ({ kind: 'yta' as const, type, points: p,
-                                                                         ...(grashojd ? { grashojd } : {}) })));
+                                                                         ...(grashojd ? { grashojd } : {}),
+                                                                         ...(type === 'höjd' ? { terrang: { ...(targets[0]?.terrang || TERRAIN_NEW) } } : {}) })));
     editor.drawings = rest; editor.sel = null; editor.commit('drawings');
   } catch (e) { editor.note('Penseln: ' + (e as Error).message, 'fel'); }
 }

@@ -49,6 +49,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(await until(s => D(s).length === 0), 'Mark: ångra tar bort ytan');
   await p.keyboard.press('Control+y');
   ok(await until(s => D(s).length === 1), 'Mark: gör om lägger tillbaka den');
+  await click([-40, 80]);
+  const hojd = p.locator('aside .row', { hasText: 'Höjden' }).locator('select');
+  await hojd.selectOption('kulle');
+  ok(await until(s => D(s)[0].terrang?.form === 'kulle' && D(s)[0].terrang.meter === 2), 'Mark: ytan får höjd (kulle)');
+  const meter = p.locator('aside >> text=Höjd i mitten').locator('..').locator('input');
+  await meter.fill('3.5'); await meter.press('Enter');
+  ok(await until(s => D(s)[0].terrang?.meter === 3.5), 'Mark: kullens höjd sparas');
+  await hojd.selectOption('');
+  ok(await until(s => !D(s)[0].terrang), 'Mark: höjden tas bort');
+  await p.keyboard.press('Escape');
   await shot('2d-mark');
 
   // --- Mark: ta över ett fält från bygget och dra ett hörn, ändra en kant

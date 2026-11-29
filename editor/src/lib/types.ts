@@ -18,6 +18,10 @@ export interface Vagren { bredd: number; typ: string }
 export interface Dike { bredd: number; djup: number }
 export interface Vagbank { utjamning: number; slant: number }
 
+/** Höjden inom en yta (drawings.terrain): lyft höjer eller sänker, kulle är högst mitt i ytan, plan planar. */
+export type TerrainForm = 'lyft' | 'kulle' | 'plan';
+export interface Terrang { form: TerrainForm; meter: number; kant: number }
+
 export interface Drawing {           // ritningar.json (scripts/drawings.py)
   kind: 'yta' | 'väg' | 'vatten' | 'träd' | 'trädrad' | 'plantering' | 'bort';
   type?: string; points?: Pt[];
@@ -29,6 +33,7 @@ export interface Drawing {           // ritningar.json (scripts/drawings.py)
   halen?: Pt[][];                    // hål i en yta (en övertagen tomt eller gårdsplan)
   grodkod?: number | null; block?: string;   // ett övertaget fält behåller gröda och block
   grashojd?: GrassKind;              // gräsets höjd i spelet (gräs, tomt, gräshöjd)
+  terrang?: Terrang;                 // höjden inom ytan (alla ytor, och ytan höjd)
 }
 export interface Start {             // start.json
   gard: Pt | null; falt: Pt[]; bredd: number; langd: number; vridning: number;

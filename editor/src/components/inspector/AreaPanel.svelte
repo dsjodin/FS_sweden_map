@@ -1,9 +1,9 @@
 <script lang="ts">
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import { adoptField, adoptLand, deleteSelected, removeField, removeLand } from '../../lib/actions';
-  import { AREA, AREA_HELP, GRASS, GRASS_TYPES } from '../../lib/legend';
+  import { AREA, AREA_HELP, GRASS, GRASS_TYPES, TERRAIN, TERRAIN_NEW } from '../../lib/legend';
   import { KANTER, editor } from '../../lib/state.svelte';
-  import type { GrassKind, Kanter } from '../../lib/types';
+  import type { GrassKind, Kanter, TerrainForm, Terrang } from '../../lib/types';
   import Num from '../Num.svelte';
   import Section from '../Section.svelte';
   import Slider from '../Slider.svelte';
@@ -20,6 +20,12 @@
   const nFields = $derived(new Set((editor.data?.fieldsBase || []).map(f => f.id)).size);
   function setKant<K extends keyof Kanter>(k: K, v: Kanter[K]) { editor.kanter[k] = v; editor.commit('kanter'); }
   const grassDefault = (type?: string) => (type === 'tomt' ? editor.kanter.gras_tomt : editor.kanter.gras_mark);
+  function setTerrain(t: Partial<Terrang> | null) {
+    if (!sel) return;
+    if (t === null) delete sel.terrang;
+    else sel.terrang = { ...(sel.terrang || TERRAIN_NEW), ...t };
+    editor.commit('drawings');
+  }
   const changed = $derived((Object.keys(KANTER) as (keyof Kanter)[]).some(k => editor.kanter[k] !== KANTER[k]));
 </script>
 
@@ -56,6 +62,23 @@
           {#if sel.type !== 'gräshöjd'}<option value="">som standard ({grassDefault(sel.type)})</option>{/if}
           {#each GRASS as [k, label] (k)}<option value={k}>{label}</option>{/each}
         </select></div>
+    {/if}
+    <div class="row"><span class="muted">Höjden</span>
+      <select class="grow" value={sel.terrang?.form || ''} onchange={e => { const v = (e.target as HTMLSelectElement).value as TerrainForm | '';
+        setTerrain(v ? { form: v } : null); }}>
+        {#if sel.type !== 'höjd'}<option value="">som terrängen</option>{/if}
+        {#each TERRAIN as [k, label] (k)}<option value={k}>{label}</option>{/each}
+      </select></div>
+    {#if sel.terrang}
+      <div class="kant"><Num label={sel.terrang.form === 'kulle' ? 'Höjd i mitten' : sel.terrang.form === 'plan' ? 'Över medelhöjden' : 'Höj (minus sänker)'}
+        value={sel.terrang.meter} min={-20} max={20} step={0.25} unit="m" width={58} onchange={v => setTerrain({ meter: v })} /></div>
+      {#if sel.terrang.form !== 'kulle'}
+        <div class="kant"><Num label="Övergång innanför kanten" value={sel.terrang.kant} min={0} max={30} step={0.5} unit="m" width={58}
+          onchange={v => setTerrain({ kant: v })} /></div>
+      {/if}
+      <p class="muted small">{sel.terrang.form === 'kulle' ? 'Kullen är högst där ytan är som bredast och rundas av mot kanten. Passar för åkerholmar.'
+        : sel.terrang.form === 'plan' ? 'Ytan planas till sin medelhöjd. Bra för en plan gräsyta eller uppställningsplats.'
+        : 'Hela ytan höjs eller sänks.'} Marken utanför ytan ändras inte. Syns i 3D-vyn när förhandsvisningen är klar.</p>
     {/if}
     {#if sel.ersatter?.startsWith('skifte:')}<p class="small">Behåller grödan och blocket från skiftet.{sel.type !== 'åker' ? ' Som ' + sel.type + ' blir det inget fält.' : ''}</p>{/if}
     <p class="muted small">{sel.points?.length} hörn{sel.halen?.length ? `, ${sel.halen.length} hål` : ''}. Dra de blå hörnen för att ändra formen,

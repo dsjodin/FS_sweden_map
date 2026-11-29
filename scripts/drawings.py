@@ -12,6 +12,12 @@ ordning de ritades:
 - sudda vägar: vägar inom ytan tas bort (marken under blir gräs)
 - inga träd: de automatiska träden inom ytan tas bort, marken ändras inte
 - gräshöjd: bara gräsets höjd i spelet ("grashojd"), marken och fälten ändras inte
+- höjd: bara terrängens höjd ("terrang", se nedan), marken och fälten ändras inte
+
+Alla ytor kan också ha "terrang": {"form": "lyft" | "kulle" | "plan", "meter": m, "kant": m} som
+ändrar höjden inom ytan (terrain): lyft höjer eller sänker hela ytan, kulle gör en rundad kulle som
+är högst mitt i ytan (åkerholmar), plan planar ytan till medelhöjden plus meter. Ändringen tonas in
+över kant meter innanför ytans gräns, så att marken utanför ligger kvar.
 
 Gräs- och tomtytor kan också ha "grashojd": klippt, kort, mellan, högt eller örter (högt gräs med
 hundkex, vallmo och tistel), se build_map.GRASS_KINDS.
@@ -66,6 +72,8 @@ ROAD_LAYER = {"grusväg": "gravel01", "asfaltväg": "asphalt01"}
 CLEARS_ROADS = {"gräs", "åker", "skog", "sudda vägar"}     # ytor som tar bort vägar under sig
 NO_TREES = "inga träd"
 GRASS_ONLY = "gräshöjd"
+HEIGHT_ONLY = "höjd"
+TERRAIN_FORMS = ("lyft", "kulle", "plan")
 GROUND_TYPES = set(AREA_LAYER)                               # ytor som ändrar marken
 MIN_FIELD_HA = 0.1
 ROAD_PROFILES = {"riksväg": ("asfaltväg", 7.0), "småväg": ("asfaltväg", 5.0), "grusväg": ("grusväg", 3.5),
@@ -184,7 +192,7 @@ def parse(items, world):
             out.append({**d, "geom": None})
             continue
         pts = [(world.e0 + x, world.n0 + y) for x, y in d.get("points", [])]
-        if d.get("kind") == "yta" and len(pts) >= 3 and (d.get("type") in AREA_LAYER or d.get("type") in (NO_TREES, GRASS_ONLY)):
+        if d.get("kind") == "yta" and len(pts) >= 3 and (d.get("type") in AREA_LAYER or d.get("type") in (NO_TREES, GRASS_ONLY, HEIGHT_ONLY)):
             holes = [[(world.e0 + x, world.n0 + y) for x, y in h] for h in d.get("halen") or [] if len(h) >= 3]
             geom = Polygon(pts, holes).buffer(0)
         elif d.get("kind") == "väg" and len(pts) >= 2 and d.get("type") in ROAD_LAYER:
@@ -345,6 +353,52 @@ def lake_depths(drawings):
     """[(yta, djup)] för ritade sjöar och dammar (water.build_water)."""
     return [(d["geom"], float(d.get("djup") or WATER_AREAS[d["type"]]))
             for d in drawings if d["kind"] == "vatten" and d["type"] in WATER_AREAS]
+
+
+def _smooth(x):
+    x = np.clip(x, 0, 1)
+    return x * x * (3 - 2 * x)
+
+
+def terrain(game, world, drawings):
+    """Höjden på ritade ytor med "terrang" (se överst): höjdkartan (spelets höjder, 2 m per pixel)
+    ändras inom varje yta, i ritordning. Körs efter att gårdsplanerna har planats och före vägbankarna,
+    så att en ritad väg över ytan får sin bank som vanligt."""
+    n = game.shape[0]
+    upp = world.size / (n - 1)
+    for d in drawings:
+        t = d.get("terrang") or {}
+        if d["kind"] != "yta" or t.get("form") not in TERRAIN_FORMS or d["geom"].is_empty:
+            continue
+        meter, kant = float(t.get("meter") or 0), max(float(t.get("kant") or 0), 0.0)
+        if t["form"] != "plan" and meter == 0:
+            continue
+        minx, miny, maxx, maxy = d["geom"].bounds
+        c0 = max(int((minx - world.e0 + world.half) / upp), 0)
+        c1 = min(int((maxx - world.e0 + world.half) / upp) + 2, n)
+        r0 = max(int((world.n0 + world.half - maxy) / upp), 0)
+        r1 = min(int((world.n0 + world.half - miny) / upp) + 2, n)
+        if c0 >= c1 or r0 >= r1:
+            continue
+        ys, xs = np.mgrid[r0:r1, c0:c1]
+        ex = world.e0 - world.half + xs * upp
+        ny = world.n0 + world.half - ys * upp
+        inside = shapely.contains_xy(d["geom"], ex, ny)
+        if not inside.any():
+            continue
+        depth = np.zeros(ex.shape)                # avståndet in till ytans gräns (och hålen)
+        depth[inside] = shapely.distance(d["geom"].boundary, shapely.points(ex[inside], ny[inside]))
+        win = game[r0:r1, c0:c1]
+        if t["form"] == "kulle":                  # högst där ytan är som bredast, rundad mot kanterna
+            w = _smooth(depth / max(depth.max(), upp))
+            win[inside] += (meter * w)[inside]
+            continue
+        w = _smooth(depth / kant) if kant > 0 else np.ones(ex.shape)
+        if t["form"] == "lyft":
+            win[inside] += (meter * w)[inside]
+        else:                                     # plan: medelhöjden inom ytan, plus meter
+            level = float(win[inside].mean()) + meter
+            win[inside] = (win * (1 - w) + level * w)[inside]
 
 
 def roadbed(game, world, drawings):

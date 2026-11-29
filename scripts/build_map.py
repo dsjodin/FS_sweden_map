@@ -553,6 +553,7 @@ def build(project, args):
     drawn.write_atomic(preview_dir / "byggnader.json", json.dumps(
         [[[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in b.exterior.coords]
          for b in osm[4] if b.geom_type == "Polygon" and b.intersects(sq)]))
+    drawn.terrain(game, world, drawings)                    # höjd på ritade ytor (åkerholmar, kullar, planade ytor)
     drawn.roadbed(game, world, drawings)                    # vägbank och diken för ritade vägar
     broar.deck_heights(game, world, bro)                    # däcket i vägens höjd, över vattnet
     broar.ramps(game, world, bro)

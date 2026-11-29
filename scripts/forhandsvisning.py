@@ -161,6 +161,7 @@ class Preview:
             labels[sel] = yard[sel]
             lap("marklager")
             game = h0.copy()
+            drawn.terrain(game, w, ds)
             drawn.roadbed(game, w, ds)
             broar.deck_heights(game, w, bro)
             broar.ramps(game, w, bro)

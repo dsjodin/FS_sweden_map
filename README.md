@@ -112,6 +112,10 @@ Standard är kort gräs på öppen mark och klippta tomter. Närmast vägen är 
 mot åkern högt med örter, och längs åkerkanterna likaså. Bredderna ställs in för hela kartan, och
 yttypen **gräshöjd** ändrar bara gräset på en plats (till exempel högt längs ett dike). 3D-vyn
 visar samma höjder.
+Varje yta kan också få en egen **höjd** i terrängen: en **kulle** som är högst mitt i ytan
+(till exempel en åkerholme), **höj eller sänk** hela ytan, eller **plana** den till medelhöjden.
+Ändringen tonas in innanför ytans kant, så att marken runt omkring ligger kvar. Yttypen **höjd**
+ändrar bara terrängen, inte marken eller fälten. Förhandsvisningen i 3D visar den nya höjden.
 Under **Byggnader** fyller **lasso** ett helt område: varje kontur utan byggnad inne
 i slingan får den moddbyggnad som passar bäst i storlek, bland dem som filtret visar.
 I läget **Träd** ritas också **trädrader** (en sida eller allé på båda sidor) och
