@@ -918,11 +918,14 @@ async function open3D() {
       note('Laddar 3D-vyn …');
       const m = await import('./js/editor3d.js');
       texInfo = await (await fetch('api/texturer')).json();
-      view3d = new m.View3D(el, {center: () => xy(map.getCenter()), trees: allTrees, buildings: () => placed});
+      view3d = new m.View3D(el, {center: () => xy(map.getCenter()), trees: allTrees, buildings: () => placed,
+                                 proxy: proxy3D, overlay: overlay3D, editing: () => handleDrag || !!stroke || FREEHAND.includes(tool)});
       document.getElementById('to2d').onclick = close3D;
     }
     const meta = await runPreview() || previewMeta;
     if (!meta) return;
+    zoom2D = map.getZoom();
+    map.setView(map.getCenter(), PROXY_ZOOM, {animate: false});   // 2D-kartan under följer med i fast skala
     view3d.show(xy(map.getCenter()));
     await view3d.load(meta, texInfo);
     view3d.lookAt(xy(map.getCenter()));
@@ -932,7 +935,54 @@ async function open3D() {
 function close3D() {
   if (!view3d) return;
   const t = view3d.controls.target;
-  view3d.hide(); map.panTo(ll(t.x, -t.z));
+  view3d.hide(); map.setView(ll(t.x, -t.z), zoom2D ?? map.getZoom(), {animate: false}); draw();
+}
+
+// Redigering i 3D: en mushändelse i 3D-vyn räknas om till punkten på marken och skickas till 2D-kartan
+// under (osynlig, med samma verktyg och lager). Därmed fungerar allt som i 2D: rita, pensel, lasso,
+// placera, välja och dra punkter. 2D-kartan hålls i fast skala med punkten nära mitten.
+const PROXY_ZOOM = 2;                                  // 4 pixlar per meter: punkter och linjer går att träffa
+let zoom2D = null;
+function proxy3D(type, x, y, ev) {
+  map.dragging.disable(); map.boxZoom.disable();       // 2D-kartan ska inte panorera av händelserna
+  const size = map.getSize(), q = map.latLngToContainerPoint(ll(x, y));
+  if (map.getZoom() !== PROXY_ZOOM || Math.abs(q.x - size.x / 2) > size.x / 4 || Math.abs(q.y - size.y / 2) > size.y / 4)
+    map.setView(ll(x, y), PROXY_ZOOM, {animate: false});
+  const c = map.latLngToContainerPoint(ll(x, y)), r = map.getContainer().getBoundingClientRect();
+  const cx = r.left + c.x, cy = r.top + c.y, v = document.getElementById('view3d');
+  v.style.pointerEvents = 'none';
+  const target = document.elementFromPoint(cx, cy);
+  v.style.pointerEvents = '';
+  if (!target || !map.getContainer().contains(target)) return;
+  const opts = {bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: ev.button || 0, buttons: ev.buttons || 0,
+                shiftKey: ev.shiftKey, altKey: ev.altKey, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey, view: window};
+  target.dispatchEvent(new MouseEvent(type, opts));
+}
+function overlay3D() {                                 // det som ritas och väljs, som linjer och punkter på marken i 3D
+  const lines = [], points = [];
+  const SEL = 0xffd400, EDIT = 0x1d6fd6;
+  if (current) {
+    const pts = current.kind === 'yta' || current.kind === 'plantering' ? current.points : curve(current.points, current.kurva);
+    lines.push({pts, color: EDIT, closed: current.kind === 'yta' || current.kind === 'plantering' || (current.kind === 'vatten' && !isWaterLine(current))});
+    current.points.forEach(p => points.push({p, color: EDIT}));
+  }
+  if (stroke) lines.push({pts: stroke.pts, color: stroke.erase ? 0xe53935 : (tool === 'lasso' ? SEL : EDIT), closed: tool === 'lasso'});
+  if (selDraw && selDraw.points) {
+    const d = selDraw, closed = d.kind === 'yta' || d.kind === 'plantering' || (d.kind === 'vatten' && !isWaterLine(d));
+    lines.push({pts: d.kind === 'väg' || d.kind === 'vatten' ? curve(d.points, d.kurva) : d.points, color: SEL, closed});
+    d.points.forEach((p, i) => points.push({p, color: i === selPt ? EDIT : 0xffffff}));
+  }
+  if (selGen) lines.push({pts: selGen.f.points, color: SEL, closed: !selGen.f.linje && selGen.kind !== 'väg'});
+  if (selPlace) lines.push({pts: corners(selPlace).map(([la, ln]) => [ln, la]), color: SEL, closed: true});
+  if (selFoot) lines.push({pts: selFoot.poly, color: SEL, closed: true});
+  if (mode === 'bygg') for (const b of D.buildings) {
+    if ((hideSmall && b.area < 30) || b === selFoot) continue;
+    const done = placed.some(p => p.ref === b.id);
+    if (!(onlyOpen && done)) lines.push({pts: b.poly, color: done ? 0x3fd16b : 0xff4b4b, closed: true});
+  }
+  if (start.gard && mode === 'start') lines.push({pts: farmCorners(...start.gard).map(([la, ln]) => [ln, la]), color: SEL, closed: true});
+  if (mode === 'start') for (const f of D.fields) lines.push({pts: f.poly, color: isStart(f) || (!start.falt.length && f.start) ? 0xe53935 : 0xffb347, closed: true});
+  return {lines, points};
 }
 
 // --- Rita kartan --------------------------------------------------------------------------------
@@ -1011,6 +1061,7 @@ function draw() {
     L.circleMarker(ll(...tip), {radius: 4, color: '#ffd400', fillOpacity: 1, interactive: false}).addTo(placeLayer);
   }
   document.getElementById('map').classList.toggle('drawing', !!tool);
+  if (view3d && view3d.visible) view3d.refreshOverlay();
 }
 const CONIFERS = /^(spruce|pinus|lodgepole)/;
 function genRadius(stage) { const m = /stage0*(\d+)/.exec(stage || ''); return 1.5 + (m ? +m[1] : 3) * 0.9; }   // meter
@@ -1364,7 +1415,10 @@ map.on('click', e => {
 map.on('dblclick', () => { if (current) { finishDrawing(); tool = null; map.doubleClickZoom.enable(); panel(); } });
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
-  if (view3d && view3d.visible) { if (e.key === 'Escape') close3D(); return; }   // 3D-vyn har egna tangenter
+  if (view3d && view3d.visible) {                     // WASD, Space och C styr 3D-kameran, resten som i 2D
+    if (!e.ctrlKey && !e.metaKey && ['w', 'a', 's', 'd', ' ', 'c'].includes(e.key.toLowerCase())) return;
+    if (e.key === 'Escape' && !current && !tool && !selFoot && !selPlace && !selDraw && !selVeh && !selGen) { close3D(); return; }
+  }
   const k = e.key, big = e.shiftKey;
   if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z' || k === 'y' || k === 'Y')) {
     if (current && (k === 'z' || k === 'Z') && !big) { current.points.pop(); draw(); }   // under ritning: senaste punkten

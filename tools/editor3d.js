@@ -104,8 +104,9 @@ export class View3D {
     this.models = new Map(); this.loader = new GLTFLoader(); this.modelInfo = {ok: 0, fel: new Set()};
     this.bgen = 0; this.tgen = 0; this.treeCenter = null; this.treeBusy = false; this.treeList = [];
     this.info = document.createElement('div'); this.info.className = 'v3info'; el.appendChild(this.info);
-    this.info.innerHTML = `<b>3D</b> · vänster mus vrider, höger flyttar, hjulet zoomar · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går,
-      <kbd>Q</kbd>/<kbd>E</kbd> ned/upp, <kbd>Shift</kbd> fortare · <span class="v3stat"></span>`;
+    this.info.innerHTML = `<b>3D</b> · dra vrider, höger mus flyttar, hjulet zoomar · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går,
+      <kbd>Space</kbd>/<kbd>C</kbd> upp/ned, <kbd>Shift</kbd> fortare · verktygen i panelen fungerar som i kartan · <span class="v3stat"></span>`;
+    this.setupEditing();
     addEventListener('resize', () => this.resize());
     addEventListener('keydown', e => { if (this.visible && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) this.keys.add(e.key.toLowerCase()); });
     addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
@@ -339,6 +340,7 @@ export class View3D {
     if (!this.h) return;
     this.treeList = this.api.trees(); this.treeCenter = null; this.updateTrees();
     this.buildBuildings(this.api.buildings());
+    this.refreshOverlay();
   }
 
   // Spelets och moddarnas modeller (scripts/modeller.py gör om dem till GLB). Varje modell blir en
@@ -454,6 +456,97 @@ export class View3D {
     }
   }
 
+  // --- Redigering: händelserna går vidare till byggeditorns 2D-karta (proxy3D i byggeditor.html) ---------
+  setupEditing() {
+    const dom = this.renderer.domElement, ray = new THREE.Raycaster();
+    const hit = e => {
+      const r = dom.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), this.camera);
+      return this.groundHit(ray.ray);
+    };
+    const send = (type, e) => { const h = hit(e); if (h) this.api.proxy(type, h[0], h[1], e); return h; };
+    let down = null;
+    dom.addEventListener('pointerdown', e => {                 // före OrbitControls (capture): redigering går först
+      if (!this.h || e.button !== 0) { down = {x: e.clientX, y: e.clientY, button: e.button}; return; }
+      down = {x: e.clientX, y: e.clientY, button: 0, edit: false};
+      if (!send('mousedown', e)) return;
+      if (this.api.editing()) {                                // ett handtag, en byggnad eller pensel: dra, vrid inte kameran
+        down.edit = true; e.stopImmediatePropagation(); dom.setPointerCapture(e.pointerId);
+      }
+    }, {capture: true});
+    dom.addEventListener('pointermove', e => { if (down && down.edit) send('mousemove', e); });
+    dom.addEventListener('pointerup', e => {
+      if (!down) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5;
+      if (down.button === 0) {
+        send('mouseup', e);
+        if (!moved || down.edit) send('click', e);
+      }
+      down = null;
+    });
+    dom.addEventListener('dblclick', e => send('dblclick', e));
+    dom.addEventListener('contextmenu', e => {                // högerklick: ta bort punkt (om musen inte flyttats)
+      e.preventDefault();
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) send('contextmenu', e);
+    });
+  }
+
+  groundHit(r) {                        // första punkten där strålen når marken: [x österut, y norrut]
+    if (!this.h) return null;
+    const p = r.origin.clone(), d = r.direction;
+    let t = 0, prev = null;
+    for (let i = 0; i < 4000 && t < 12000; i++) {
+      p.copy(r.origin).addScaledVector(d, t);
+      const above = p.y - this.heightAt(p.x, -p.z);
+      if (above <= 0) {
+        if (prev === null) return [p.x, -p.z];
+        let a = prev, b = t;                                  // halvera fram till marken
+        for (let k = 0; k < 20; k++) {
+          const m = (a + b) / 2; p.copy(r.origin).addScaledVector(d, m);
+          if (p.y - this.heightAt(p.x, -p.z) > 0) a = m; else b = m;
+        }
+        p.copy(r.origin).addScaledVector(d, b);
+        return [p.x, -p.z];
+      }
+      prev = t; t += Math.max(0.25, above * 0.5);
+    }
+    return null;
+  }
+
+  refreshOverlay() {                    // det som ritas och väljs i byggeditorn, draperat på marken
+    if (!this.h || !this.api.overlay) return;
+    const o = this.api.overlay(), g = this.group('overlay');
+    const lift = 0.35, drape = (pts, closed) => {
+      const out = [];
+      const all = closed && pts.length > 2 ? [...pts, pts[0]] : pts;
+      for (let i = 0; i < all.length; i++) {
+        const [x0, y0] = all[i];
+        out.push(new THREE.Vector3(x0, this.heightAt(x0, y0) + lift, -y0));
+        if (i < all.length - 1) {                            // följ marken mellan punkterna
+          const [x1, y1] = all[i + 1], n = Math.min(200, Math.floor(Math.hypot(x1 - x0, y1 - y0) / 3));
+          for (let k = 1; k < n; k++) {
+            const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n;
+            out.push(new THREE.Vector3(x, this.heightAt(x, y) + lift, -y));
+          }
+        }
+      }
+      return out;
+    };
+    for (const l of o.lines) {
+      if (!l.pts || l.pts.length < 2) continue;
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(drape(l.pts, l.closed)),
+                                  new THREE.LineBasicMaterial({color: l.color, depthTest: false, transparent: true}));
+      line.renderOrder = 999; g.add(line);
+    }
+    const byColor = new Map();
+    for (const pt of o.points) { if (!byColor.has(pt.color)) byColor.set(pt.color, []); byColor.get(pt.color).push(pt.p); }
+    for (const [color, pts] of byColor) {
+      const geo = new THREE.BufferGeometry().setFromPoints(pts.map(([x, y]) => new THREE.Vector3(x, this.heightAt(x, y) + lift, -y)));
+      const ps = new THREE.Points(geo, new THREE.PointsMaterial({color, size: 9, sizeAttenuation: false, depthTest: false, transparent: true}));
+      ps.renderOrder = 1000; g.add(ps);
+    }
+  }
+
   showModelStatus() {
     const f = this.modelInfo.fel.size;
     this.status(`förhandsvisning ${this.meta ? this.meta.ms : '?'} ms · ${this.modelInfo.ok} modeller` + (f ? `, ${f} saknas` : ''));
@@ -468,7 +561,7 @@ export class View3D {
     const r = new THREE.Vector3(-f.z, 0, f.x), d = new THREE.Vector3();
     if (k.has('w')) d.add(f); if (k.has('s')) d.sub(f); if (k.has('d')) d.add(r); if (k.has('a')) d.sub(r);
     d.multiplyScalar(speed);
-    if (k.has('e')) d.y += speed; if (k.has('q')) d.y -= speed;
+    if (k.has(' ')) d.y += speed; if (k.has('c')) d.y -= speed;
     this.camera.position.add(d); this.controls.target.add(d);
   }
 

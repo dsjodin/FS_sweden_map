@@ -131,14 +131,28 @@ kommer också med. Ändringarna sparas i `maps/<namn>/fordon_andringar.json`.
 **Förhandsvisning och 3D.** Välj bakgrunden "Förhandsvisning med ritningarna" så räknar servern
 om marklagren, vägbankarna och vattnet med dina ritningar en halv sekund efter varje ändring,
 med samma kod som bygget (`scripts/forhandsvisning.py`, ungefär 0,3 s för en 1 km-karta och
-1 s för 4 km). Knappen **3D** visar samma sak i 3D med träd och byggnader: vrid med musen, gå med
-<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, <kbd>Esc</kbd> tillbaka till kartan. Det kräver ett bygge med den här
-versionen av `build_map.py` (underlaget sparas i `build/<namn>/forhandsvisning/`). Marken ritas med
-spelets egna texturer om du har exporterat dem: kör `tools/spel_export.ps1` på Windows-datorn,
+1 s för 4 km). Knappen **3D** visar samma sak i 3D, och där går det också att redigera: alla
+verktyg i panelen fungerar som i kartan (rita vägar och ytor, pensel, lasso, välja och dra
+punkter och byggnader, <kbd>Q</kbd>/<kbd>E</kbd> vrider, <kbd>Ctrl</kbd>+<kbd>Z</kbd> ångrar). Dra med musen vrider kameran,
+<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går, <kbd>Space</kbd>/<kbd>C</kbd> upp och ned, <kbd>Esc</kbd> tillbaka till kartan. Det kräver ett
+bygge med den här versionen av `build_map.py` (underlaget sparas i `build/<namn>/forhandsvisning/`).
+
+Byggnaderna i 3D är moddarnas egna modeller och träden närmast kameran spelets egna, med
+spelets marktexturer, skuggor och gräs. Modellerna görs om till GLB av `scripts/modeller.py`
+första gången de behövs (`build/modeller/`). Det kräver avkodaren för spelets modellformat, ett
+eget program under GPL-3 i `tools/i3d_gpl/` som hämtas en gång (se `tools/i3d_gpl/README.md`):
+
+```bash
+git clone https://github.com/nadine-brinkmann/blender-i3d-importer data/verktyg/blender-i3d-importer
+git -C data/verktyg/blender-i3d-importer checkout c1526968b64be9a6e7de04f1c16e2d0a12ce9446
+python scripts/modeller.py --katalog             # prova alla byggnader i moddkatalogen
+```
+
+Spelets marktexturer och trädmodeller hämtas från Windows-datorn: kör `tools/spel_export.ps1`,
 kopiera zip-filen till servern och kör `python scripts/speltexturer.py data/FS25_speltexturer.zip`.
-Texturerna stannar på dina egna datorer. 3D-vyn är ingen kopia av spelets grafik: byggnader är
-lådor med rätt mått, träden enkla former med rätt storlek, och gräs och grödor ritas inte.
-Höjderna, marken, vägarna och vattnet kommer däremot från samma uträkning som bygget.
+Filerna hamnar i `build/speltexturer/` och `data/spel/` och stannar på dina egna datorer. Utan dem
+visas marken i enkla färger och träden som enkla former. Ljuset och gräset är three.js egna, inte
+spelets, och maskiner och grödor visas inte, så helt likt spelet blir det inte.
 
 **Claude.** Överst i panelen finns en kommandorad där du skriver på svenska vad som ska göras,
 till exempel "allé av ek från vägen till gården", "granskog på 2 ha norr om fält 14" eller "sätt
