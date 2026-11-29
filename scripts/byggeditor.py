@@ -23,7 +23,6 @@ Användning:
 """
 import argparse
 import json
-import re
 import subprocess
 import sys
 import threading
@@ -250,9 +249,9 @@ def main():
             if path == "/api/data":
                 placed = json.loads(store.read_text(encoding="utf-8")) if store.exists() else []
                 doors = json.loads(DOORS.read_text(encoding="utf-8")) if DOORS.exists() else {}
-                drawn = json.loads(drawings.read_text(encoding="utf-8")) if drawings.exists() else []
+                saved = json.loads(drawings.read_text(encoding="utf-8")) if drawings.exists() else []
                 chosen = json.loads(start.read_text(encoding="utf-8")) if start.exists() else {}
-                return self.send(200, json.dumps({**data, "placed": placed, "doors": doors, "drawings": drawn,
+                return self.send(200, json.dumps({**data, "placed": placed, "doors": doors, "drawings": saved,
                                                   "treeTypes": drawn.tree_types(), "genTrees": generated_trees(),
                                                   "start": chosen, "fields": build_fields(), **vehicles(),
                                                   "roads": build_json("vagar.json"), "waters": build_json("vatten.json"),
@@ -291,9 +290,9 @@ def main():
                 store.write_text(json.dumps(placed, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
                 return self.send(200, json.dumps({"ok": True, "count": len(placed)}).encode())
             if self.path == "/api/drawings":
-                drawn = json.loads(body or b"[]")
-                drawings.write_text(json.dumps(drawn, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-                return self.send(200, json.dumps({"ok": True, "count": len(drawn)}).encode())
+                items = json.loads(body or b"[]")
+                drawings.write_text(json.dumps(items, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+                return self.send(200, json.dumps({"ok": True, "count": len(items)}).encode())
             if self.path == "/api/vehicles":
                 vehicle_edits.write_text(json.dumps(json.loads(body or b"{}"), indent=1, ensure_ascii=False) + "\n",
                                          encoding="utf-8")
