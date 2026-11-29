@@ -92,8 +92,11 @@ export class View3D {
     this.scene.fog = new THREE.Fog(this.sky, 600, 3000);
     this.camera = new THREE.PerspectiveCamera(55, 1, 0.5, 20000);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
-    this.controls.maxPolarAngle = Math.PI * 0.49;
-    this.controls.enableDamping = true;
+    // Styrning som i Fusion 360: vänster vrider runt punkten mitt i vyn, scrollhjulet nedtryckt ändrar
+    // höjden (se setupEditing), höger flyttar längs marken, hjulet zoomar mot muspekaren.
+    Object.assign(this.controls, {maxPolarAngle: Math.PI * 0.499, enableDamping: false, screenSpacePanning: false,
+                                  zoomToCursor: true, minDistance: 3, maxDistance: 6000, rotateSpeed: 0.8});
+    this.controls.mouseButtons = {LEFT: THREE.MOUSE.ROTATE, MIDDLE: null, RIGHT: THREE.MOUSE.PAN};
     this.sun = new THREE.Vector3(0.45, 0.7, 0.35).normalize();
     const dl = this.sunLight = new THREE.DirectionalLight(0xfff4e0, 2.4);
     dl.castShadow = true; dl.shadow.mapSize.set(4096, 4096); dl.shadow.bias = -0.0004; dl.shadow.normalBias = 0.6;
@@ -104,9 +107,11 @@ export class View3D {
     this.models = new Map(); this.loader = new GLTFLoader(); this.modelInfo = {ok: 0, fel: new Set()};
     this.bgen = 0; this.tgen = 0; this.treeCenter = null; this.treeBusy = false; this.treeList = [];
     this.info = document.createElement('div'); this.info.className = 'v3info'; el.appendChild(this.info);
-    this.info.innerHTML = `<b>3D</b> · dra vrider, höger mus flyttar, hjulet zoomar · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går,
-      <kbd>Space</kbd>/<kbd>C</kbd> upp/ned, <kbd>Shift</kbd> fortare · verktygen i panelen fungerar som i kartan · <span class="v3stat"></span>`;
+    this.info.innerHTML = `<b>3D</b> · vänster dra vrider runt mitten, scrollhjulet nedtryckt ändrar höjden, höger dra flyttar,
+      hjulet zoomar · klicka och dra byggnader, träd, maskiner och punkter som i kartan · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går ·
+      <span class="v3stat"></span>`;
     this.setupEditing();
+    this.setupCube();
     addEventListener('resize', () => this.resize());
     addEventListener('keydown', e => { if (this.visible && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) this.keys.add(e.key.toLowerCase()); });
     addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
@@ -340,7 +345,20 @@ export class View3D {
     if (!this.h) return;
     this.treeList = this.api.trees(); this.treeCenter = null; this.updateTrees();
     this.buildBuildings(this.api.buildings());
+    this.buildVehicles(this.api.vehicles ? this.api.vehicles() : []);
     this.refreshOverlay();
+  }
+
+  buildVehicles(list) {                 // startgårdens maskiner som lådor med rätt mått (spelets fordon visas inte)
+    const g = this.group('vehicles');
+    if (!list.length) return;
+    const box = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
+                                        new THREE.MeshLambertMaterial({color: 0xe8c33a}), list.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    list.forEach((v, i) => box.setMatrixAt(i, m.compose(new THREE.Vector3(v.x, this.heightAt(v.x, v.y), -v.y),
+      q.setFromAxisAngle(up, v.rot * Math.PI / 180), new THREE.Vector3(v.w, Math.min(3.5, Math.max(1.5, v.w)), v.l))));
+    box.castShadow = true;
+    g.add(box);
   }
 
   // Spelets och moddarnas modeller (scripts/modeller.py gör om dem till GLB). Varje modell blir en
@@ -459,36 +477,170 @@ export class View3D {
   // --- Redigering: händelserna går vidare till byggeditorns 2D-karta (proxy3D i byggeditor.html) ---------
   setupEditing() {
     const dom = this.renderer.domElement, ray = new THREE.Raycaster();
-    const hit = e => {
+    const aim = (x, y) => {
       const r = dom.getBoundingClientRect();
-      ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), this.camera);
-      return this.groundHit(ray.ray);
+      ray.setFromCamera(new THREE.Vector2((x - r.left) / r.width * 2 - 1, -(y - r.top) / r.height * 2 + 1), this.camera);
+      return ray;
     };
-    const send = (type, e) => { const h = hit(e); if (h) this.api.proxy(type, h[0], h[1], e); return h; };
-    let down = null;
+    // Klick på en byggnad, ett träd eller en maskin: punkten under modellen (inte marken bakom den), så att
+    // byggeditorn väljer och drar just den. Annars punkten där strålen når marken.
+    const objectAt = e => {
+      const groups = ['buildings', 'trees', 'vehicles'].map(n => this.groups[n]).filter(Boolean);
+      const hits = aim(e.clientX, e.clientY).intersectObjects(groups, true).filter(h => h.instanceId !== undefined);
+      if (!hits.length) return null;
+      const m = new THREE.Matrix4(), p = new THREE.Vector3();
+      hits[0].object.getMatrixAt(hits[0].instanceId, m);
+      p.setFromMatrixPosition(m);
+      return [p.x, -p.z];
+    };
+    const ground = e => this.groundHit(aim(e.clientX, e.clientY).ray);
+    const send = (type, e, onObjects) => {
+      const h = (onObjects && objectAt(e)) || ground(e);
+      if (h) this.api.proxy(type, h[0], h[1], e);
+      return h;
+    };
+    let down = null, lift = null;
     dom.addEventListener('pointerdown', e => {                 // före OrbitControls (capture): redigering går först
-      if (!this.h || e.button !== 0) { down = {x: e.clientX, y: e.clientY, button: e.button}; return; }
-      down = {x: e.clientX, y: e.clientY, button: 0, edit: false};
-      if (!send('mousedown', e)) return;
-      if (this.api.editing()) {                                // ett handtag, en byggnad eller pensel: dra, vrid inte kameran
-        down.edit = true; e.stopImmediatePropagation(); dom.setPointerCapture(e.pointerId);
+      if (!this.h) return;
+      if (e.button === 1) {                                    // scrollhjulet nedtryckt: höjd och sidled
+        e.preventDefault(); e.stopImmediatePropagation(); dom.setPointerCapture(e.pointerId);
+        lift = {x: e.clientX, y: e.clientY};
+        return;
       }
+      if (e.button !== 0) { down = {x: e.clientX, y: e.clientY, button: e.button}; return; }
+      down = {x: e.clientX, y: e.clientY, button: 0, edit: false};
+      if (send('mousedown', e, true) && this.api.editing()) {  // ett handtag, en byggnad eller pensel: dra, vrid inte
+        down.edit = true; e.stopImmediatePropagation(); dom.setPointerCapture(e.pointerId);
+        return;
+      }
+      this.pivotToCenter();                                    // vrid runt punkten mitt i vyn
     }, {capture: true});
-    dom.addEventListener('pointermove', e => { if (down && down.edit) send('mousemove', e); });
+    dom.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });   // ingen autoscroll i Windows
+    dom.addEventListener('pointermove', e => {
+      if (lift) {
+        const dx = e.clientX - lift.x, dy = e.clientY - lift.y, k = this.camera.position.distanceTo(this.controls.target) * 0.0025 + 0.05;
+        lift = {x: e.clientX, y: e.clientY};
+        const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0).setY(0).normalize();
+        const d = right.multiplyScalar(-dx * k).add(new THREE.Vector3(0, -dy * k, 0));   // dra uppåt: högre
+        this.camera.position.add(d); this.controls.target.add(d);
+        return;
+      }
+      if (down && down.edit) send('mousemove', e, false);
+    });
     dom.addEventListener('pointerup', e => {
+      if (lift) { lift = null; return; }
       if (!down) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5;
       if (down.button === 0) {
-        send('mouseup', e);
-        if (!moved || down.edit) send('click', e);
+        send('mouseup', e, false);
+        if (!moved || down.edit) send('click', e, !down.edit);
       }
       down = null;
     });
-    dom.addEventListener('dblclick', e => send('dblclick', e));
+    dom.addEventListener('dblclick', e => send('dblclick', e, false));
     dom.addEventListener('contextmenu', e => {                // högerklick: ta bort punkt (om musen inte flyttats)
       e.preventDefault();
-      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) send('contextmenu', e);
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) send('contextmenu', e, false);
     });
+  }
+
+  pivotToCenter() {                     // vridpunkten till marken mitt i vyn, utan att kameran rör sig
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    const h = this.groundHit(ray.ray);
+    if (!h) return;
+    const p = new THREE.Vector3(h[0], this.heightAt(h[0], h[1]), -h[1]);
+    if (p.distanceTo(this.camera.position) > 8) this.controls.target.copy(p);   // inte en punkt precis framför kameran
+  }
+
+  // --- Vykuben uppe till höger: visar riktningen, klick på en sida, kant eller ett hörn byter vy -------
+  setupCube() {
+    const size = 120, cv = document.createElement('canvas');
+    cv.className = 'v3cube'; cv.width = cv.height = size * 2; Object.assign(cv.style, {width: size + 'px', height: size + 'px'});
+    const home = document.createElement('button');
+    home.className = 'v3home'; home.textContent = '⌂'; home.title = 'Startvyn';
+    this.el.append(cv, home);
+    this.cubeRenderer = new THREE.WebGLRenderer({canvas: cv, alpha: true, antialias: true});
+    this.cubeScene = new THREE.Scene();
+    this.cubeCam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+    const label = (text, bg) => {
+      const c = document.createElement('canvas'); c.width = c.height = 128;
+      const g = c.getContext('2d');
+      g.fillStyle = bg; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#7a8796'; g.lineWidth = 6; g.strokeRect(3, 3, 122, 122);
+      g.fillStyle = '#1f2a36'; g.font = `bold ${text.length > 2 ? 30 : 52}px system-ui, sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 64, 66);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshBasicMaterial({map: t});
+    };
+    // BoxGeometry-sidorna: +x (öster), -x (väster), +y (upp), -y (ned), +z (söder), -z (norr)
+    this.cube = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 1.4),
+      [label('Ö', '#e8eef5'), label('V', '#e8eef5'), label('OVAN', '#d7e6f7'), label('UNDER', '#e8eef5'),
+       label('S', '#e8eef5'), label('N', '#e8eef5')]);
+    this.cubeScene.add(this.cube);
+    const axis = (dir, color, text) => {
+      const o = new THREE.Vector3(-0.85, -0.85, 0.85), to = o.clone().addScaledVector(dir, 1.25);
+      this.cubeScene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([o, to]), new THREE.LineBasicMaterial({color})));
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const g = c.getContext('2d'); g.fillStyle = `#${color.toString(16).padStart(6, '0')}`; g.font = 'bold 44px system-ui';
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 32, 34);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(c), depthTest: false}));
+      sp.position.copy(to).addScaledVector(dir, 0.18); sp.scale.setScalar(0.35); this.cubeScene.add(sp);
+    };
+    axis(new THREE.Vector3(1, 0, 0), 0xd23b3b, 'X'); axis(new THREE.Vector3(0, 1, 0), 0x2f9e44, 'Y'); axis(new THREE.Vector3(0, 0, 1), 0x2b6cd6, 'Z');
+    const ray = new THREE.Raycaster();
+    let drag = null;
+    cv.addEventListener('pointerdown', e => { drag = {x: e.clientX, y: e.clientY, moved: false}; cv.setPointerCapture(e.pointerId); e.stopPropagation(); });
+    cv.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+      drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.moved) this.orbitBy(-dx * 0.012, -dy * 0.012);
+    });
+    cv.addEventListener('pointerup', e => {
+      const was = drag; drag = null;
+      if (!was || was.moved) return;
+      const r = cv.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), this.cubeCam);
+      const hit = ray.intersectObject(this.cube)[0];
+      if (!hit) return;
+      const p = hit.point, dir = new THREE.Vector3(...['x', 'y', 'z'].map(k => Math.abs(p[k]) > 0.45 ? Math.sign(p[k]) : 0));
+      this.viewFrom(dir);                                       // sida, kant eller hörn efter var man klickade
+    });
+    home.onclick = () => this.viewFrom(new THREE.Vector3(0, 0.62, 0.78), 650);
+  }
+
+  orbitBy(dTheta, dPhi) {               // vrid kameran runt vridpunkten (vinklar i radianer)
+    const t = this.controls.target, off = this.camera.position.clone().sub(t), sph = new THREE.Spherical().setFromVector3(off);
+    sph.theta += dTheta;
+    sph.phi = Math.max(0.001, Math.min(this.controls.maxPolarAngle, sph.phi + dPhi));
+    this.camera.position.copy(t).add(new THREE.Vector3().setFromSpherical(sph));
+    this.camera.lookAt(t);
+  }
+
+  viewFrom(dir, dist) {                 // mjukt till en vy från riktningen dir (från vridpunkten mot kameran)
+    if (dir.lengthSq() === 0) return;
+    if (dir.y < 0) dir.y = 0;            // aldrig under marken
+    dir.normalize();
+    if (Math.abs(dir.y) > 0.999) dir.set(0, 1, 0.002).normalize();   // rakt uppifrån, med norr uppåt
+    this.pivotToCenter();
+    const t = this.controls.target, from = this.camera.position.clone().sub(t);
+    const d = dist || from.length(), to = dir.clone().multiplyScalar(d), start = performance.now();
+    const q0 = new THREE.Quaternion(), q = new THREE.Quaternion().setFromUnitVectors(from.clone().normalize(), dir);
+    const step = now => {
+      const k = Math.min(1, (now - start) / 350), e = k * k * (3 - 2 * k);
+      const v = from.clone().normalize().applyQuaternion(q0.clone().slerp(q, e)).multiplyScalar(from.length() + (to.length() - from.length()) * e);
+      this.camera.position.copy(t).add(v); this.camera.lookAt(t);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  renderCube() {
+    if (!this.cubeRenderer) return;
+    const off = this.camera.position.clone().sub(this.controls.target).normalize().multiplyScalar(4.4);
+    this.cubeCam.position.copy(off); this.cubeCam.up.copy(this.camera.up); this.cubeCam.lookAt(0, 0, 0);
+    this.cubeRenderer.render(this.cubeScene, this.cubeCam);
   }
 
   groundHit(r) {                        // första punkten där strålen når marken: [x österut, y norrut]
@@ -579,5 +731,6 @@ export class View3D {
     if (this.h && this.detailAt && (!this.grassAt || Math.hypot(t.x - this.grassAt[0], -t.z - this.grassAt[1]) > GRASS_R / 3)) this.updateGrass();
     if (this.h && (!this.treeCenter || Math.hypot(t.x - this.treeCenter[0], -t.z - this.treeCenter[1]) > MOVE_UPDATE)) this.updateTrees();
     this.renderer.render(this.scene, this.camera);
+    this.renderCube();
   }
 }

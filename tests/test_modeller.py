@@ -65,6 +65,12 @@ def plane():
             "uv": np.array([[0, 0], [1, 0], [1, 1], [0, 1]], np.float32), "idx": np.array([0, 1, 2, 0, 2, 3], np.uint32), "parts": []}
 
 
+def glb_json(path):
+    glb = Path(path).read_bytes()
+    jl = struct.unpack("<I", glb[12:16])[0]
+    return json.loads(glb[20:20 + jl])
+
+
 def tex(img, fmt):
     b = io.BytesIO()
     img.save(b, fmt)
@@ -89,8 +95,19 @@ def main(out=None):
         z.writestr("modell/kollisionsrot.i3d", I3D.replace('<Scene>', '<Scene><Shape name="rot" shapeId="3" materialIds="10" nonRenderable="true">')
                    .replace('</Scene>', '</Shape></Scene>').replace('<Shape name="kropp_lod1" shapeId="2" materialIds="10" nodeId="4"/>', '')
                    .replace('<Shape name="spel" shapeId="4" materialIds="13" translation="0 5 0" nodeId="9"/>', ''))
+        z.writestr("modell/farger.i3d", I3D.replace(
+            '<Material name="vagg" materialId="10"><Texture fileId="1"/><Normalmap fileId="2"/></Material>',
+            '<Material name="vagg" materialId="10"><Texture fileId="1"/><CustomParameter name="colorScale" value="0.5 0.1 0.05 1"/></Material>')
+            .replace('<Material name="tak" materialId="12" diffuseColor="0.2 0.2 0.2 1"/>',
+                     '<Material name="tak" materialId="12"><CustomParameter name="colorMat0" value="0.2 0.3 0.4 7"/></Material>')
+            .replace('<Material name="spel" materialId="13"><Texture fileId="4"/></Material>',
+                     '<Material name="spel" materialId="13" materialTemplateName="fendtRod"/>'))
         z.writestr("modell/trasig.i3d", re.sub(r'shapeId="(\d)"', r'shapeId="9\1"', I3D))
     modeller.MODS, modeller.OUT = mods, tmp / "ut"
+    modeller.GAME = tmp / "spel"
+    (modeller.GAME / "data/shared/detailLibrary").mkdir(parents=True)
+    (modeller.GAME / "data/shared/detailLibrary/materialTemplates.xml").write_text(
+        '<templates><template name="rod" colorScale="0.05 0.01 0.003"/><template name="fendtRod" parentTemplate="rod"/></templates>')
     modeller.decode_shapes = lambda data: (10, {1: cube(), 2: cube(), 3: cube(), 4: plane()}, [])
     rep = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")
     assert rep["ok"], rep
@@ -116,8 +133,8 @@ def main(out=None):
     assert spel["pbrMetallicRoughness"]["baseColorFactor"] == [0.7, 0.7, 0.7, 1.0], spel   # saknad textur: inte vitt
     need = (modeller.OUT / modeller.NEED).read_text(encoding="utf-8").split()
     assert need == ["$data/shared/saknas_diffuse.dds", "$data/shared/saknas_diffuse.png"], need
-    modeller.GAME = tmp / "spel"                                # .dds-filen kommer: .png-raden räknas som klar
-    (modeller.GAME / "data/shared").mkdir(parents=True)
+                                                                # .dds-filen kommer: .png-raden räknas som klar
+    (modeller.GAME / "data/shared").mkdir(parents=True, exist_ok=True)
     (modeller.GAME / "data/shared/saknas_diffuse.dds").write_bytes(b"x")
     assert modeller.needed() == set(), modeller.needed()
     var = modeller.ensure("$moddir$FS25_TestLada/modell/varianter.i3d")    # bara dolda delar
@@ -126,6 +143,14 @@ def main(out=None):
     assert rot["ok"] and not rot["varianter"] and rot["former"] == 2, rot
     trasig = modeller.ensure("$moddir$FS25_TestLada/modell/trasig.i3d")    # former som inte finns i .shapes
     assert not trasig["ok"] and "6 av 6 saknas" in trasig["fel"], trasig
+    farg = modeller.ensure("$moddir$FS25_TestLada/modell/farger.i3d")       # shaderns färger
+    fg = glb_json(modeller.OUT / farg["fil"])
+    cols = [m["pbrMetallicRoughness"]["baseColorFactor"][:3] for m in fg["materials"]]
+    assert [0.5, 0.1, 0.05] in cols, cols                       # colorScale, gånger texturen
+    assert [0.2, 0.3, 0.4] in cols, cols                        # colorMat0
+    assert [0.05, 0.01, 0.003] in cols, cols                    # mall via parentTemplate
+    text = modeller.describe_materials("$moddir$FS25_TestLada/modell/farger.i3d")
+    assert "parameter colorScale = 0.5 0.1 0.05 1" in text and "färg i 3D-vyn: textur × [0.5, 0.1, 0.05]" in text, text
     again = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")     # ur cachen
     assert again["fil"] == rep["fil"]
     bad = modeller.ensure("$moddir$FS25_Saknas/a.xml")

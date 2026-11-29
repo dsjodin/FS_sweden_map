@@ -47,7 +47,7 @@ DECODER = ROOT / "tools" / "i3d_gpl" / "i3d_avkoda.py"
 IMPORTER = ROOT / "data" / "verktyg" / "blender-i3d-importer"
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
-VERSION = 3                                      # höj när GLB-filerna ska byggas om
+VERSION = 4                                      # höj när GLB-filerna ska byggas om
 NEED = "saknas.txt"                              # spelets filer som modellerna behöver (spel_export.ps1 -Lista)
 
 
@@ -209,6 +209,110 @@ def visible_shapes(scene, show_hidden=False):
     return out
 
 
+# --- Materialens färg ------------------------------------------------------------------------------
+# FS25 färgar byggnader och fordon med parametrar på materialet i stället för i texturen: colorScale
+# (eller colorScale0..7 i byggnadsshadern), colorMat0 ("r g b materialnummer", äldre format) eller en
+# materialmall ur spelets detaljbibliotek. Färgen multipliceras med texturen (glTF baseColorFactor).
+TEMPLATE_FILES = ("data/shared/detailLibrary/materialTemplates.xml", "data/shared/brandMaterialTemplates.xml")
+TEMPLATE_KEYS = ("materialTemplateName", "materialTemplate", "templateName", "template")
+
+
+def _params(m):
+    return {cp.get("name"): (cp.get("value") or "").strip() for cp in m.iter("CustomParameter") if cp.get("name")}
+
+
+def _rgb(text):
+    try:
+        v = [float(x) for x in text.replace(",", " ").split()]
+    except ValueError:
+        return None
+    return v[:3] if len(v) >= 3 else None
+
+
+def _template_name(m):
+    p = _params(m)
+    for k in TEMPLATE_KEYS:
+        if m.get(k):
+            return m.get(k)
+        if p.get(k):
+            return p[k]
+    return None
+
+
+def needs_templates(m):
+    return _template_name(m) is not None
+
+
+def load_templates():
+    """{namn: attribut} ur spelets mallfiler i data/spel (spel_export.ps1 tar alltid med dem)."""
+    out = {}
+    for rel in TEMPLATE_FILES:
+        path = GAME / rel
+        if not path.exists():
+            continue
+        try:
+            for el in ET.parse(path).getroot().iter("template"):
+                if el.get("name") and el.get("name") not in out:
+                    out[el.get("name")] = dict(el.attrib)
+        except ET.ParseError:
+            continue
+    return out
+
+
+def template_color(name, templates, seen=()):
+    """colorScale för en mall, med arv via parentTemplate."""
+    t = templates.get(name)
+    if not t or name in seen:
+        return None
+    rgb = _rgb(t.get("colorScale", ""))
+    return rgb if rgb else (template_color(t.get("parentTemplate"), templates, seen + (name,))
+                            if t.get("parentTemplate") else None)
+
+
+def material_tint(m, templates):
+    """Shaderns grundfärg (RGB, linjär) för ett material, eller None."""
+    p = _params(m)
+    for key in ("colorScale", "colorScale0", "colorMat0"):
+        rgb = _rgb(p.get(key, ""))
+        if rgb:
+            return rgb
+    name = _template_name(m)
+    return template_color(name, templates) if name else None
+
+
+def describe_materials(ref):
+    """Text om varje material i modellen: shader, texturer och parametrar (python modeller.py --material)."""
+    src = Source(ref)
+    i3d_ref = i3d_of(src, ref)
+    root = ET.fromstring(src.read(i3d_ref))
+    files = {f.get("fileId"): f.get("filename") for f in root.iter("File")}
+    templates = load_templates()
+    used = {}
+    for node in root.iter("Shape"):
+        for mid in re.split(r"[ ,]+", node.get("materialIds", "").strip()):
+            used[mid] = used.get(mid, 0) + 1
+    lines = [f"{ref}\n  i3d: {i3d_ref}, {len(templates)} mallar i data/spel"]
+    for m in root.iter("Material"):
+        mid = m.get("materialId")
+        attrs = {k: v for k, v in m.attrib.items() if k not in ("name", "materialId", "customShaderId")}
+        lines.append(f"\nmaterial {mid} \"{m.get('name')}\" ({used.get(mid, 0)} former)")
+        if m.get("customShaderId"):
+            lines.append(f"  shader: {files.get(m.get('customShaderId'), m.get('customShaderId'))}")
+        if attrs:
+            lines.append("  attribut: " + ", ".join(f"{k}={v}" for k, v in attrs.items()))
+        for el in m:
+            if el.tag == "CustomParameter":
+                lines.append(f"  parameter {el.get('name')} = {el.get('value')}")
+            elif el.get("fileId"):
+                extra = f" ({el.get('name')})" if el.get("name") else ""
+                lines.append(f"  {el.tag}{extra}: {files.get(el.get('fileId'), el.get('fileId'))}")
+            else:
+                lines.append(f"  {el.tag}: {dict(el.attrib)}")
+        tint = material_tint(m, templates)
+        lines.append(f"  -> färg i 3D-vyn: {'textur × ' + str([round(c, 3) for c in tint]) if tint else 'textur eller diffuseColor'}")
+    return "\n".join(lines)
+
+
 # --- Texturer --------------------------------------------------------------------------------------
 class Textures:
     def __init__(self, src, i3d_ref, files):
@@ -322,11 +426,16 @@ def convert(ref, dst):
     root = ET.fromstring(src.read(i3d_ref))
     files = {int(f.get("fileId")): f.get("filename") for f in root.iter("File") if f.get("fileId")}
     mats = {}
+    templates = None
     for m in root.iter("Material"):
         tex = m.find("Texture")
         nrm = m.find("Normalmap")
         color = [float(x) for x in (m.get("diffuseColor") or "0.7 0.7 0.7 1").split()][:4]
-        mats[int(m.get("materialId"))] = {"color": (color + [1.0] * 4)[:4],
+        tint = None
+        if needs_templates(m) and templates is None:
+            templates = load_templates()
+        tint = material_tint(m, templates or {})
+        mats[int(m.get("materialId"))] = {"color": (color + [1.0] * 4)[:4], "tint": tint,
                                          "tex": int(tex.get("fileId")) if tex is not None else None,
                                          "nrm": int(nrm.get("fileId")) if nrm is not None else None}
     shapes_el = root.find("Shapes")
@@ -367,8 +476,10 @@ def convert(ref, dst):
             if mid not in mat_index:
                 info = mats.get(mid, {"color": [0.7, 0.7, 0.7, 1], "tex": None, "nrm": None})
                 diffuse = tex.get(info["tex"], "diffuse")    # saknas texturen: materialets egen färg, inte vitt
-                mat_index[mid] = glb.material(info["color"] if diffuse is None else [1, 1, 1, 1], diffuse,
-                                              tex.get(info["nrm"], "normal"))
+                color = info["color"] if diffuse is None else [1, 1, 1, 1]
+                if info.get("tint"):                         # shaderns färg (colorScale m.fl.) gånger texturen
+                    color = list(info["tint"]) + [color[3]]
+                mat_index[mid] = glb.material(color, diffuse, tex.get(info["nrm"], "normal"))
             prims.append({"attributes": attrs, "indices": glb.accessor(idx.astype(np.uint32), "SCALAR", 34963),
                           "material": mat_index[mid]})
             n_tris += len(idx) // 3
@@ -464,8 +575,16 @@ def main():
     ap.add_argument("ref", nargs="*", help="modeller att göra om")
     ap.add_argument("--katalog", action="store_true", help="alla byggnader i build/mod_katalog/katalog.json")
     ap.add_argument("--om", action="store_true", help="gör om även de som redan finns")
+    ap.add_argument("--material", action="store_true", help="skriv ut modellernas material (shader, texturer, parametrar)")
     args = ap.parse_args()
     refs = list(args.ref)
+    if args.material:
+        for r in refs:
+            try:
+                print(describe_materials(r))
+            except ModelError as e:
+                print(f"FEL  {r}: {e}")
+        return 0
     if args.katalog:
         cat = ROOT / "build" / "mod_katalog" / "katalog.json"
         if not cat.exists():

@@ -132,10 +132,14 @@ kommer också med. Ändringarna sparas i `maps/<namn>/fordon_andringar.json`.
 om marklagren, vägbankarna och vattnet med dina ritningar en halv sekund efter varje ändring,
 med samma kod som bygget (`scripts/forhandsvisning.py`, ungefär 0,3 s för en 1 km-karta och
 1 s för 4 km). Knappen **3D** visar samma sak i 3D, och där går det också att redigera: alla
-verktyg i panelen fungerar som i kartan (rita vägar och ytor, pensel, lasso, välja och dra
-punkter och byggnader, <kbd>Q</kbd>/<kbd>E</kbd> vrider, <kbd>Ctrl</kbd>+<kbd>Z</kbd> ångrar). Dra med musen vrider kameran,
-<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går, <kbd>Space</kbd>/<kbd>C</kbd> upp och ned, <kbd>Esc</kbd> tillbaka till kartan. Det kräver ett
-bygge med den här versionen av `build_map.py` (underlaget sparas i `build/<namn>/forhandsvisning/`).
+verktyg i panelen fungerar som i kartan, och man klickar och drar direkt på byggnader, träd,
+maskiner och punkter (<kbd>Q</kbd>/<kbd>E</kbd> vrider, <kbd>Ctrl</kbd>+<kbd>Z</kbd> ångrar). Styrningen är som i Fusion 360:
+vänster musknapp vrider runt punkten mitt i vyn, nedtryckt scrollhjul ändrar höjden (dra uppåt för
+högre), höger musknapp flyttar längs marken och hjulet zoomar mot muspekaren. Vykuben uppe till
+höger visar riktningen: klicka på en sida (OVAN, N, S, Ö, V), en kant eller ett hörn för den vyn,
+dra i den för att vrida, och ⌂ går tillbaka till startvyn. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går,
+<kbd>Esc</kbd> tillbaka till kartan. Det kräver ett bygge med den här versionen av `build_map.py`
+(underlaget sparas i `build/<namn>/forhandsvisning/`).
 
 Byggnaderna i 3D är moddarnas egna modeller och träden närmast kameran spelets egna, med
 spelets marktexturer, skuggor och gräs. Modellerna görs om till GLB av `scripts/modeller.py`
@@ -154,7 +158,10 @@ Moddarnas modeller lånar ofta texturer ur spelet. `modeller.py` listar dem som 
 (`build/modeller/saknas.txt`), och med byggeditorn igång hämtar exportskriptet listan själv:
 `spel_export.ps1 -Server ClaudeVM:8080`. Kör sedan `python scripts/modeller.py --katalog --om` så att
 modellerna görs om med texturerna. Delar vars textur saknas visas i materialets egen färg, och
-modeller där alla delar är dolda (spelet tänder en variant) visas med alla varianter.
+modeller där alla delar är dolda (spelet tänder en variant) visas med alla varianter. Byggnadernas
+färg kommer ur materialens parametrar (`colorScale`, `colorMat0`) och spelets materialmallar.
+`python scripts/modeller.py --material '<modell>'` visar varje materials shader, texturer och
+parametrar, om en byggnad ändå får fel färg.
 Filerna hamnar i `build/speltexturer/` och `data/spel/` och stannar på dina egna datorer. Utan dem
 visas marken i enkla färger och träden som enkla former. Ljuset och gräset är three.js egna, inte
 spelets, och maskiner och grödor visas inte, så helt likt spelet blir det inte.

@@ -69,6 +69,8 @@ if ($Server) {
 } elseif ($Lista) {
     $behov = Get-Content $Lista
 }
+# Materialmallarna (byggnadernas färger, scripts/modeller.py) tas alltid med
+$behov = @($behov) + @('$data/shared/detailLibrary/materialTemplates.xml', '$data/shared/brandMaterialTemplates.xml')
 $hittade = 0
 $saknas = 0
 foreach ($rad in $behov) {

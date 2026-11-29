@@ -18,6 +18,8 @@
   #view3d canvas { display: block; }
   .v3info { position: absolute; left: 12px; bottom: 12px; background: #fffd; color: #1f2421; padding: 6px 10px; border-radius: 6px; font-size: 12px; }
   .v3btn { position: absolute; left: 12px; top: 12px; }
+  .v3cube { position: absolute; right: 12px; top: 12px; cursor: pointer; }
+  .v3home { position: absolute; right: 12px; top: 136px; width: 32px; height: 32px; padding: 0; font-size: 18px; background: #fffd; color: #1f2421; }
   details.claude { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0 10px; }
   details.claude summary { font-weight: 600; cursor: pointer; }
   textarea { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
@@ -239,7 +241,7 @@ let vehTimer;
 function saveVehicles() {
   clearTimeout(vehTimer);
   vehTimer = setTimeout(() => fetch('api/vehicles', {method: 'POST', body: JSON.stringify(VE)}), 300);
-  record();
+  record(); if (view3d && view3d.visible) view3d.refreshObjects();
 }
 function vehInfo(file) {        // namn och mått ur katalogen, annars filnamnet och 3 × 6 m
   const c = D.vehCat[(file || '').toLowerCase()];
@@ -919,6 +921,8 @@ async function open3D() {
       const m = await import('./js/editor3d.js');
       texInfo = await (await fetch('api/texturer')).json();
       view3d = new m.View3D(el, {center: () => xy(map.getCenter()), trees: allTrees, buildings: () => placed,
+                                 vehicles: () => allVehicles().map(v => { const p = pose(v), i = vehInfo(v.file);
+                                                                          return {x: p.x, y: p.y, rot: p.rot, w: i.w, l: i.l}; }),
                                  proxy: proxy3D, overlay: overlay3D, editing: () => handleDrag || !!stroke || FREEHAND.includes(tool)});
       document.getElementById('to2d').onclick = close3D;
     }
