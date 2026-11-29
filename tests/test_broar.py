@@ -113,6 +113,17 @@ def test_trumma():
         vv = np.array(verts)
         for a, bb, c in tris[::7]:
             assert np.dot(np.cross(vv[bb] - vv[a], vv[c] - vv[a]), normals[a]) > 0
+    big = broar.culverts(found, [{"x": 30, "y": 0, "typ": "trumma", "diameter": 3.0}], w)   # en stor trumma
+    g3 = np.full((n, n), 30.0, np.float32)
+    plan = broar.culvert_plan(g3, w, big)
+    m3 = water.build_water(g3, w, [], [("vattendrag", stream)], [(5.0, road)], mouths=broar.mouths(big[0]), levels=plan)
+    broar.culvert_water(big, m3, g3, w)
+    broar.culvert_road(g3, w, big)
+    assert abs(big[0]["z"] + 1.5 + broar.PIPE_COVER + broar._wall(big[0]) - 30) < 0.05    # under vägen, ingen bula
+    assert at(g3, 30, 0) == 30.0 and at(g3, 30 + 20, 0) == 30.0
+    lv = min(p[2] for _nm, vv, _f in m3 for p in vv if abs(p[1] - w.n0) < 5)
+    assert abs(lv - (big[0]["z"] - 1.5 + broar.PIPE_FILL * 3)) < 0.05                    # vattnet sänkt till röret
+    assert max(p[2] for _nm, vv, _f in m3 for p in vv if abs(p[1] - w.n0) > 60) > 29.8   # och vanligt längre bort
     plat = broar.culverts(found, [{"x": 30, "y": 0, "typ": "trumma", "variant": "plat", "diameter": 1.6}], w)[0]
     assert "plat" in {m for m, *_ in broar.mesh(plat, ground)} and plat["diameter"] == 1.6
 

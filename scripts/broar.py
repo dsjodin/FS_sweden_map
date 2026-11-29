@@ -40,10 +40,12 @@ DEFAULTS = {"typ": "bro", "variant": "betong", "racken": "stal", "hojd": 0.8, "s
             "lyft": 0.0, "langd": None, "bredd": None, "modell": None, "diameter": None}
 TYPES = ("bro", "trumma", "vagbank")
 VARIANTS = ("betong", "tra", "sten", "modd", "plat")
-PIPE_COVER = 0.3         # m jord och väg minst över trummans rör
+PIPE_COVER = 0.5         # m jord och väg minst över trummans rör
 PIPE_OUT = 0.6           # m som röret sticker ut i diket på var sida
 MOUTH = 0.3              # m utanför vägkanten där diket börjar vid en trumma
 PIPE_FILL = 0.35         # andel av trummans höjd som ligger under vattenytan
+SEARCH = 15.0            # m ut längs vattnet där dikets (ravinens) botten söks vid en trumma
+REACH = 12.0             # m som röret högst förlängs genom en vägbank, ut till slänten
 CULVERT_RAMP = 15.0      # m väg från trumman ned till terrängen, där vägen höjs över röret
 RAILS = ("stal", "tra", "sten", "inga")
 # Spelets texturer (finns i spelet, $data) och färgen i byggeditorns 3D-vy.
@@ -186,6 +188,29 @@ def _wall(b):
     return 0.06 if b["variant"] == "plat" else 0.1
 
 
+def culvert_plan(game, world, items):
+    """Trummornas höjd, före vattnet: röret ligger under vägen med PIPE_COVER över sig, och vattnet
+    fyller dess nedre del (PIPE_FILL). Ligger vattnet i diket lägre än så sänks röret till vattnet
+    (och vägen höjs sedan i culvert_road). Ger nivåerna som water.build_water sänker dikena till:
+    [((e, n), vattennivå, m runt punkten där nivån gäller)]."""
+    out = []
+    for b in items:
+        c, w, half, _sin = _pipe_axis(b)
+        D = float(b["diameter"])
+        road = float(water._sample(game, world, c[0], c[1]))
+        natural = []
+        for sgn in (-1, 1):                     # dikets botten längs vattnet, också i en ravin under vägbanken
+            bed = min(float(water._sample(game, world, *(c + w * sgn * t + q)))
+                      for t in np.arange(half, half + SEARCH, 1.0)
+                      for q in (np.zeros(2), np.array([-w[1], w[0]]) * 1.5, np.array([w[1], -w[0]]) * 1.5))
+            natural.append(bed + water.WATER_ABOVE_BOTTOM)
+        z = min(road - PIPE_COVER - _wall(b) - D / 2, min(natural) - PIPE_FILL * D + D / 2)
+        b["z"] = z
+        b["ends"] = _pipe_ends(b, lambda e, nn: float(water._sample(game, world, e, nn)), z)
+        out.append(((float(c[0]), float(c[1])), z - D / 2 + PIPE_FILL * D, half + 2.0))
+    return out
+
+
 def culvert_water(items, water_meshes, game, world):
     """Trummornas höjd efter vattnet (water.build_water): röret läggs i vattnets yta vid mynningarna, så
     att vattnet fyller dess nedre del (PIPE_FILL). Utan vatten där: som vattnet i ett dike (uppskattat ur
@@ -195,7 +220,8 @@ def culvert_water(items, water_meshes, game, world):
         c, w, half, _sin = _pipe_axis(b)
         D = float(b["diameter"])
         levels = []
-        for p in (c + w * half, c - w * half):
+        ends = (b.get("ends") or ((half, half), None))[0]
+        for p in (c - w * ends[0], c + w * ends[1]):          # vattnet vid rörets ändar
             near = pts[np.hypot(pts[:, 0] - p[0], pts[:, 1] - p[1]) < max(3.0, D + 1.0)] if len(pts) else pts
             if len(near):
                 levels.append(float(near[:, 2].min()))
@@ -203,14 +229,16 @@ def culvert_water(items, water_meshes, game, world):
                 ring = [p + 2.0 * np.array([math.cos(t), math.sin(t)]) for t in np.linspace(0, 2 * math.pi, 9)[:-1]]
                 bed = min(float(water._sample(game, world, q[0], q[1])) for q in ring + [p])
                 levels.append(min(bed + water.WATER_ABOVE_BOTTOM, float(water._sample(game, world, p[0], p[1])) - water.EDGE_CLEAR))
-        b["z"] = min(levels) - PIPE_FILL * D + D / 2
+        z = min(levels) - PIPE_FILL * D + D / 2
+        b["z"] = min(z, b["z"]) if "z" in b else z
     return items
 
 
 def culvert_road(game, world, items):
     """Vägen över trummorna, efter vattnet: höjs där det behövs så att röret täcks (PIPE_COVER), plant över
     röret och mjukt ned till terrängen längs vägen (CULVERT_RAMP) och åt sidorna (SIDE). Diket vid
-    mynningarna höjs inte. Sätter b["h"] (vägens höjd över röret)."""
+    mynningarna höjs inte, och runt rörets ändar grävs marken ned till vattnet. Sätter b["h"] (vägens
+    höjd över röret)."""
     n = game.shape[0]
     upp = world.size / (n - 1)
     for b in items:
@@ -242,7 +270,50 @@ def culvert_road(game, world, items):
         lift = np.maximum(target - win, 0) * (1 - k)
         lift[(across < ditch) & (s_ > b["road"] / 2 + MOUTH)] = 0   # diket fram till röret
         win += lift.astype(win.dtype)
+        # Runt rörets ändar: marken ned till vattnet, så att slänterna inte skär in i ett stort rör.
+        ends, caps = b.get("ends") or _pipe_ends(b, lambda e, nn: float(water._sample(game, world, e, nn)), b["z"])
+        level = b["z"] - D / 2 + PIPE_FILL * D
+        along = dx * w[0] + dy * w[1]
+        for sgn, cap, end in ((-1, caps[0], ends[0]), (1, caps[1], ends[1])):
+            pit = (across < D / 2 + 0.8) & (along * sgn >= cap - 0.5) & (along * sgn <= end + 2.0)
+            win[pit] = np.minimum(win[pit], level + 0.05)
+
     return items
+
+
+def _pipe_ends(b, ground, z):
+    """Var röret slutar och var mörkret inne i det sitter, på var sida (m från mitten längs röret), ur
+    terrängen före dikena: där marken längs röret når ned till rörets mitt, så att röret går igenom en
+    vägbank ut till slänten. Når marken inte så långt ned (ett grunt dike, som grävs fram till röret):
+    strax utanför vägkanten."""
+    c, w, half, sin = _pipe_axis(b)
+    R = float(b["diameter"]) / 2
+    inner = (b["road"] / 2) / sin
+    ends, caps = [], []
+    for sgn in (-1, 1):
+        t_low = None
+        for t in np.arange(inner, half + REACH, 0.25):
+            if ground(*(c + w * sgn * t)) < z:         # marken når rörets mitt (ett stort rör ligger djupare än bäcken)
+                t_low = float(t)
+                break
+        if t_low is None:
+            caps.append(half - 0.3)
+            ends.append(half)
+        else:
+            caps.append(max(t_low, inner))
+            ends.append(max(half, t_low + 0.4))
+    return ends, caps
+
+
+def body(b):
+    """Där röret går genom marken (water.build_water: inget vatten och ingen ränna), ut till 0,4 m innanför
+    rörets ändar, så att vattnet når in i röret men inte gräver genom vägbanken."""
+    c, w, _half, _sin = _pipe_axis(b)
+    ends, _caps = b.get("ends") or ((_half, _half), None)
+    v = np.array([-w[1], w[0]])
+    r = max(float(b["diameter"]) / 2, b["span"] * _sin / 2) + 0.5
+    p0, p1 = c - w * (ends[0] - 0.4), c + w * (ends[1] - 0.4)
+    return Polygon([p0 + v * r, p1 + v * r, p1 - v * r, p0 - v * r])
 
 
 def pipe_mesh(b, ground):
@@ -259,17 +330,7 @@ def pipe_mesh(b, ground):
     else:
         z = min(min(ground(*p) for p in (c + w * half, c - w * half)) + R - 0.15 * D, ground(*c) - PIPE_COVER - R)
         b["h"] = float(z)
-    inner = (b["road"] / 2) / sin                       # vägkanten längs röret
-    ends, caps = [], []
-    for sgn in (-1, 1):                                 # var marken längs röret når ned mot rörets botten
-        t_low = None
-        for t in np.arange(inner, half + 6.0, 0.25):
-            if ground(*(c + w * sgn * t)) < z - 0.6 * R:
-                t_low = float(t)
-                break
-        cap = min(t_low, half + 5.6) if t_low is not None else half - 0.3
-        caps.append(max(cap, inner))
-        ends.append(max(half, caps[-1] + 0.4))
+    ends, caps = b.get("ends") or _pipe_ends(b, ground, z)
     up = np.array([0.0, 0.0, 1.0])
     ax = np.array([w[0], w[1], 0.0])
     side = np.cross(up, ax)

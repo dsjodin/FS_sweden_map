@@ -26,6 +26,7 @@ SNAP = 20.0              # m åt sidan där dikets botten söks (Topografi 10:s 
 EDGE_CLEAR = 0.1         # m som vattnet minst ligger under terrängen strax utanför remsans kanter
 CUT_RINGS = ((1.5, 1.0), (2.5, 0.5), (3.5, 0.15))   # (m från mitten, andel av STREAM_DEPTH): mjuk ränna
 STREAM_STEP = 4.0        # m mellan punkterna längs remsan
+LEVEL_SLOPE = 0.08       # lutning på vattnet ned mot en trumma (levels i build_water)
 ROAD_GAP = 1.5           # m utanför vägkanten där diket går i trumma (inget vatten, ingen ränna)
 LAKE_DEPTH = 1.5         # m från vattenytan ned till botten i sjöar och åar
 SHORE_SEARCH = 3         # px (á 2 m) runt en strandpunkt där lägsta terrängen blir vattenytan
@@ -110,14 +111,17 @@ def road_banks(game, world, transform, water_polys, roads, open_zone=None):
             game[m] = np.maximum(game[m], level)
 
 
-def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges=(), mouths=()):
+def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges=(), mouths=(), levels=(), closed=()):
     """Sänker terrängen (game, spelets höjder) under vattnet och returnerar vattenytorna som
     [(namn, vertices [(e, n, höjd)], trianglar [(i, j, k)])]. roads = [(bredd, linje)]:
     under vägar blir det varken vatten eller ränna (trummor och broar). lake_depths = [(yta, djup)]
     för byggeditorns ritade sjöar och dammar, andra vattenytor får LAKE_DEPTH. Vattendrag med en
     klass i STREAM_PARAMS får sin egen bredd och sitt eget djup. bridges = brornas ytor (broar.footprint):
     där går vattnet och rännan under vägen, och ingen vägbank byggs. mouths = trummornas mynningar
-    (broar.mouths): där går diket ända fram till vägkanten, så att röret syns."""
+    (broar.mouths): där går diket ända fram till vägkanten, så att röret syns. levels = [((e, n), nivå, m)]
+    (broar.culvert_plan): vattnet i diken nära punkten högst i nivån inom m, sedan LEVEL_SLOPE uppåt, så
+    att diket sänks mjukt ned till trumman under vägen. closed = trummornas rör (broar.body): där blir det
+    varken vatten eller ränna, som under en väg."""
     n = game.shape[0]
     transform, _upp = _grid(world, n)
     road_zone = shapely.union_all([ln.buffer(w / 2 + ROAD_GAP) for w, ln in roads]) if roads else None
@@ -126,6 +130,8 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
         road_zone = road_zone.difference(open_zone)          # under broarna: vattnet går igenom
     if road_zone is not None and mouths:
         road_zone = road_zone.difference(shapely.union_all(list(mouths)))   # diket fram till trumman
+    if closed:
+        road_zone = shapely.union_all([road_zone] + list(closed)) if road_zone is not None else shapely.union_all(list(closed))
     if road_zone is not None:
         shapely.prepare(road_zone)
     inner_sq = world.square(4)
@@ -189,6 +195,9 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
             h = _sample(bed, world, pts[:, 0], pts[:, 1]).astype(float) + WATER_ABOVE_BOTTOM
             h = np.convolve(np.pad(np.minimum(h, limit), 2, mode="edge"), np.ones(5) / 5, mode="valid")
             h = np.minimum(h, limit)
+            for (pe, pn), lev, flat in levels:
+                d = np.hypot(pts[:, 0] - pe, pts[:, 1] - pn)
+                h = np.minimum(h, lev + np.maximum(d - flat, 0) * LEVEL_SLOPE)
             left, right = pts + normal, pts - normal
             verts = []
             for k in range(len(pts)):

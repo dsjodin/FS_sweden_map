@@ -169,7 +169,8 @@ class Preview:
             lap("vägbankar")
             meshes = water.build_water(game, w, areas, waterways, [(bm.ROAD_STYLE[c][1], ln) for c, ln in roads],
                                        drawn.lake_depths(ds), [broar.opening(b) for b in bro],
-                                       [m for b in trummor for m in broar.mouths(b)])
+                                       [m for b in trummor for m in broar.mouths(b)], broar.culvert_plan(game, w, trummor),
+                                       [broar.body(b) for b in trummor])
             broar.culvert_water(trummor, meshes, game, w)
             broar.culvert_road(game, w, trummor)
             bmesh = {b["id"]: broar.mesh(b, lambda e, n: float(water._sample(game, w, e, n))) for b in bro + trummor}

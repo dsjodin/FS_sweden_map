@@ -72,7 +72,7 @@
         <option value="betong">Betongrör</option><option value="plat">Korrugerad plåt</option>
       </select>
     </div>
-    <div class="row"><Num label="Diameter" value={rör.diameter} min={0.3} max={3} step={0.1} unit="m" width={58}
+    <div class="row"><Num label="Diameter" value={rör.diameter} min={0.3} max={6} step={0.1} unit="m" width={58}
       onchange={v => setBridge(b, 'diameter', v)} /></div>
     <p class="muted small">Röret är {rör.length.toFixed(1)} m: under vägen och 0,6 m ut i diket på var sida. Diket går fram till vägkanten,
       och röret ligger i dikets botten men minst 0,3 m under vägen.</p>

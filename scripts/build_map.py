@@ -560,7 +560,8 @@ def build(project, args):
     broar.ramps(game, world, bro)
     water_meshes = water.build_water(game, world, areas, osm[2],   # sänker terrängen under vattnet
                                      [(ROAD_STYLE[c][1], ln) for c, ln in roads], drawn.lake_depths(drawings),
-                                     [broar.opening(b) for b in bro], [m for b in trummor for m in broar.mouths(b)])
+                                     [broar.opening(b) for b in bro], [m for b in trummor for m in broar.mouths(b)],
+                                     broar.culvert_plan(game, world, trummor), [broar.body(b) for b in trummor])
     broar.culvert_water(trummor, water_meshes, game, world)  # rören i vattnets yta
     broar.culvert_road(game, world, trummor)                # vägen upp över rören där det behövs
     bridge_meshes = [broar.mesh(b, lambda e, n: float(water._sample(game, world, e, n))) for b in bro + trummor]
