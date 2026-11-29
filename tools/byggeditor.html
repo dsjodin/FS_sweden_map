@@ -1394,7 +1394,15 @@ document.addEventListener('keydown', e => {
   e.preventDefault();
 });
 
+// Fel i sidan visas i en ruta i kartan, så att de syns utan webbläsarens konsol.
+function showError(msg) {
+  const el = document.getElementById('note');
+  el.textContent = 'Fel i byggeditorn: ' + msg; el.hidden = false; el.style.borderColor = '#c62828'; clearTimeout(note.t);
+}
+window.addEventListener('error', e => showError(`${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
+window.addEventListener('unhandledrejection', e => showError(e.reason && e.reason.stack ? e.reason.stack.split('\n').slice(0, 2).join(' ') : String(e.reason)));
 fetch('api/data').then(r => r.json()).then(d => {
+  map.fitBounds([[-d.half, -d.half], [d.half, d.half]]);   // vyn först: utan den ritas ingenting alls
   D = d; placed = d.placed || []; drawings = d.drawings || []; D.doors = d.doors || {};
   D.genTrees = d.genTrees || []; D.treeTypes = d.treeTypes || []; D.fields = d.fields || []; D.farmSize = d.farmSize || 100;
   D.vehicles = d.vehicles || []; D.vehicleCatalog = d.vehicleCatalog || [];
@@ -1462,7 +1470,6 @@ fetch('api/data').then(r => r.json()).then(d => {
   };
   c3.addTo(map);
   L.rectangle([[-D.half, -D.half], [D.half, D.half]], {color: '#fff', weight: 1, dashArray: '6 4', fill: false, interactive: false}).addTo(map);
-  map.fitBounds([[-D.half, -D.half], [D.half, D.half]]);
   lastSnap = snapshot();
   draw(); drawGenerated(); drawVehicles(); panel();
 });
