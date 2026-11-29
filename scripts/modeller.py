@@ -47,8 +47,9 @@ GAME = ROOT / "data" / "spel"                    # spelets filer från spel_expo
 DECODER = ROOT / "tools" / "i3d_gpl" / "i3d_avkoda.py"
 IMPORTER = Path(os.environ.get("I3D_IMPORTER") or ROOT / "data" / "verktyg" / "blender-i3d-importer")   # containern: /opt
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
+TEX_MAX_LEAVES = 2048                            # lövträdens texturer: atlasen med alla löv behöver mer
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
-VERSION = 8                                      # höj när GLB-filerna ska byggas om
+VERSION = 9                                      # höj när GLB-filerna ska byggas om
 NEED = "saknas.txt"                              # spelets filer som modellerna behöver (spel_export.ps1 -Lista)
 
 
@@ -374,6 +375,39 @@ def texture_info(src, ref, mask=False):
     return "saknas"
 
 
+def season_stats(src, tex_ref, mask_ref):
+    """Färgen i diffustexturen där masken har grenar (R) och löv (G), löven uppdelade på maskens B-kanal
+    och på texturens övre och nedre halva. För att se hur spelet väljer årstid (--material)."""
+    def load(ref):
+        for cand in (ref, re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I)):
+            try:
+                return open_image(src.read(cand))
+            except (ModelError, OSError, ValueError):
+                pass
+        return None
+    d, m = load(tex_ref), load(mask_ref)
+    if d is None or m is None:
+        return ["  årstider: diffus- eller masktexturen går inte att läsa"]
+    size = (256, 256 * d.height // max(1, d.width))
+    rgb = np.array(d.convert("RGB").resize(size, Image.BILINEAR)).reshape(-1, 3).astype(float)
+    mk = np.array(m.convert("RGBA").resize(size, Image.NEAREST)).reshape(-1, 4).astype(float)
+    top = (np.arange(size[0] * size[1]) // size[0]) < size[1] // 2
+
+    def col(sel):
+        if sel.sum() < 20:
+            return "–"
+        r, g, b = rgb[sel].mean(axis=0)
+        orange = ((rgb[sel][:, 0] > rgb[sel][:, 1] * 1.05) & (rgb[sel][:, 0] > 90)).mean()
+        return f"rgb {r:.0f} {g:.0f} {b:.0f}, {orange:.0%} orange/gult ({sel.sum()} px)"
+    leaf, branch = mk[:, 1] > 128, (mk[:, 0] > 128) & (mk[:, 1] <= 128)
+    out = [f"  årstider (diffus {d.width}×{d.height}, mask {m.width}×{m.height}):",
+           f"      grenar (R utan G): {col(branch)}", f"      löv (G): {col(leaf)}"]
+    for lo, hi in ((0, 64), (64, 128), (128, 192), (192, 256)):
+        out.append(f"      löv med B {lo}–{hi - 1}: {col(leaf & (mk[:, 2] >= lo) & (mk[:, 2] < hi))}")
+    out += [f"      löv i övre halvan: {col(leaf & top)}", f"      löv i nedre halvan: {col(leaf & ~top)}"]
+    return out
+
+
 def tree_ref(name):
     """En trädstorlek (t.ex. 'oak_stage04') blir spelets i3d-fil, annars som den är."""
     if re.fullmatch(r"[A-Za-z]+_stage\d+", name):
@@ -414,6 +448,11 @@ def describe_materials(ref):
                 lines.append(f"      {texture_info(src, Source.join(i3d_ref, fname), kind)}")
             else:
                 lines.append(f"  {el.tag}: {dict(el.attrib)}")
+        mask_el = next((c for c in m.findall("Custommap") if c.get("name") == "mMaskMap"), None)
+        tex_el = m.find("Texture")
+        if mask_el is not None and tex_el is not None:
+            lines += season_stats(src, Source.join(i3d_ref, files.get(tex_el.get("fileId"), "")),
+                                  Source.join(i3d_ref, files.get(mask_el.get("fileId"), "")))
         tint = material_tint(m, templates)
         lines.append(f"  -> färg i 3D-vyn: {'textur × ' + str([round(c, 3) for c in tint]) if tint else 'textur eller diffuseColor'}")
     return "\n".join(lines)
@@ -460,11 +499,11 @@ class Textures:
         else:
             # Först ned till TEX_MAX: resten (mask, kanter) blir då snabbt och tar lite minne. Pillow
             # skalar RGBA med förmultiplicerad alfa, så genomskinliga kanter blir inte mörka.
-            img = small(img)
+            img = small(img, size=TEX_MAX_LEAVES if tree else TEX_MAX)
             mask = self.image(mask_id) if kind == "diffuse" and mask_id is not None else None
             # Kanalen väljs på en nedskalning med närmaste pixel (skarpa värden), alfan skalas mjukt.
             c = (LEAVES if tree else cutout_channel(small(mask, Image.NEAREST))) if mask is not None else None
-            mask = small(mask) if mask is not None else None
+            mask = small(mask, size=max(img.size)) if mask is not None else None
             if c is not None and (img.mode not in ("RGBA", "LA") or (np.array(img.getchannel("A")) < 128).mean() < 0.01):
                 cut = mask_alpha(mask, c).resize(img.size, Image.BILINEAR)
                 img = img.convert("RGB")
@@ -484,13 +523,13 @@ class Textures:
         return res
 
 
-def small(img, method=Image.LANCZOS):
-    """Bilden nedskalad så att största sidan är högst TEX_MAX."""
-    if max(img.size) <= TEX_MAX:
+def small(img, method=Image.LANCZOS, size=TEX_MAX):
+    """Bilden nedskalad så att största sidan är högst size (TEX_MAX)."""
+    if max(img.size) <= size:
         return img
     if img.mode not in ("RGB", "RGBA", "L", "LA"):
         img = img.convert("RGBA")
-    f = TEX_MAX / max(img.size)
+    f = size / max(img.size)
     return img.resize((max(1, int(img.width * f)), max(1, int(img.height * f))), method)
 
 
