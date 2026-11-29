@@ -19,7 +19,7 @@ sudo apt update
 sudo apt install -y git python3 python3-venv python3-pip
 git clone https://github.com/dsjodin/FS_sweden_map.git
 cd FS_sweden_map
-git checkout claude/fervent-allen-oc978z   # tills arbetet är ihopslaget med main
+git checkout claude/sweet-darwin-u1j646   # tills arbetet är ihopslaget med main
 ```
 
 ### 2. Python-miljö

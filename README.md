@@ -146,8 +146,9 @@ lador på ekonomibyggnaderna i byn". Claude (Claude Opus 5.5 via Anthropics API)
 förslag som ritas lila och streckade i kartan, och inget ändras förrän du godkänner dem. Ett
 godkännande är ett steg att ångra. **Föreslå byggnader** låter Claude välja moddbyggnad till varje
 kontur utan byggnad utifrån ändamål och storlek, med en uppskattad kostnad innan det körs. Det
-kräver `pip install -r requirements.txt` och en API-nyckel i `ANTHROPIC_API_KEY` när
-`byggeditor.py` startas, annars döljs funktionen. Claude får fälten, Topografi 10:s byggnader,
+kräver paketet `anthropic` i projektets venv (`source .venv/bin/activate` och sedan
+`pip install -r requirements.txt`, se `docs/installation.md`) och en API-nyckel i
+`ANTHROPIC_API_KEY`. Starta `byggeditor.py` i samma venv, annars döljs funktionen. Claude får fälten, Topografi 10:s byggnader,
 vägarna och vattnet, moddkatalogen och dina ritningar, men aldrig ortofotot eller
 fastighetsbeteckningar (se `scripts/claude_editor.py` och `tests/test_claude_editor.py`).
 Varje fråga kostar några cent till någon krona, och kostnaden visas i panelen.
