@@ -5,6 +5,7 @@ Kör: python tests/test_modeller.py [UT.glb]
 """
 import io
 import json
+import re
 import struct
 import sys
 import tempfile
@@ -83,6 +84,9 @@ def main(out=None):
         z.writestr("modell/textures/vagg_diffuse.dds", tex(Image.new("RGB", (1024, 1024), (150, 40, 30)), "DDS"))
         z.writestr("modell/textures/vagg_normal.dds", tex(Image.new("RGB", (64, 64), (128, 128, 255)), "DDS"))
         z.writestr("modell/textures/lov_diffuse.png", tex(leaf, "PNG"))
+        z.writestr("modell/varianter.i3d", I3D.replace('<Scene>', '<Scene><TransformGroup name="v" visibility="false">')
+                   .replace('</Scene>', '</TransformGroup></Scene>'))
+        z.writestr("modell/trasig.i3d", re.sub(r'shapeId="(\d)"', r'shapeId="9\1"', I3D))
     modeller.MODS, modeller.OUT = mods, tmp / "ut"
     modeller.decode_shapes = lambda data: (10, {1: cube(), 2: cube(), 3: cube(), 4: plane()}, [])
     rep = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")
@@ -105,6 +109,14 @@ def main(out=None):
     assert g["images"][0]["mimeType"] == "image/jpeg" and len(g["meshes"][0]["primitives"]) == 2
     w, h = Image.open(io.BytesIO(glb[20 + jl + 8:][g["bufferViews"][g["images"][0]["bufferView"]]["byteOffset"]:][:g["bufferViews"][g["images"][0]["bufferView"]]["byteLength"]])).size
     assert max(w, h) == modeller.TEX_MAX, (w, h)
+    spel = g["materials"][-1]                                   # material 13, texturen finns inte (spelets fil)
+    assert spel["pbrMetallicRoughness"]["baseColorFactor"] == [0.7, 0.7, 0.7, 1.0], spel   # saknad textur: inte vitt
+    need = (modeller.OUT / modeller.NEED).read_text(encoding="utf-8").split()
+    assert need == ["$data/shared/saknas_diffuse.dds", "$data/shared/saknas_diffuse.png"], need
+    var = modeller.ensure("$moddir$FS25_TestLada/modell/varianter.i3d")    # bara dolda delar
+    assert var["ok"] and var["varianter"] and var["former"] == 4, var        # alla dolda delar, men inte kollisionen
+    trasig = modeller.ensure("$moddir$FS25_TestLada/modell/trasig.i3d")    # former som inte finns i .shapes
+    assert not trasig["ok"] and "6 av 6 saknas" in trasig["fel"], trasig
     again = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")     # ur cachen
     assert again["fil"] == rep["fil"]
     bad = modeller.ensure("$moddir$FS25_Saknas/a.xml")

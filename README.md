@@ -150,6 +150,11 @@ python scripts/modeller.py --katalog             # prova alla byggnader i moddka
 
 Spelets marktexturer och trädmodeller hämtas från Windows-datorn: kör `tools/spel_export.ps1`,
 kopiera zip-filen till servern och kör `python scripts/speltexturer.py data/FS25_speltexturer.zip`.
+Moddarnas modeller lånar ofta texturer ur spelet. `modeller.py` listar dem som saknas
+(`build/modeller/saknas.txt`), och med byggeditorn igång hämtar exportskriptet listan själv:
+`spel_export.ps1 -Server ClaudeVM:8080`. Kör sedan `python scripts/modeller.py --katalog --om` så att
+modellerna görs om med texturerna. Delar vars textur saknas visas i materialets egen färg, och
+modeller där alla delar är dolda (spelet tänder en variant) visas med alla varianter.
 Filerna hamnar i `build/speltexturer/` och `data/spel/` och stannar på dina egna datorer. Utan dem
 visas marken i enkla färger och träden som enkla former. Ljuset och gräset är three.js egna, inte
 spelets, och maskiner och grödor visas inte, så helt likt spelet blir det inte.

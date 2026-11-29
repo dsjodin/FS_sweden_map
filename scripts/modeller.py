@@ -47,7 +47,8 @@ DECODER = ROOT / "tools" / "i3d_gpl" / "i3d_avkoda.py"
 IMPORTER = ROOT / "data" / "verktyg" / "blender-i3d-importer"
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
-VERSION = 1                                      # höj när GLB-filerna ska byggas om
+VERSION = 2                                      # höj när GLB-filerna ska byggas om
+NEED = "saknas.txt"                              # spelets filer som modellerna behöver (spel_export.ps1 -Lista)
 
 
 class ModelError(Exception):
@@ -176,18 +177,19 @@ def _matrix(node):
     return m
 
 
-def _hidden(node):
-    if node.get("visibility") == "false":
+def _hidden(node, show_hidden=False):
+    if node.get("visibility") == "false" and not show_hidden:
         return True
     return node.get("nonRenderable") == "true" and node.get("terrainDecal") != "true"
 
 
-def visible_shapes(scene):
-    """[(shapeId, [materialId], världsmatris)] för det som syns: LOD-grupper ger bara första barnet."""
+def visible_shapes(scene, show_hidden=False):
+    """[(shapeId, [materialId], världsmatris)] för det som syns: LOD-grupper ger bara första barnet.
+    show_hidden: ta med delar med visibility="false" (varianter som spelet tänder via placeable-XML:en)."""
     out = []
 
     def walk(node, parent):
-        if _hidden(node):
+        if _hidden(node, show_hidden):
             return
         m = parent @ _matrix(node)
         if node.tag == "Shape" and node.get("shapeId"):
@@ -207,6 +209,7 @@ def visible_shapes(scene):
 class Textures:
     def __init__(self, src, i3d_ref, files):
         self.src, self.base, self.files, self.cache, self.missing = src, i3d_ref, files, {}, set()
+        self.game = set()                        # saknade filer ur spelet ($data/...), för saknas.txt
 
     def get(self, file_id, kind):
         """(png- eller jpeg-bytes, mime, har genomskinlighet) eller None."""
@@ -225,6 +228,9 @@ class Textures:
                 img, err = None, e
         if img is None:
             self.missing.add(f"{ref} ({err})")
+            if ref.startswith("$data"):
+                self.game.add(ref)
+                self.game.add(re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I))
         else:
             if max(img.size) > TEX_MAX:
                 f = TEX_MAX / max(img.size)
@@ -315,7 +321,7 @@ def convert(ref, dst):
     for m in root.iter("Material"):
         tex = m.find("Texture")
         nrm = m.find("Normalmap")
-        color = [float(x) for x in (m.get("diffuseColor") or "0.8 0.8 0.8 1").split()][:4]
+        color = [float(x) for x in (m.get("diffuseColor") or "0.7 0.7 0.7 1").split()][:4]
         mats[int(m.get("materialId"))] = {"color": (color + [1.0] * 4)[:4],
                                          "tex": int(tex.get("fileId")) if tex is not None else None,
                                          "nrm": int(nrm.get("fileId")) if nrm is not None else None}
@@ -331,7 +337,11 @@ def convert(ref, dst):
     glb = GLB()
     mat_index = {}
     n_tris = 0
-    for sid, mat_ids, m in visible_shapes(scene):
+    found = visible_shapes(scene)
+    variants = not any(sid in shapes for sid, _, _ in found)
+    if variants:                                 # allt dolt: spelet tänder en variant, visa alla
+        found = visible_shapes(scene, show_hidden=True)
+    for sid, mat_ids, m in found:
         s = shapes.get(sid)
         if s is None:
             continue
@@ -352,8 +362,9 @@ def convert(ref, dst):
             mid = mat_ids[k] if k < len(mat_ids) else (mat_ids[-1] if mat_ids else None)
             if mid not in mat_index:
                 info = mats.get(mid, {"color": [0.7, 0.7, 0.7, 1], "tex": None, "nrm": None})
-                mat_index[mid] = glb.material(info["color"] if info["tex"] is None else [1, 1, 1, 1],
-                                              tex.get(info["tex"], "diffuse"), tex.get(info["nrm"], "normal"))
+                diffuse = tex.get(info["tex"], "diffuse")    # saknas texturen: materialets egen färg, inte vitt
+                mat_index[mid] = glb.material(info["color"] if diffuse is None else [1, 1, 1, 1], diffuse,
+                                              tex.get(info["nrm"], "normal"))
             prims.append({"attributes": attrs, "indices": glb.accessor(idx.astype(np.uint32), "SCALAR", 34963),
                           "material": mat_index[mid]})
             n_tris += len(idx) // 3
@@ -364,10 +375,17 @@ def convert(ref, dst):
                                "matrix": m.T.flatten().tolist()})          # glTF: kolumnvis
         glb.g["scenes"][0]["nodes"].append(len(glb.g["nodes"]) - 1)
     if not glb.g["nodes"]:
-        raise ModelError("inga synliga former i modellen")
+        nodes = list(scene.iter("Shape"))
+        ids = [int(n.get("shapeId")) for n in nodes if n.get("shapeId")]
+        raise ModelError(
+            f"inga synliga former: {len(nodes)} former i scenen, "
+            f"{sum(n.get('visibility') == 'false' for n in nodes)} dolda, "
+            f"{sum(n.get('nonRenderable') == 'true' for n in nodes)} kollisioner eller osynliga, "
+            f"{sum(i not in shapes for i in ids)} av {len(ids)} saknas i .i3d.shapes ({len(shapes)} avkodade)")
     glb.write(dst)
     return {"ok": True, "i3d": i3d_ref, "format": version, "former": len(glb.g["nodes"]), "trianglar": n_tris,
             "texturer": len(glb.g["images"]), "saknade_texturer": sorted(tex.missing)[:10],
+            "antal_saknade": len(tex.missing), "spelfiler": sorted(tex.game), "varianter": variants,
             "avkodningsfel": decode_errors[:5], "kb": dst.stat().st_size // 1024}
 
 
@@ -420,7 +438,18 @@ def _convert_and_store(ref, key, dst):
         idx = index()
         idx[key] = rep
         (OUT / "index.json").write_text(json.dumps(idx, indent=1, ensure_ascii=False), encoding="utf-8")
+        if rep.get("spelfiler"):
+            need = needed() | set(rep["spelfiler"])
+            (OUT / NEED).write_text("".join(f"{n}\n" for n in sorted(need)), encoding="utf-8")
     return rep
+
+
+def needed():
+    """Spelets filer som modellerna saknar (build/modeller/saknas.txt), utan dem som har kommit till
+    data/spel sedan dess."""
+    path = OUT / NEED
+    lines = path.read_text(encoding="utf-8").split() if path.exists() else []
+    return {n for n in lines if n.startswith("$data") and not (GAME / n[1:]).exists()}
 
 
 def main():
@@ -449,7 +478,8 @@ def main():
         rep = ensure(r)
         ok += bool(rep.get("ok"))
         if rep.get("ok"):
-            extra = f", {len(rep['saknade_texturer'])} texturer saknas" if rep["saknade_texturer"] else ""
+            extra = (f", {rep.get('antal_saknade', len(rep['saknade_texturer']))} texturer saknas" if rep["saknade_texturer"] else "") \
+                + (", dolda varianter visas (spelet väljer en)" if rep.get("varianter") else "")
             print(f"OK   {r}: format {rep['format']}, {rep['former']} former, {rep['trianglar']} trianglar, "
                   f"{rep['texturer']} texturer, {rep['kb']} kB{extra}")
             for t in rep["saknade_texturer"][:3]:
@@ -457,6 +487,11 @@ def main():
         else:
             print(f"FEL  {r}: {rep['fel']}")
     print(f"\n{ok} av {len(refs)} modeller klara i {OUT}")
+    need = needed()
+    if need:
+        (OUT / NEED).write_text("".join(f"{n}\n" for n in sorted(need)), encoding="utf-8")
+        print(f"{len(need)} av spelets filer saknas, listan finns i {OUT / NEED}. Hämta dem på Windows-datorn med\n"
+              f"  powershell -ExecutionPolicy Bypass -File spel_export.ps1 -Server <serverns namn>:8080")
     return 0 if ok else 1
 
 

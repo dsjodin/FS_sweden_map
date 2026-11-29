@@ -39,7 +39,7 @@ def main():
     with zipfile.ZipFile(sys.argv[1]) as z:
         for info in z.infolist():
             rel = PurePosixPath(info.filename.replace("\\", "/"))
-            if rel.parts and rel.parts[0] == "data" and ".." not in rel.parts and not info.is_dir():
+            if rel.parts and rel.parts[0] in ("data", "dataS") and ".." not in rel.parts and not info.is_dir():
                 dst = GAME.joinpath(*rel.parts)          # spelets filer (trädmodeller) med spelets sökvägar
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 dst.write_bytes(z.read(info))

@@ -5,6 +5,11 @@
 # och texturer under data\maps\trees). Filerna stannar på dina egna datorer: de laddas inte upp
 # någonstans och kommer inte med i modden. Med -UtanTrad hoppas träden över.
 #
+# Moddarnas modeller lånar ofta texturer ur spelet. scripts/modeller.py listar dem som saknas, och
+# med -Server hämtar skriptet listan direkt från byggeditorn (som måste vara igång), eller med
+# -Lista från en kopierad fil (build/modeller/saknas.txt). Filerna tas med under samma sökvägar.
+#   powershell -ExecutionPolicy Bypass -File spel_export.ps1 -Server ClaudeVM:8080
+#
 # Kör i PowerShell på Windows-datorn:
 #   powershell -ExecutionPolicy Bypass -File spel_export.ps1
 #   powershell -ExecutionPolicy Bypass -File spel_export.ps1 -Spel "D:\SteamLibrary\steamapps\common\Farming Simulator 25"
@@ -15,7 +20,9 @@
 param(
     [string]$Spel = "D:\SteamLibrary\steamapps\common\Farming Simulator 25",
     [string]$Ut = "$env:USERPROFILE\Downloads\FS25_speltexturer.zip",
-    [switch]$UtanTrad
+    [switch]$UtanTrad,
+    [string]$Server = "",
+    [string]$Lista = ""
 )
 $ErrorActionPreference = "Stop"
 $terrang = Join-Path $Spel "data\maps\mapUS\textures\terrain"
@@ -49,6 +56,32 @@ if (-not $UtanTrad) {
         }
     }
 }
+# Spelets filer som moddarnas modeller behöver (scripts/modeller.py, build/modeller/saknas.txt)
+$behov = @()
+if ($Server) {
+    $url = "http://$Server/api/saknas"
+    try { $behov = (Invoke-WebRequest -UseBasicParsing $url).Content -split "`n" }
+    catch { throw "Kunde inte hämta $url. Är byggeditorn igång? ($($_.Exception.Message))" }
+} elseif ($Lista) {
+    $behov = Get-Content $Lista
+}
+$hittade = 0
+$saknas = 0
+foreach ($rad in $behov) {
+    $rad = $rad.Trim()
+    if (-not $rad.StartsWith('$data')) { continue }
+    $rel = $rad.Substring(1) -replace '/', '\'                     # $data/maps/... -> data\maps\...
+    if ($rel -match '\.\.') { continue }
+    $kandidater = @($rel, ($rel -replace '\.(png|tga|jpg)$', '.dds'))
+    $fil = $kandidater | ForEach-Object { Join-Path $Spel $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $fil) { $saknas++; continue }
+    $mal = Join-Path $tmp $fil.Substring($Spel.Length).TrimStart('\')
+    New-Item -ItemType Directory -Force -Path (Split-Path $mal) | Out-Null
+    Copy-Item $fil $mal
+    $hittade++
+    $antal++
+}
+if ($behov.Count) { Write-Host "Spelets filer för modellerna: $hittade kopierade, $saknas finns inte i spelet." }
 $vatten = Get-ChildItem (Join-Path $Spel "data\maps\textures\shared") -File -Filter "water_normal.*" -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($vatten) { Copy-Item $vatten.FullName (Join-Path $tmp $vatten.Name); $antal++ }
 if (Test-Path $Ut) { Remove-Item $Ut -Force }

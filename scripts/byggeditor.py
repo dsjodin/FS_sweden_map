@@ -251,11 +251,11 @@ def main():
         def log_message(self, *a):
             pass
 
-        def send(self, code, body, ctype="application/json"):
+        def send(self, code, body, ctype="application/json", cache="no-store"):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.end_headers()
             self.wfile.write(body)
 
@@ -293,11 +293,17 @@ def main():
                 if not ref:
                     return self.send(400, b'{"ok": false, "fel": "ingen modell"}')
                 rep = modeller.ensure(ref)
-                return self.send(200, json.dumps({**rep, "url": "modell/" + rep["fil"]}, ensure_ascii=False).encode())
+                glb = modeller.OUT / rep["fil"]
+                version = int(glb.stat().st_mtime) if glb.exists() else 0      # ny URL när filen görs om
+                return self.send(200, json.dumps({**rep, "url": f"modell/{rep['fil']}?v={version}"},
+                                                 ensure_ascii=False).encode())
             if path.startswith("/modell/"):
                 f = modeller.OUT / Path(path).name
                 if f.suffix == ".glb" and f.exists():
-                    return self.send(200, f.read_bytes(), "model/gltf-binary")
+                    return self.send(200, f.read_bytes(), "model/gltf-binary", "public, max-age=31536000, immutable")
+            if path == "/api/saknas":                    # spelets filer som modellerna saknar (spel_export.ps1 -Server)
+                return self.send(200, "".join(f"{n}\n" for n in sorted(modeller.needed())).encode(),
+                                 "text/plain; charset=utf-8")
             if path == "/api/texturer":
                 return self.send(200, json.dumps(textures()).encode())
             if path.startswith("/tex/"):
