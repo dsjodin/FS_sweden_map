@@ -1,7 +1,7 @@
 // Editorns gemensamma tillstånd: datan, ändringarna (byggnader, ritningar, start, maskiner),
 // läge och verktyg, det valda objektet, ångra och gör om, och sparandet till byggeditor.py.
 import { api } from './api';
-import type { Building, Data, Drawing, GenRoad, GenWater, Placed, Pt, Start, VehicleEdits } from './types';
+import type { Building, Data, Drawing, GenRoad, GenWater, Kanter, LandArea, Placed, Pt, Start, VehicleEdits } from './types';
 
 export type Mode = 'bygg' | 'mala' | 'vag' | 'trad' | 'start' | 'fordon';
 export type View = '2d' | '3d';
@@ -12,13 +12,16 @@ export type Selection =
   | { kind: 'foot'; b: Building }
   | { kind: 'drawing'; d: Drawing; pt: number }
   | { kind: 'gen'; what: 'väg' | 'vatten'; f: GenRoad | GenWater }
+  | { kind: 'genfield'; id: string }                // ett fält (skifte) från bygget
+  | { kind: 'genland'; a: LandArea }                // en tomt eller gårdsplan från datan
   | { kind: 'vehicle'; id: string }
   | { kind: 'farm' }
   | null;
 
 export interface Note { id: number; text: string; kind: 'info' | 'fel' }
 
-type Part = 'placed' | 'drawings' | 'start' | 'vehicles' | 'doors';
+type Part = 'placed' | 'drawings' | 'start' | 'vehicles' | 'doors' | 'kanter';
+export const KANTER: Kanter = { akerkant: 0, vagkant: 0, vagren: 4 };
 const HISTORY_MAX = 200;
 
 class Editor {
@@ -28,6 +31,7 @@ class Editor {
   start = $state<Start>({ gard: null, falt: [], bredd: 100, langd: 100, vridning: 0, byggnader: true, plana: true });
   VE = $state<VehicleEdits>({ flytt: {}, bort: [], nya: [], lankar: [], lossa: [] });
   doors = $state<Record<string, number>>({});
+  kanter = $state<Kanter>({ ...KANTER });
 
   mode = $state<Mode>('bygg');
   tool = $state<string>('valj');
@@ -63,6 +67,7 @@ class Editor {
     this.placed = d.placed || [];
     this.drawings = d.drawings || [];
     this.doors = d.doors || {};
+    this.kanter = { ...KANTER, ...(d.kanter || {}) };
     this.VE = Object.assign({ flytt: {}, bort: [], nya: [], lankar: [], lossa: [] }, d.vehicleEdits || {});
     const s0 = d.start || {};
     this.start = { gard: s0.gard || null, falt: s0.falt || [], bredd: s0.bredd || d.farmSize || 100,
@@ -75,7 +80,7 @@ class Editor {
 
   // --- Ändringar, sparande och historik -------------------------------------------------------
   private snapshot(): string {
-    return JSON.stringify({ placed: this.placed, drawings: this.drawings, start: this.start, VE: this.VE, doors: this.doors });
+    return JSON.stringify({ placed: this.placed, drawings: this.drawings, start: this.start, VE: this.VE, doors: this.doors, kanter: this.kanter });
   }
 
   private describe(before: string, after: string): string {
@@ -89,6 +94,7 @@ class Editor {
     }
     if (JSON.stringify(a.start) !== JSON.stringify(b.start)) return 'Startgård eller startfält ändrade';
     if (JSON.stringify(a.VE) !== JSON.stringify(b.VE)) return 'Maskiner ändrade';
+    if (JSON.stringify(a.kanter) !== JSON.stringify(b.kanter)) return 'Kanter ändrade';
     return 'Dörrsida ändrad';
   }
 
@@ -107,7 +113,7 @@ class Editor {
     }
     h.redo = [];
     this.lastSnap = s; this.lastTime = now;
-    if (parts.includes('drawings')) this.onDrawingsChanged();
+    if (parts.includes('drawings') || parts.includes('kanter')) this.onDrawingsChanged();
     this.onChanged();
   }
 
@@ -120,14 +126,16 @@ class Editor {
       else if (part === 'start') api.saveStart(snap(this.start));
       else if (part === 'vehicles') api.saveVehicles(snap(this.VE));
       else if (part === 'doors') api.saveDoors(snap(this.doors));
+      else if (part === 'kanter') api.saveKanter(snap(this.kanter));
     }, 350);
   }
 
   private restore(s: string) {
     const o = JSON.parse(s);
     this.placed = o.placed; this.drawings = o.drawings; this.start = o.start; this.VE = o.VE; this.doors = o.doors;
+    this.kanter = o.kanter || { ...KANTER };
     this.sel = null; this.current = null; this.lastSnap = s; this.lastTime = 0;
-    for (const p of ['placed', 'drawings', 'start', 'vehicles', 'doors'] as Part[]) this.save(p);
+    for (const p of ['placed', 'drawings', 'start', 'vehicles', 'doors', 'kanter'] as Part[]) this.save(p);
     this.onDrawingsChanged(); this.onChanged();
   }
 

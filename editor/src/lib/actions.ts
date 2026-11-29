@@ -3,13 +3,19 @@
 import { api } from './api';
 import { bboxOf, curve, fit, inside, nearestOnSegment, overlaps, placeOnContour, startRot, wrap180 } from './geo';
 import { editor } from './state.svelte';
-import type { Building, CatalogItem, Drawing, GenRoad, GenWater, Pt } from './types';
+import type { BaseField, Building, CatalogItem, Drawing, GenRoad, GenWater, LandArea, Pt } from './types';
 import { allVehicles, members, removeGroup, rotateGroup } from './vehicles';
 
 export const isNet = (d: Drawing) => d.kind === 'väg' || d.kind === 'vatten';
 export const isWaterLine = (d: Drawing) => d.kind === 'vatten' && !!editor.data?.waterLines[d.type || ''];
 export const isArea = (d: Drawing) => d.kind === 'yta' || d.kind === 'plantering' || (d.kind === 'vatten' && !isWaterLine(d));
 export const replacedIds = () => new Set(editor.drawings.filter(d => d.ersatter).map(d => d.ersatter!));
+/** Punkten i en yta med hål. */
+export const insideArea = (p: Pt, pts: Pt[], halen?: Pt[][]) => inside(p, pts) && !(halen || []).some(h => inside(p, h));
+/** Fälten från bygget som inte tagits över eller tagits bort. */
+export const openFields = (): BaseField[] => { const gone = replacedIds(); return (editor.data?.fieldsBase || []).filter(f => !gone.has(f.id)); };
+/** Tomterna och gårdsplanerna från datan som inte tagits över eller tagits bort. */
+export const openLand = (): LandArea[] => { const gone = replacedIds(); return (editor.data?.landAreas || []).filter(a => !gone.has(a.id)); };
 
 // --- Byggnader ------------------------------------------------------------------------------------
 export function placeOn(b: Building, c: CatalogItem) {
@@ -166,6 +172,36 @@ export function adoptGen(what: 'väg' | 'vatten', f: GenRoad | GenWater) {
 
 export function removeGen(what: 'väg' | 'vatten', f: GenRoad | GenWater) {
   editor.drawings.push({ kind: 'bort', ersatter: f.id, vad: what === 'väg' ? f.klass : (f as GenWater).linje ? 'vattendrag' : 'vattenyta' });
+  editor.sel = null; editor.commit('drawings');
+}
+
+// --- Fält och markytor från bygget -----------------------------------------------------------------
+/** Ta över ett fält (alla delar av skiftet) som ritade åkrar med flyttbara hörn. */
+export function adoptField(id: string) {
+  const parts = (editor.data?.fieldsBase || []).filter(f => f.id === id);
+  if (!parts.length) return;
+  for (const f of parts)
+    editor.drawings.push({ kind: 'yta', type: 'åker', points: f.poly.map(p => [...p] as Pt), ersatter: id, grodkod: f.kod, block: f.block });
+  editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - parts.length], pt: -1 };
+  editor.commit('drawings');
+  if (parts.length > 1) editor.note(`Skiftet har ${parts.length} delar (vägar eller vatten delar det). Alla togs över.`);
+}
+
+export function removeField(id: string) {
+  editor.drawings.push({ kind: 'bort', ersatter: id, vad: 'fält' });
+  editor.sel = null; editor.commit('drawings');
+}
+
+/** Ta över en tomt eller gårdsplan som en ritad yta (med sina hål). */
+export function adoptLand(a: LandArea) {
+  editor.drawings.push({ kind: 'yta', type: a.klass, points: a.points.map(p => [...p] as Pt),
+                         halen: a.halen.map(h => h.map(p => [...p] as Pt)), ersatter: a.id });
+  editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - 1], pt: -1 };
+  editor.commit('drawings');
+}
+
+export function removeLand(a: LandArea) {
+  editor.drawings.push({ kind: 'bort', ersatter: a.id, vad: a.klass });
   editor.sel = null; editor.commit('drawings');
 }
 

@@ -3,7 +3,7 @@
   // editorns tillstånd, och dess mushändelser går till samma verktyg som 2D-kartan (tools.ts).
   import House from '@lucide/svelte/icons/house';
   import { onMount } from 'svelte';
-  import { isArea, isNet, isWaterLine } from '../lib/actions';
+  import { isArea, isNet, isWaterLine, openFields, openLand } from '../lib/actions';
   import { api } from '../lib/api';
   import { describeHit } from '../lib/describe';
   import { corners, curve, farmCorners, inside } from '../lib/geo';
@@ -93,8 +93,12 @@
         lines.push({ pts: b.poly, color: done.has(b.id) ? 0x3fd16b : 0xff4b4b, closed: true });
       }
     }
-    if (m === 'mala') for (const d of editor.drawings) if (d.kind === 'yta' && d.points && !(sel?.kind === 'drawing' && sel.d === d))
-      lines.push({ pts: d.points, color: 0xffffff, closed: true });
+    if (m === 'mala') {
+      for (const d of editor.drawings) if (d.kind === 'yta' && d.points && !(sel?.kind === 'drawing' && sel.d === d))
+        lines.push({ pts: d.points, color: 0xffffff, closed: true });
+      for (const f of openFields()) lines.push({ pts: f.poly, color: sel?.kind === 'genfield' && sel.id === f.id ? SEL : 0xd9822b, closed: true });
+      for (const a of openLand()) lines.push({ pts: a.points, color: sel?.kind === 'genland' && sel.a.id === a.id ? SEL : 0xa5d66f, closed: true });
+    }
     if (m === 'vag') for (const d of editor.drawings) if (isNet(d) && d.points && !(sel?.kind === 'drawing' && sel.d === d))
       lines.push({ pts: isWaterLine(d) || d.kind === 'väg' ? curve(d.points, d.kurva) : d.points, color: d.kind === 'väg' ? 0xffffff : 0x3b8fd9, closed: isArea(d) });
     if (m === 'start') {

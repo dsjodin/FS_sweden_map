@@ -4,10 +4,10 @@
   import L from 'leaflet';
   import 'leaflet/dist/leaflet.css';
   import { onMount } from 'svelte';
-  import { isArea, isNet, isWaterLine, replacedIds } from '../lib/actions';
+  import { isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
   import { CONIFERS, corners, curve, farmCorners, inside, offsetLine, treeRadius, treesOf } from '../lib/geo';
   import { describeHit } from '../lib/describe';
-  import { AREA, EDIT, PROP, ROAD, SEL, VERGE, WATER } from '../lib/legend';
+  import { AREA, EDIT, FIELD, LAND, PROP, ROAD, SEL, VERGE, WATER } from '../lib/legend';
   import { hitTest } from '../lib/hittest';
   import { claude } from '../lib/claude.svelte';
   import { editor } from '../lib/state.svelte';
@@ -150,8 +150,27 @@
     for (const d of editor.drawings) {
       if (d.kind !== 'yta' || !d.points || d.points.length < 3) continue;
       const isSel = sel?.kind === 'drawing' && sel.d === d, c = AREA[d.type || ''] || '#fff';
-      L.polygon(d.points.map(ll), { renderer: canvas, interactive: false, color: isSel ? SEL : c, weight: isSel ? 3 : 2,
+      L.polygon([d.points.map(ll), ...(d.halen || []).map(h => h.map(ll))], { renderer: canvas, interactive: false, color: isSel ? SEL : c, weight: isSel ? 3 : 2,
         dashArray: d.type === 'sudda vägar' || d.type === 'inga träd' ? '6 4' : undefined, fillColor: c, fillOpacity: mala ? 0.35 : 0.2 }).addTo(g);
+    }
+  });
+
+  // --- Fält och markytor från bygget (kan tas över i Mark-läget) ----------------------------------
+  $effect(() => {
+    if (!ready) return;
+    const g = group('land'); g.clearLayers();
+    if (!ui.layers.land) return;
+    const sel = editor.sel, on = editor.mode === 'mala';
+    void editor.drawings.length;
+    for (const a of openLand()) {
+      const isSel = sel?.kind === 'genland' && sel.a.id === a.id, c = LAND[a.klass];
+      L.polygon([a.points.map(ll), ...a.halen.map(h => h.map(ll))], { renderer: canvas, interactive: false, color: isSel ? SEL : c,
+        weight: isSel ? 3 : on ? 1.5 : 1, opacity: on ? 1 : 0.5, dashArray: '3 4', fillColor: c, fillOpacity: on ? 0.15 : 0.05 }).addTo(g);
+    }
+    for (const f of openFields()) {
+      const isSel = sel?.kind === 'genfield' && sel.id === f.id;
+      L.polygon(f.poly.map(ll), { renderer: canvas, interactive: false, color: isSel ? SEL : FIELD, weight: isSel ? 3 : on ? 1.5 : 1,
+        opacity: on ? 0.9 : 0.4, fillColor: FIELD, fillOpacity: on ? 0.12 : 0.03 }).addTo(g);
     }
   });
 

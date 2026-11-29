@@ -1,10 +1,10 @@
 // Träffberäkning i kartans koordinater: vad ligger i punkten p i det aktuella läget? Används av både
 // 2D-kartan och 3D-vyn (som först träffar modeller och annars punkten på marken). tol = hur nära
 // (meter) en punkt eller linje ska vara, efter vyns skala.
-import { isArea, isNet, isWaterLine, replacedIds } from './actions';
+import { insideArea, isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from './actions';
 import { corners, curve, distToLine, farmCorners, inside, treeRadius, treesOf } from './geo';
 import { editor } from './state.svelte';
-import type { Building, Drawing, Field, GenRoad, GenWater, Placed, Pt } from './types';
+import type { BaseField, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt } from './types';
 import { allVehicles, inRect, pose, vehInfo } from './vehicles';
 
 export type Hit =
@@ -15,6 +15,8 @@ export type Hit =
   | { kind: 'drawing'; d: Drawing }
   | { kind: 'gentree'; x: number; y: number; stage: string }
   | { kind: 'gen'; what: 'väg' | 'vatten'; f: GenRoad | GenWater }
+  | { kind: 'genfield'; f: BaseField }
+  | { kind: 'genland'; a: LandArea }
   | { kind: 'vehicle'; id: string }
   | { kind: 'farm' }
   | { kind: 'field'; f: Field };
@@ -53,12 +55,15 @@ export function hitTest(p: Pt, tol: number): Hit | null {
       }
       return null;
     }
-    case 'mala':
+    case 'mala': {
       for (let i = editor.drawings.length - 1; i >= 0; i--) {
         const d = editor.drawings[i];
-        if (d.kind === 'yta' && d.points && inside(p, d.points)) return { kind: 'drawing', d };
+        if (d.kind === 'yta' && d.points && insideArea(p, d.points, d.halen)) return { kind: 'drawing', d };
       }
+      for (const f of openFields()) if (inside(p, f.poly)) return { kind: 'genfield', f };
+      for (const a of openLand()) if (insideArea(p, a.points, a.halen)) return { kind: 'genland', a };
       return null;
+    }
     case 'vag': {
       for (let i = editor.drawings.length - 1; i >= 0; i--) {
         const d = editor.drawings[i];

@@ -94,6 +94,8 @@ export function down(ev: PointerEv): boolean {
       return true;
     }
     case 'gen': editor.sel = { kind: 'gen', what: hit.what, f: hit.f }; return true;
+    case 'genfield': editor.sel = { kind: 'genfield', id: hit.f.id }; return true;
+    case 'genland': editor.sel = { kind: 'genland', a: hit.a }; return true;
     case 'vehicle': {
       if (ev.shift && editor.sel?.kind === 'vehicle') {
         const err = toggleLink(editor.data, editor.VE, editor.sel.id, hit.id);

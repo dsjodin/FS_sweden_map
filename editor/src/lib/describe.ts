@@ -25,6 +25,8 @@ export function describeHit(h: Hit | null): string | null {
       const v = editor.data?.vehicles.find(x => x.id === h.id) || editor.VE.nya.find(x => x.id === h.id);
       return v ? vehInfo(editor.data!, v.file).name : 'Maskin';
     }
+    case 'genfield': return `Fält från bygget: ${h.f.groda}, ${h.f.ha} ha. Klicka för att ta över och ändra konturen`;
+    case 'genland': return `${h.a.klass === 'tomt' ? 'Tomt' : 'Gårdsplan'} från datan. Klicka för att ta över och ändra`;
     case 'farm': return 'Gårdsplanen: dra för att flytta';
     case 'field': return `Fält ${h.f.nr}: ${h.f.fruit}, ${h.f.ha} ha`;
   }

@@ -51,6 +51,26 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(await until(s => D(s).length === 1), 'Mark: gör om lägger tillbaka den');
   await shot('2d-mark');
 
+  // --- Mark: ta över ett fält från bygget och dra ett hörn, ändra en kant
+  await click([-150, -150]);
+  ok(await p.isVisible('text=Fält från bygget'), 'Fält: fältet från bygget väljs');
+  await p.click('text=Ta över och ändra konturen');
+  ok(await until(s => D(s).some(d => d.ersatter === 'skifte:a' && d.type === 'åker' && d.grodkod === 4 && d.block === 'A1')),
+     'Fält: övertaget med gröda och block');
+  await drag([-100, -100], [-80, -90]);
+  ok(await until(s => D(s).some(d => d.ersatter === 'skifte:a' && d.points.some(q => Math.abs(q[0] + 80) < 1.5 && Math.abs(q[1] + 90) < 1.5))),
+     'Fält: hörnet går att dra');
+  await click([60, 40]);
+  ok(await p.isVisible('text=Tomt från datan'), 'Tomt: tomten från datan väljs');
+  await p.click('text=Ta över och ändra');
+  ok(await until(s => D(s).some(d => d.ersatter === 'tomt1' && d.type === 'tomt')), 'Tomt: övertagen');
+  const k = p.locator('aside >> text=Gräs mellan väg och åker').locator('..').locator('input');
+  await k.fill('5'); await k.press('Enter');
+  ok(await until(s => s['/api/kanter']?.vagkant === 5), 'Kanter: sparas');
+  await shot('2d-falt');
+  await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z');
+  ok(await until(s => D(s).length === 1 && s['/api/kanter'].vagkant === 0), 'Fält, tomt och kanter: ångra');
+
   // --- Vägar: rita en väg, ändra bredden i egenskapspanelen, dra en punkt
   await p.keyboard.press('3'); await p.keyboard.press('r');
   for (const q of [[30, 120], [60, 140], [90, 120]]) await click(q);

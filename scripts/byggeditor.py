@@ -144,6 +144,7 @@ def main():
     store = project.dir / "byggnader.json"
     drawings = project.dir / "ritningar.json"
     start = project.dir / "start.json"                    # Start-läget: gårdens plats och startfälten
+    edges = project.dir / "kanter.json"                   # kanterna för hela kartan (build_map.load_edges)
     vehicle_edits = project.dir / "fordon_andringar.json"  # Maskiner-läget (se fordon.py)
     vehicle_catalog = ROOT / "build" / "fordon_katalog"   # fordon_katalog.py
     import fordon
@@ -273,6 +274,9 @@ def main():
                                                   "treeTypes": drawn.tree_types(), "genTrees": generated_trees(),
                                                   "start": chosen, "fields": build_fields(), **vehicles(),
                                                   "roads": build_json("vagar.json"), "waters": build_json("vatten.json"),
+                                                  "fieldsBase": build_json("falt_bas.json"),
+                                                  "landAreas": build_json("markytor.json"),
+                                                  "kanter": bm.load_edges(project),
                                                   "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,
                                                   "waterAreas": drawn.WATER_AREAS,
                                                   "roadStyle": {k: v for k, v in bm.ROAD_STYLE.items()},
@@ -348,6 +352,11 @@ def main():
             if self.path == "/api/start":
                 start.write_text(json.dumps(json.loads(body or b"{}"), indent=1) + "\n", encoding="utf-8")
                 return self.send(200, b'{"ok": true}')
+            if self.path == "/api/kanter":
+                req = json.loads(body or b"{}")
+                vals = {k: round(float(req.get(k, v)), 2) for k, v in bm.EDGE_DEFAULTS.items()}
+                edges.write_text(json.dumps(vals, indent=1) + "\n", encoding="utf-8")
+                return self.send(200, b'{"ok": true}')
             if self.path == "/api/doors":
                 DOORS.write_text(json.dumps(json.loads(body or b"{}"), indent=1, ensure_ascii=False, sort_keys=True)
                                  + "\n", encoding="utf-8")
@@ -386,7 +395,8 @@ def main():
                 if not preview.ready():
                     return self.send(409, json.dumps({"error": "Bygg kartan en gång (med den här versionen av "
                                                                "build_map.py) så finns underlaget."}).encode())
-                return self.send(200, json.dumps(preview.compute(json.loads(body or b"{}").get("drawings", []))).encode())
+                req = json.loads(body or b"{}")
+                return self.send(200, json.dumps(preview.compute(req.get("drawings", []), req.get("kanter"))).encode())
             if self.path == "/api/geom":
                 try:
                     return self.send(200, json.dumps(geom_op(json.loads(body or b"{}"))).encode())

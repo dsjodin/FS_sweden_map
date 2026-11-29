@@ -6,6 +6,7 @@ maps/<namn>/ritningar.json: en lista med objekt, x, y i meter från kartans mitt
 Ytor ({"kind": "yta", "type": ..., "points": [[x, y], ...]}) tar över det som fanns där innan, i den
 ordning de ritades:
 - gräs, gårdsplan, asfaltyta: marktextur, inga fält, ingen skog och inga träd
+- tomt: gräsmatta med grus närmast byggnaderna (TOMT_GRUS), inga fält och ingen skog
 - åker: ett nytt fält (eget markområde), fält och skog som fanns där tas bort
 - skog: skogsmark och träd
 - sudda vägar: vägar inom ytan tas bort (marken under blir gräs)
@@ -27,7 +28,17 @@ Vatten ({"kind": "vatten", "type": ..., "points": [...]}):
 - ytor "sjö", "damm" med "djup" (m från vattenytan till botten)
 - "ersatter": id för ett vattendrag eller en vattenyta från datan (build/<namn>/vatten.json)
 
-Borttaget ({"kind": "bort", "ersatter": id}): en väg eller ett vatten från datan som inte ska vara med.
+Ytor kan ha hål: "halen": [[[x, y], ...], ...] (en tomt eller gårdsplan som tagits över med hål i).
+
+Fält och markytor från datan som tagits över ("ersatter"):
+- en åker med "ersatter": "skifte:<id>" ersätter alla delar av skiftet (build/<namn>/falt_bas.json) och
+  behåller "grodkod" och "block"
+- en tomt eller gårdsplan med "ersatter" ersätter ytan med samma id i build/<namn>/markytor.json
+
+Borttaget ({"kind": "bort", "ersatter": id}): en väg, ett vatten, ett fält eller en markyta från datan
+som inte ska vara med.
+
+Kanterna (maps/<namn>/kanter.json, se build_map.apply_edges) gäller hela kartan.
 
 Träd ({"kind": "träd", "type": "oak_stage04", "art": "oak", "points": [[x, y]]}): ett träd av vald
 art och storlek på platsen, oavsett vad som finns där. Trädrader och planteringar: se planted().
@@ -44,7 +55,9 @@ from shapely.ops import unary_union
 import water
 
 AREA_LAYER = {"gräs": "grass01", "åker": "mudDark01", "gårdsplan": "gravelSmall01",
-              "asfaltyta": "asphalt01", "skog": "forestLeaves01", "sudda vägar": "grass01"}
+              "asfaltyta": "asphalt01", "skog": "forestLeaves01", "sudda vägar": "grass01", "tomt": "grass01"}
+TOMT_GRUS = 3.0                                              # m grus runt byggnaderna på en tomt
+LAND_CLASSES = {"residential": "tomt", "farmyard": "gårdsplan"}   # markytor från datan som kan tas över
 ROAD_LAYER = {"grusväg": "gravel01", "asfaltväg": "asphalt01"}
 CLEARS_ROADS = {"gräs", "åker", "skog", "sudda vägar"}     # ytor som tar bort vägar under sig
 NO_TREES = "inga träd"
@@ -92,17 +105,25 @@ def _parts(geom, kind):
     return [g for g in getattr(geom, "geoms", []) if g.geom_type == kind]
 
 
-def water_parts(areas):
-    """Vattenytorna som enkla polygoner (en multipolygon blir flera), så att de kan tas över en och en."""
+def water_parts(areas, classes=("water",)):
+    """Vattenytorna (eller ytorna av klasserna classes) som enkla polygoner: en multipolygon blir flera,
+    så att de kan tas över en och en."""
     out = []
     for cls, g in areas:
-        out += [(cls, p) for p in _parts(g, "Polygon")] if cls == "water" else [(cls, g)]
+        out += [(cls, p) for p in _parts(g, "Polygon")] if cls in classes else [(cls, g)]
     return out
 
 
+def skifte_id(geom):
+    """Stabilt id för ett skifte (Jordbruksverkets polygon före kapning): alla fält som blir av skiftet
+    har samma id, så att ett övertaget fält ersätter hela skiftet."""
+    return "skifte:" + feature_id("skifte", geom)
+
+
 def save_for_editor(build_dir, osm, world):
-    """Vägarna och vattnet ur datan (före ritningarna) för byggeditorns läge Vägar & vatten:
-    build/<namn>/vagar.json och vatten.json, med id, klass och koordinater i meter från mitten."""
+    """Vägarna, vattnet, tomterna och gårdsplanerna ur datan (före ritningarna) som byggeditorn kan ta
+    över: build/<namn>/vagar.json, vatten.json och markytor.json, med id, klass och koordinater i meter
+    från mitten."""
     import json as _json
     sq = world.square(-50)
 
@@ -118,8 +139,16 @@ def save_for_editor(build_dir, osm, world):
                for c, p in water_parts(areas) if c == "water" and p.intersects(sq)]
     vagar = [f for f in vagar if len(f["points"]) >= 2]           # förenklingen kan krympa små objekt till inget
     vatten = [f for f in vatten if len(f["points"]) >= (2 if f["linje"] else 3)]
+    mark = []                                                     # tomter och gårdsplaner, med hål
+    for c, p in water_parts(areas, tuple(LAND_CLASSES)):
+        if c in LAND_CLASSES and p.intersects(sq):
+            q = p.simplify(1.0)
+            if q.geom_type == "Polygon" and not q.is_empty and len(q.exterior.coords) >= 4:
+                mark.append({"id": feature_id(c, p), "klass": LAND_CLASSES[c], "points": rel(q.exterior.coords)[:-1],
+                             "halen": [rel(r.coords)[:-1] for r in q.interiors if len(r.coords) >= 4]})
     (build_dir / "vagar.json").write_text(_json.dumps(vagar, ensure_ascii=False), encoding="utf-8")
     (build_dir / "vatten.json").write_text(_json.dumps(vatten, ensure_ascii=False), encoding="utf-8")
+    (build_dir / "markytor.json").write_text(_json.dumps(mark, ensure_ascii=False), encoding="utf-8")
 
 
 def load(project, world):
@@ -139,7 +168,8 @@ def parse(items, world):
             continue
         pts = [(world.e0 + x, world.n0 + y) for x, y in d.get("points", [])]
         if d.get("kind") == "yta" and len(pts) >= 3 and (d.get("type") in AREA_LAYER or d.get("type") == NO_TREES):
-            geom = Polygon(pts).buffer(0)
+            holes = [[(world.e0 + x, world.n0 + y) for x, y in h] for h in d.get("halen") or [] if len(h) >= 3]
+            geom = Polygon(pts, holes).buffer(0)
         elif d.get("kind") == "väg" and len(pts) >= 2 and d.get("type") in ROAD_LAYER:
             geom = LineString(spline(pts, d.get("kurva")))
         elif d.get("kind") == "vatten" and d.get("type") in WATER_LINES and len(pts) >= 2:
@@ -196,8 +226,8 @@ def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
         n0 = len(roads) + len(waterways)
         roads = [(c, ln) for c, ln in roads if feature_id(c, ln) not in replaced]
         waterways = [(k, ln) for k, ln in waterways if feature_id(k, ln) not in replaced]
-        parts = water_parts(areas)
-        areas = [(c, g) for c, g in parts if not (c == "water" and feature_id("water", g) in replaced)]
+        parts = water_parts(areas, ("water",) + tuple(LAND_CLASSES))
+        areas = [(c, g) for c, g in parts if not (c in ("water",) + tuple(LAND_CLASSES) and feature_id(c, g) in replaced)]
         gone = n0 + len(parts) - len(roads) - len(waterways) - len(areas)
         if gone < len(replaced):
             print(f"  Varning: {len(replaced) - gone} vägar eller vatten som byggeditorn tog över finns inte "
@@ -231,14 +261,15 @@ def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
     if not covered.is_empty:   # ritade ytor tar över skog och gårdsplaner under sig
         kept = []
         for cls, g in areas:
-            if cls in ("forest", "barrskog", "farmyard") and g.intersects(covered):
+            if cls in ("forest", "barrskog", "farmyard", "residential") and g.intersects(covered):
                 g = g.difference(covered)
                 if g.is_empty:
                     continue
             kept.append((cls, g))
         areas = kept
     areas = areas + [("forest", g) for g in areas_of(drawings, {"skog"})] \
-                  + [("farmyard", g) for g in areas_of(drawings, {"gårdsplan", "asfaltyta"})]
+                  + [("farmyard", g) for g in areas_of(drawings, {"gårdsplan", "asfaltyta"})] \
+                  + [("residential", g) for g in areas_of(drawings, {"tomt"})]
     return areas, roads, waterways, rail, buildings, places
 
 
@@ -247,7 +278,7 @@ def apply_fields(fields, drawings, cut, inner, shrink):
     fält (eget block, okänd gröda)."""
     covered = unary_union(areas_of(drawings) + [b for d in drawings if d["kind"] == "väg" for b in side_bands(d)])
     if covered.is_empty:
-        return fields
+        return list(fields)
     out = []
     for geom, block, code in fields:
         if geom.intersects(covered):
@@ -261,17 +292,29 @@ def apply_fields(fields, drawings, cut, inner, shrink):
         geom = d["geom"].intersection(inner).difference(cut).buffer(-shrink, join_style="mitre")
         parts = [geom] if geom.geom_type == "Polygon" else [g for g in getattr(geom, "geoms", [])
                                                              if g.geom_type == "Polygon"]
-        out += [(p, f"ritat-{i + 1}", None) for p in parts if p.area / 10_000 >= MIN_FIELD_HA]
+        block = d.get("block") or f"ritat-{i + 1}"                  # ett övertaget fält behåller sitt block
+        out += [(p, block, d.get("grodkod")) for p in parts if p.area / 10_000 >= MIN_FIELD_HA]
     return out
 
 
-def overrides(drawings):
+def tomt_gravel(geom, buildings):
+    """Gruset på en tomt: TOMT_GRUS runt byggnaderna, inom tomten."""
+    near = [b for b in buildings if b.intersects(geom)]
+    return unary_union([b.buffer(TOMT_GRUS, join_style="mitre") for b in near]).intersection(geom) if near else Polygon()
+
+
+def overrides(drawings, buildings=()):
     """[(marklager, yta)] att måla över fält och skog, i ritordning. Ritade vägars vägrenar kommer med
-    (vägbanan målas ovanpå av build_map.ground_labels), diken blir gräs."""
+    (vägbanan målas ovanpå av build_map.ground_labels), diken blir gräs. En tomt blir gräs med grus runt
+    byggnaderna (buildings)."""
     out = []
     for d in drawings:
         if d["kind"] == "yta" and d["type"] in AREA_LAYER:
             out.append((AREA_LAYER[d["type"]], d["geom"]))
+            if d["type"] == "tomt":
+                gravel = tomt_gravel(d["geom"], buildings)
+                if not gravel.is_empty:
+                    out.append(("gravelSmall01", gravel))
         elif d["kind"] == "väg":
             verge, ditch = side_bands(d)
             if not verge.is_empty:
@@ -342,7 +385,8 @@ def roadbed(game, world, drawings):
 
 
 def no_tree_zone(drawings):
-    return unary_union(areas_of(drawings, (GROUND_TYPES - {"skog"}) | {NO_TREES}))
+    """Där de automatiska träden inte ska stå. Tomter behåller sina träd (trädgårdar)."""
+    return unary_union(areas_of(drawings, (GROUND_TYPES - {"skog", "tomt"}) | {NO_TREES}))
 
 
 def trees(drawings, tree_file, world=None):

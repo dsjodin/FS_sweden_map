@@ -1,14 +1,58 @@
 <script lang="ts">
   import Trash2 from '@lucide/svelte/icons/trash-2';
-  import { deleteSelected } from '../../lib/actions';
+  import { adoptField, adoptLand, deleteSelected, removeField, removeLand } from '../../lib/actions';
   import { AREA, AREA_HELP } from '../../lib/legend';
-  import { editor } from '../../lib/state.svelte';
+  import { KANTER, editor } from '../../lib/state.svelte';
+  import type { Kanter } from '../../lib/types';
+  import Num from '../Num.svelte';
   import Section from '../Section.svelte';
   import Slider from '../Slider.svelte';
 
   const sel = $derived(editor.sel?.kind === 'drawing' && editor.sel.d.kind === 'yta' ? editor.sel.d : null);
+  const field = $derived.by(() => {
+    const s = editor.sel;
+    if (s?.kind !== 'genfield') return null;
+    const parts = (editor.data?.fieldsBase || []).filter(f => f.id === s.id);
+    return parts.length ? { id: s.id, parts, ha: parts.reduce((a, f) => a + f.ha, 0), groda: parts[0].groda } : null;
+  });
+  const land = $derived(editor.sel?.kind === 'genland' ? editor.sel.a : null);
   const types = Object.keys(AREA);
+  const nFields = $derived(new Set((editor.data?.fieldsBase || []).map(f => f.id)).size);
+  function setKant(k: keyof Kanter, v: number) { editor.kanter[k] = v; editor.commit('kanter'); }
+  const changed = $derived((Object.keys(KANTER) as (keyof Kanter)[]).some(k => editor.kanter[k] !== KANTER[k]));
 </script>
+
+{#if field}
+  <Section title="Fält från bygget">
+    <div><b>{field.groda}</b>, {field.ha.toFixed(1)} ha{field.parts.length > 1 ? `, ${field.parts.length} delar` : ''}</div>
+    <div class="row"><button class="btn primary" onclick={() => adoptField(field.id)}>Ta över och ändra konturen</button>
+      <button class="btn danger" onclick={() => removeField(field.id)}>Ta bort fältet</button></div>
+    <p class="muted small">När du tar över blir fältet en åker med hörn som går att dra, och det behåller sin gröda och sitt block. Bygget
+      använder din kontur i stället för skiftets. Tar du bort din åker kommer originalet tillbaka. Ett borttaget fält blir gräs.</p>
+  </Section>
+{:else if land}
+  <Section title="{land.klass === 'tomt' ? 'Tomt' : 'Gårdsplan'} från datan">
+    <div class="muted">{land.klass === 'tomt' ? 'Gräsmatta med grus närmast husen.' : 'Grus.'}{land.halen.length ? ` ${land.halen.length} hål.` : ''}</div>
+    <div class="row"><button class="btn primary" onclick={() => adoptLand(land)}>Ta över och ändra</button>
+      <button class="btn danger" onclick={() => removeLand(land)}>Ta bort</button></div>
+    <p class="muted small">När du tar över blir ytan en ritad {land.klass} med hörn som går att dra, och du kan byta typ (till exempel till gräs).
+      En borttagen yta blir det som ligger under, oftast gräs.</p>
+  </Section>
+{/if}
+
+{#if sel}
+  <Section title={sel.ersatter?.startsWith('skifte:') ? 'Övertaget fält' : sel.ersatter ? 'Övertagen yta' : 'Vald yta'}>
+    <div class="row">
+      <select value={sel.type} onchange={e => { sel.type = (e.target as HTMLSelectElement).value; editor.commit('drawings'); }}>
+        {#each types as t (t)}<option>{t}</option>{/each}
+      </select>
+      <button class="btn danger" onclick={deleteSelected}><Trash2 size={14} />{sel.ersatter ? 'Ta bort ändringen' : 'Ta bort'}</button>
+    </div>
+    {#if sel.ersatter?.startsWith('skifte:')}<p class="small">Behåller grödan och blocket från skiftet.{sel.type !== 'åker' ? ' Som ' + sel.type + ' blir det inget fält.' : ''}</p>{/if}
+    <p class="muted small">{sel.points?.length} hörn{sel.halen?.length ? `, ${sel.halen.length} hål` : ''}. Dra de blå hörnen för att ändra formen,
+      dra en liten punkt för att lägga till ett hörn, högerklicka för att ta bort ett.{sel.ersatter ? ' Tar du bort ändringen kommer originalet tillbaka.' : ''}</p>
+  </Section>
+{/if}
 
 <Section title={editor.tool === 'pensel' ? 'Pensel' : editor.tool === 'yta' ? 'Rita yta' : 'Ny yta'}>
   <div class="types">
@@ -30,21 +74,23 @@
   {:else}
     <div class="row"><button class="btn" onclick={() => editor.setTool('yta')}>Rita yta (A)</button>
       <button class="btn" onclick={() => editor.setTool('pensel')}>Pensel (B)</button></div>
+    <p class="muted small">Klicka på ett fält (orange) eller en tomt (ljusgrön, streckad) från bygget för att ta över och ändra det.
+      {#if !nFields}<b>Bygg kartan en gång</b> så visas fälten här.{/if}</p>
   {/if}
 </Section>
 
-{#if sel}
-  <Section title="Vald yta">
-    <div class="row">
-      <select value={sel.type} onchange={e => { sel.type = (e.target as HTMLSelectElement).value; editor.commit('drawings'); }}>
-        {#each types as t (t)}<option>{t}</option>{/each}
-      </select>
-      <button class="btn danger" onclick={deleteSelected}><Trash2 size={14} />Ta bort</button>
-    </div>
-    <p class="muted small">{sel.points?.length} hörn. Dra de blå hörnen för att ändra formen, dra en liten punkt för att lägga till ett hörn,
-      högerklicka för att ta bort.</p>
-  </Section>
-{/if}
+<Section title="Kanter, hela kartan">
+  <div class="kant"><Num label="Gräskant runt åkrarna" value={editor.kanter.akerkant} min={0} max={20} step={0.5} unit="m" width={58}
+    onchange={v => setKant('akerkant', v)} /></div>
+  <div class="kant"><Num label="Gräs mellan väg och åker" value={editor.kanter.vagkant} min={0} max={30} step={0.5} unit="m" width={58}
+    onchange={v => setKant('vagkant', v)} /></div>
+  <div class="kant"><Num label="Vägren med örter" value={editor.kanter.vagren} min={0} max={15} step={0.5} unit="m" width={58}
+    onchange={v => setKant('vagren', v)} /></div>
+  <p class="muted small">Gräskanten ligger innanför varje skiftes gräns, så två skiften får dubbelt så bred ren mellan sig. Vägrenens örter
+    syns först efter bygget. Gräskanten gäller inte åkrar du ritat eller tagit över, där är din kontur gränsen.</p>
+  {#if changed}<button class="btn" onclick={() => { Object.assign(editor.kanter, KANTER); editor.commit('kanter'); }}>Som standard</button>{/if}
+</Section>
+
 <Section>
   <p class="muted small">Ytor tar över det som fanns där, i den ordning de ritas. Vägar, åar och sjöar ritas under Vägar och vatten.</p>
 </Section>
@@ -55,4 +101,6 @@
           background: var(--panel); cursor: pointer; text-align: left; }
   .type.on { border-color: var(--accent); background: var(--accent-soft); }
   .sw { width: 14px; height: 14px; border-radius: 3px; flex: none; border: 1px solid rgba(0, 0, 0, .2); }
+  .kant { margin: 6px 0; }
+  .kant :global(.num) { display: grid; grid-template-columns: 1fr auto auto; width: 100%; }
 </style>

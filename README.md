@@ -87,13 +87,26 @@ python scripts/mod_katalog.py data/mods          # katalog över byggnaderna i d
 python scripts/byggeditor.py --map tysslinge     # öppna http://ClaudeVM:8080 i webbläsaren
 ```
 
+Överst väljer du läge (Byggnader, Mark, Vägar och vatten, Träd, Start, Maskiner, eller
+<kbd>1</kbd>–<kbd>6</kbd>) och under det lägets verktyg, med kortkommandon (<kbd>?</kbd> visar alla).
+Till vänster tänds och släcks lagren, till höger ändras det du valt. Statusraden visar
+koordinaterna, förhandsvisningen och bygget. Ljust och mörkt läge följer datorn eller
+väljs med solen/månen. Den gamla editorn finns kvar på `/gammal` ett tag.
+
 Klicka på en verklig byggnad (Topografi 10), välj en moddbyggnad, dra och vrid
 den. Placeringarna sparas i `maps/<namn>/byggnader.json` och blir byggnader i
 kartan när `build_map.py` körs (knappen "Bygg kartan"). Moddarna blir beroenden.
 
-Läget **Måla mark** ritar ytor (gräs, åker, gårdsplan, asfaltyta, skog, sudda
+Läget **Mark** ritar ytor (gräs, åker, gårdsplan, asfaltyta, skog, tomt, sudda
 vägar, inga träd), punkt för punkt eller med **penseln**: måla med musen och vald
 radie, så slås draget ihop med ytor av samma typ. Med <kbd>Shift</kbd> suddar penseln.
+Fälten från senaste bygget (orange) och tomterna och gårdsplanerna från datan
+(streckade) går att **ta över**: klicka på dem, så blir de ritade ytor med hörn som går
+att dra. Ett övertaget fält behåller sin gröda och sitt block, och bygget använder din
+kontur i stället för skiftets. En tomt kan byta typ, till exempel till gräs. Tar du bort
+den ritade ytan kommer originalet tillbaka. Tomterna blir gräsmatta med grus närmast
+husen. Under **Kanter** ställs gräskanten runt åkrarna, gräset mellan väg och åker och
+vägrenens bredd för hela kartan (`maps/<namn>/kanter.json`).
 Under **Byggnader** fyller **lasso** ett helt område: varje kontur utan byggnad inne
 i slingan får den moddbyggnad som passar bäst i storlek, bland dem som filtret visar.
 I läget **Träd** ritas också **trädrader** (en sida eller allé på båda sidor) och
@@ -128,17 +141,17 @@ på Windows-datorn (spelets maskinfiler och butiksbilder i en zip), kopiera zip-
 `data/fordon/` och kör `python scripts/fordon_katalog.py`. Moddarnas maskiner i `data/mods`
 kommer också med. Ändringarna sparas i `maps/<namn>/fordon_andringar.json`.
 
-**Förhandsvisning och 3D.** Välj bakgrunden "Förhandsvisning med ritningarna" så räknar servern
-om marklagren, vägbankarna och vattnet med dina ritningar en halv sekund efter varje ändring,
+**Förhandsvisning och 3D.** Bakgrunden "Förhandsvisning" räknar servern
+om marklagren, fälten, vägbankarna och vattnet med dina ritningar en halv sekund efter varje ändring,
 med samma kod som bygget (`scripts/forhandsvisning.py`, ungefär 0,3 s för en 1 km-karta och
-1 s för 4 km). Knappen **3D** visar samma sak i 3D, och där går det också att redigera: alla
-verktyg i panelen fungerar som i kartan, och man klickar och drar direkt på byggnader, träd,
+1 s för 4 km). **3D** (eller <kbd>Tab</kbd>) visar samma sak i 3D på samma plats, och där går det också att
+redigera: alla verktyg fungerar som i kartan, och man klickar och drar direkt på byggnader, träd,
 maskiner och punkter (<kbd>Q</kbd>/<kbd>E</kbd> vrider, <kbd>Ctrl</kbd>+<kbd>Z</kbd> ångrar). Styrningen är som i Fusion 360:
 vänster musknapp vrider runt punkten mitt i vyn, nedtryckt scrollhjul ändrar höjden (dra uppåt för
 högre), höger musknapp flyttar längs marken och hjulet zoomar mot muspekaren. Vykuben uppe till
 höger visar riktningen: klicka på en sida (OVAN, N, S, Ö, V), en kant eller ett hörn för den vyn,
-dra i den för att vrida, och ⌂ går tillbaka till startvyn. <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går,
-<kbd>Esc</kbd> tillbaka till kartan. Det kräver ett bygge med den här versionen av `build_map.py`
+dra i den för att vrida, och huset går tillbaka till startvyn. <kbd>Tab</kbd> går tillbaka till kartan.
+Det kräver ett bygge med den här versionen av `build_map.py`
 (underlaget sparas i `build/<namn>/forhandsvisning/`).
 
 Byggnaderna i 3D är moddarnas egna modeller och träden närmast kameran spelets egna, med
@@ -179,9 +192,18 @@ vägarna och vattnet, moddkatalogen och dina ritningar, men aldrig ortofotot ell
 fastighetsbeteckningar (se `scripts/claude_editor.py` och `tests/test_claude_editor.py`).
 Varje fråga kostar några cent till någon krona, och kostnaden visas i panelen.
 
-<kbd>Ctrl</kbd>+<kbd>Z</kbd> ångrar och <kbd>Ctrl</kbd>+<kbd>Y</kbd> gör om, i alla lägen (knapparna och listan
-"Senaste ändringar" står överst i panelen). Historiken finns bara så länge sidan är öppen. Under en pågående
+<kbd>Ctrl</kbd>+<kbd>Z</kbd> ångrar och <kbd>Ctrl</kbd>+<kbd>Y</kbd> gör om, i alla lägen (pilarna överst, med vad som
+ångras när man håller musen över). Historiken finns bara så länge sidan är öppen. Under en pågående
 ritning tar <kbd>Ctrl</kbd>+<kbd>Z</kbd> bort senaste punkten.
+
+Editorn är skriven i Svelte och TypeScript (`editor/`) och den byggda sidan ligger i
+`tools/editor_dist/`, så servern behöver inte Node. Ändrar du i `editor/`:
+
+```bash
+cd editor && npm install && npm run check && npm test && npm run build
+python tests/e2e/mockserver.py 8790 &              # testserver med påhittad data
+node tests/e2e/editor_e2e.js http://127.0.0.1:8790 # webbläsartest (Playwright)
+```
 
 ### Bygga i spelet i stället för i GIANTS Editor
 
@@ -257,7 +279,9 @@ GIANTS Editor).
 ```
 maps/<namn>/            karta: area.json, områdesväljare, statistik (checkas in)
 scripts/                hämtning och bearbetning, gemensamt för alla kartor
-tools/                  mall för områdesväljaren
+tools/                  områdesväljaren, byggeditorns byggda sida (editor_dist/) och exportskripten
+editor/                 byggeditorns källkod (Svelte och TypeScript)
+tests/                  tester, tests/e2e/ testserver och webbläsartest för byggeditorn
 docs/                   arbetsgång, datakällor, installation, licenser
 data/<namn>/            rådata per karta (checkas inte in)
 build/<namn>/           färdiga filer per karta (checkas inte in)

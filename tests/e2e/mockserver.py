@@ -23,6 +23,16 @@ pv = proj.build / "forhandsvisning"; pv.mkdir()
 rng = np.random.default_rng(1)
 base = np.zeros((size, size), np.uint8); base[:, : size // 2] = 3; base[: size // 3, :] = 1
 Image.fromarray(base).save(pv / "marklager_bas.png")
+Image.fromarray(np.where(base == 3, 0, base).astype(np.uint8)).save(pv / "marklager_utan_falt.png")   # fälten målas av förhandsvisningen
+(pv / "kanter.json").write_text(json.dumps(bm.EDGE_DEFAULTS))
+(pv / "byggnader.json").write_text(json.dumps([[[50, 50], [62, 50], [62, 58], [50, 58], [50, 50]]]))
+FIELDS_BASE = [{"id": "skifte:a", "block": "A1", "kod": 4, "groda": "vete", "ha": 1.0,
+                "poly": [[-200, -200], [-100, -200], [-100, -100], [-200, -100]]},
+               {"id": "skifte:b", "block": "B1", "kod": 5, "groda": "korn", "ha": 0.6,
+                "poly": [[-300, -30], [-200, -30], [-200, 30], [-300, 30]]}]
+LAND = [{"id": "tomt1", "klass": "tomt", "points": [[35, 35], [80, 35], [80, 75], [35, 75]], "halen": []}]
+(proj.build / "falt_bas.json").write_text(json.dumps(FIELDS_BASE))
+(proj.build / "markytor.json").write_text(json.dumps(LAND))
 yard = np.full((size, size), 255, np.uint8); yard[size//2-60:size//2+20, size//2+20:size//2+120] = 2
 Image.fromarray(yard).save(pv / "gardsplaner.png")
 n = size // 2 + 1
@@ -73,7 +83,8 @@ DATA = {"title": "test", "half": 500, "backgrounds": [], "catalog": [
              {"id": "w2", "klass": "vattenyta", "linje": False, "points": [[200, 300], [320, 300], [300, 400], [210, 380]]}],
   "profiles": {"riksväg": ["asfaltväg", 7.0], "småväg": ["asfaltväg", 5.0], "grusväg": ["grusväg", 3.5], "brukningsväg": ["grusväg", 3.0], "gårdsväg": ["grusväg", 3.0]},
   "waterLines": {"å": [6.0, 1.2], "bäck": [2.4, 0.7], "dike": [1.5, 0.5]}, "waterAreas": {"sjö": 2.0, "damm": 1.5},
-  "roadStyle": {"länsväg": ["asphalt01", 7], "grusväg/brukningsväg": ["gravel01", 3.5]}}
+  "roadStyle": {"länsväg": ["asphalt01", 7], "grusväg/brukningsväg": ["gravel01", 3.5]},
+  "fieldsBase": FIELDS_BASE, "landAreas": LAND, "kanter": bm.EDGE_DEFAULTS}
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body, ct="application/json"):
@@ -117,7 +128,8 @@ class H(BaseHTTPRequestHandler):
             SESS.running = True; threading.Thread(target=job[0], args=job[1], daemon=True).start()
             return self.send(200, b'{"started": true}')
         if self.path == "/api/preview":
-            return self.send(200, json.dumps(PREV.compute(json.loads(body).get("drawings", []))).encode())
+            req = json.loads(body)
+            return self.send(200, json.dumps(PREV.compute(req.get("drawings", []), req.get("kanter"))).encode())
         if self.path == "/api/geom":
             return self.send(200, json.dumps(byggeditor.geom_op(json.loads(body))).encode())
         if self.path == "/api/reset":                 # nytt test: glöm det som sparats

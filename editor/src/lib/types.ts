@@ -26,6 +26,8 @@ export interface Drawing {           // ritningar.json (scripts/drawings.py)
   art?: string; avstand?: number; sidor?: number; forskjutning?: number; jitter?: number;
   blandad?: boolean; seed?: number; kant?: number;
   ersatter?: string; vad?: string;
+  halen?: Pt[][];                    // hål i en yta (en övertagen tomt eller gårdsplan)
+  grodkod?: number | null; block?: string;   // ett övertaget fält behåller gröda och block
 }
 export interface Start {             // start.json
   gard: Pt | null; falt: Pt[]; bredd: number; langd: number; vridning: number;
@@ -45,6 +47,12 @@ export interface TreeType { art: string; stage: string; label: string; swedish: 
 export interface GenRoad { id: string; klass: string; points: Pt[] }
 export interface GenWater { id: string; klass: string; linje: boolean; points: Pt[] }
 export interface Background { name: string; file: string; half: number }
+/** Fält från senaste bygget före ritningarna (falt_bas.json). Delar av samma skifte har samma id. */
+export interface BaseField { id: string; block: string; kod: number | null; groda: string; ha: number; poly: Pt[] }
+/** Tomt eller gårdsplan från datan (markytor.json). */
+export interface LandArea { id: string; klass: 'tomt' | 'gårdsplan'; points: Pt[]; halen: Pt[][] }
+/** Kanterna för hela kartan (kanter.json), meter. */
+export interface Kanter { akerkant: number; vagkant: number; vagren: number }
 
 export interface Data {
   title: string; half: number; buildings: Building[]; backgrounds: Background[]; catalog: CatalogItem[];
@@ -54,6 +62,7 @@ export interface Data {
   roads: GenRoad[]; waters: GenWater[]; profiles: Record<string, [string, number]>;
   waterLines: Record<string, [number, number]>; waterAreas: Record<string, number>;
   roadStyle: Record<string, [string, number]>;
+  fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter;
 }
 
 export interface PreviewMeta {

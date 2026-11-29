@@ -1,5 +1,5 @@
 // Anropen till byggeditor.py. Servern är densamma som för den gamla editorn.
-import type { ClaudeStatus, Data, Drawing, Placed, PreviewMeta, Start, TextureInfo, VehicleEdits } from './types';
+import type { ClaudeStatus, Data, Drawing, Kanter, Placed, PreviewMeta, Start, TextureInfo, VehicleEdits } from './types';
 
 async function json<T>(r: Response): Promise<T> {
   const body = await r.json().catch(() => ({}));
@@ -15,9 +15,10 @@ export const api = {
   saveStart: (s: Start) => post('api/start', s),
   saveVehicles: (v: VehicleEdits) => post('api/vehicles', v),
   saveDoors: (d: Record<string, number>) => post('api/doors', d),
+  saveKanter: (k: Kanter) => post('api/kanter', k),
   geomStroke: (body: { points: number[][]; radius: number; erase: boolean; with: number[][][]; simplify: number }) =>
     post('api/geom', { op: 'stroke', ...body }).then(r => json<{ polygons: [number, number][][] }>(r)),
-  preview: (drawings: Drawing[]) => post('api/preview', { drawings }).then(r => json<PreviewMeta>(r)),
+  preview: (drawings: Drawing[], kanter: Kanter) => post('api/preview', { drawings, kanter }).then(r => json<PreviewMeta>(r)),
   textures: () => fetch('api/texturer').then(r => json<TextureInfo>(r)),
   buildStart: () => post('api/build', {}),
   buildStatus: () => fetch('api/build').then(r => json<{ running: boolean; log: string }>(r)),

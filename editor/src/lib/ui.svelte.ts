@@ -4,7 +4,7 @@ import { editor } from './state.svelte';
 import type { PreviewMeta } from './types';
 
 export type Base = 'marklager' | 'overview' | 'ortofoto' | 'preview' | 'none';
-export type Layer = 'foot' | 'areas' | 'net' | 'placed' | 'trees' | 'genTrees' | 'vehicles' | 'start' | 'ortho';
+export type Layer = 'foot' | 'areas' | 'land' | 'net' | 'placed' | 'trees' | 'genTrees' | 'vehicles' | 'start' | 'ortho';
 
 function stored<T>(key: string, fallback: T): T {
   try { const v = localStorage.getItem('byggeditor2.' + key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; }
@@ -13,8 +13,8 @@ function store(key: string, v: unknown) { try { localStorage.setItem('byggeditor
 
 class UI {
   base = $state<Base>(stored('base', 'preview'));
-  layers = $state<Record<Layer, boolean>>(stored('layers', {
-    foot: true, areas: true, net: true, placed: true, trees: true, genTrees: true, vehicles: true, start: true, ortho: false }));
+  layers = $state<Record<Layer, boolean>>({ foot: true, areas: true, land: true, net: true, placed: true, trees: true, genTrees: true,
+                                            vehicles: true, start: true, ortho: false, ...stored('layers', {}) });
   orthoOpacity = $state<number>(stored('orthoOpacity', 0.4));
   theme = $state<'ljust' | 'mörkt' | 'system'>(stored('theme', 'system'));
   zoom = $state(0);
@@ -51,7 +51,7 @@ class UI {
     if (this.previewBusy) { this.again = true; return; }
     this.previewBusy = true;
     try {
-      const m = await api.preview($state.snapshot(editor.drawings));
+      const m = await api.preview($state.snapshot(editor.drawings), $state.snapshot(editor.kanter));
       this.preview = m; this.previewError = null; this.version++;
       this.onPreview(m);
     } catch (e) {
@@ -68,7 +68,7 @@ class UI {
     try {
       const snap = <T>(v: T): T => $state.snapshot(v) as T;
       await Promise.all([api.savePlaced(snap(editor.placed)), api.saveDrawings(snap(editor.drawings)),
-                         api.saveStart(snap(editor.start)), api.saveVehicles(snap(editor.VE))]);
+                         api.saveStart(snap(editor.start)), api.saveVehicles(snap(editor.VE)), api.saveKanter(snap(editor.kanter))]);
       const r = await api.buildStart();
       if (!r.ok) this.buildLog += 'Ett bygge pågår redan, visar dess logg.\n';
     } catch (e) {

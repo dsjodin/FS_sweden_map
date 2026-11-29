@@ -3,6 +3,9 @@ bygga om kartan.
 
 build_map.py sparar underlaget i build/<namn>/forhandsvisning/:
 - marklager_bas.png: marklagren före ritningar och vägar (build_map.ground_base)
+- marklager_utan_falt.png: samma utan fälten; förhandsvisningen målar fälten ur build/<namn>/falt_bas.json,
+  utan dem som byggeditorn tagit över, så att övertagna fält och ändrade kanter syns direkt
+- kanter.json: kanterna som bygget använde; byggnader.json: byggnaderna (för tomternas grus)
 - gardsplaner.png: det som gårdsplanerna målar ovanpå (255 = inget)
 - hojd_bas.npy: höjdkartan (spelets höjder, 2 m per pixel) efter planering av gårdar och byggnader,
   före vägbankar och vatten
@@ -11,8 +14,8 @@ build_map.py sparar underlaget i build/<namn>/forhandsvisning/:
 Förhandsvisningen tar vägarna och vattnet från datan ur vagar.json och vatten.json, lägger
 ritningarna ovanpå med drawings.apply_land, målar med build_map.paint_over och räknar vägbankar
 och vatten med drawings.roadbed och water.build_water, alltså samma kod som bygget. Det som inte
-kommer med: fälten och skogen som ritade ytor tar bort (marken målas om men fältgränserna räknas
-inte om) och nya träd i ritad skog.
+kommer med: nya träd i ritad skog, vägrenens örter, och att fälten växer tillbaka om kanterna görs
+smalare än i bygget (de krymper direkt, men växer först vid nästa bygge).
 """
 import base64
 import json
@@ -20,8 +23,9 @@ import threading
 import time
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from shapely.geometry import LineString, Polygon
+from shapely.ops import unary_union
 
 import build_map as bm
 import drawings as drawn
@@ -69,13 +73,40 @@ class Preview:
         path = self.project.build / name
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
 
-    def compute(self, items):
-        """Räkna om med ritningarna items (listan i ritningar.json). Skriver bilderna och höjderna i
-        forhandsvisning/ och returnerar beskrivningen för byggeditorn."""
+    def _fields(self, base, replaced, roads, edges):
+        """Måla fälten från senaste bygget (falt_bas.json) på marken utan fält, utom de övertagna.
+        Ändrade kanter: åkerkanten krymper fälten, och en bredare kant mot vägarna skär bort mer."""
+        w, res = self.world, base.shape[0]
+        built = self._load("kanter.json", lambda p: json.loads(p.read_text(encoding="utf-8"))) \
+            if (self.dir / "kanter.json").exists() else bm.EDGE_DEFAULTS
+        grow = bm.FIELD_SHRINK - max(0.0, edges["akerkant"] - built.get("akerkant", 0.0))
+        extra = max(0.0, edges["vagkant"] - built.get("vagkant", 0.0))
+        cut = unary_union([ln.buffer(bm.ROAD_STYLE[c][1] / 2 + bm.FIELD_SHRINK + edges["vagkant"], cap_style="flat")
+                           for c, ln in roads]) if extra > 0 else None
+        img = Image.fromarray(base)
+        d = ImageDraw.Draw(img)
+        mud, grass = bm.GROUND_NAMES.index("mudDark01"), bm.GROUND_NAMES.index("grass01")
+        for f in self._json("markytor.json"):           # övertagna tomter och gårdsplaner: originalet blir gräs
+            if f["id"] in replaced and len(f["points"]) >= 3:
+                bm.draw_polygon(d, Polygon([(w.e0 + x, w.n0 + y) for x, y in f["points"]]), w, res, grass, grass)
+        for f in self._json("falt_bas.json"):
+            if f["id"] in replaced or len(f["poly"]) < 3:
+                continue
+            g = Polygon([(w.e0 + x, w.n0 + y) for x, y in f["poly"]]).buffer(grow, join_style="mitre")
+            if cut is not None and g.intersects(cut):
+                g = g.difference(cut)
+            bm.draw_polygon(d, g, w, res, mud)
+        return np.array(img)
+
+    def compute(self, items, edges=None):
+        """Räkna om med ritningarna items (listan i ritningar.json) och kanterna edges (som kanter.json).
+        Skriver bilderna och höjderna i forhandsvisning/ och returnerar beskrivningen för byggeditorn."""
         with self.lock:
             t0 = time.time()
             w = self.world
-            base = self._load("marklager_bas.png", lambda p: np.array(Image.open(p)))
+            edges = {**bm.EDGE_DEFAULTS, **(edges or {})}
+            own = (self.dir / "marklager_utan_falt.png").exists() and (self.project.build / "falt_bas.json").exists()
+            base = self._load("marklager_utan_falt.png" if own else "marklager_bas.png", lambda p: np.array(Image.open(p)))
             yard = self._load("gardsplaner.png", lambda p: np.array(Image.open(p)))
             h0 = self._load("hojd_bas.npy", np.load)
             ds = drawn.parse(items, w)
@@ -83,7 +114,12 @@ class Preview:
             replaced = {d["ersatter"] for d in items if d.get("ersatter")}
             areas, roads, waterways = drawn.apply_land(self._data(replaced), ds, bm.ROAD_STYLE, bm.WATER_CUT,
                                                        replace=False)[:3]
-            labels = bm.paint_over(base.copy(), roads, w, drawn.overrides(ds))
+            if own:
+                base = self._fields(base, replaced, roads, edges)
+            houses = self._load("byggnader.json", lambda p: [Polygon([(w.e0 + x, w.n0 + y) for x, y in b])
+                                                            for b in json.loads(p.read_text(encoding="utf-8"))]) \
+                if (self.dir / "byggnader.json").exists() else []
+            labels = bm.paint_over(base.copy(), roads, w, drawn.overrides(ds, houses))
             free = ~np.isin(labels, [bm.GROUND_NAMES.index("gravel01"), bm.GROUND_NAMES.index("asphalt01")])
             sel = (yard != 255) & free
             labels[sel] = yard[sel]
