@@ -416,10 +416,16 @@ def season_stats(src, tex_ref, mask_ref):
 
 
 def tree_ref(name):
-    """En trädstorlek (t.ex. 'oak_stage04') blir spelets i3d-fil, annars som den är."""
+    """En trädstorlek (t.ex. 'oak_stage04') blir spelets i3d-fil, en byggnads namn i moddkatalogen
+    (t.ex. 'Machine Hall with workshop') dess sökväg, annars som den är."""
     if re.fullmatch(r"[A-Za-z]+_stage\d+", name):
         import fs25_objects as obj
         return f"{obj.TREE_DIR}/{name.split('_')[0]}/{name}.i3d"
+    cat = ROOT / "build" / "mod_katalog" / "katalog.json"
+    if not name.startswith("$") and not Path(name).exists() and cat.exists():
+        hits = [c["path"] for c in json.loads(cat.read_text(encoding="utf-8")) if c.get("name", "").lower() == name.lower()]
+        if hits:
+            return hits[0]
     return name
 
 
@@ -798,7 +804,8 @@ def main():
             try:
                 print(describe_materials(tree_ref(r)))
             except ModelError as e:
-                print(f"FEL  {r}: {e}")
+                hint = " (ett namn med mellanslag skrivs inom citattecken)" if len(refs) > 1 and not r.startswith("$") else ""
+                print(f"FEL  {r}: {e}{hint}")
         return 0
     if args.katalog:
         cat = ROOT / "build" / "mod_katalog" / "katalog.json"
