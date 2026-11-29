@@ -106,7 +106,12 @@ att dra. Ett övertaget fält behåller sin gröda och sitt block, och bygget an
 kontur i stället för skiftets. En tomt kan byta typ, till exempel till gräs. Tar du bort
 den ritade ytan kommer originalet tillbaka. Tomterna blir gräsmatta med grus närmast
 husen. Under **Kanter** ställs gräskanten runt åkrarna, gräset mellan väg och åker och
-vägrenens bredd för hela kartan (`maps/<namn>/kanter.json`).
+vägrenens bredd för hela kartan (`maps/<namn>/kanter.json`). Under **Gräset** väljs gräsets
+höjd i spelet: klippt (bara marken), kort, mellan, högt eller högt med hundkex, vallmo och tistel.
+Standard är kort gräs på öppen mark och klippta tomter. Närmast vägen är gräset slaget, längre ut
+mot åkern högt med örter, och längs åkerkanterna likaså. Bredderna ställs in för hela kartan, och
+yttypen **gräshöjd** ändrar bara gräset på en plats (till exempel högt längs ett dike). 3D-vyn
+visar samma höjder.
 Under **Byggnader** fyller **lasso** ett helt område: varje kontur utan byggnad inne
 i slingan får den moddbyggnad som passar bäst i storlek, bland dem som filtret visar.
 I läget **Träd** ritas också **trädrader** (en sida eller allé på båda sidor) och

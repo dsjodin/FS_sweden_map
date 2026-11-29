@@ -11,6 +11,10 @@ ordning de ritades:
 - skog: skogsmark och träd
 - sudda vägar: vägar inom ytan tas bort (marken under blir gräs)
 - inga träd: de automatiska träden inom ytan tas bort, marken ändras inte
+- gräshöjd: bara gräsets höjd i spelet ("grashojd"), marken och fälten ändras inte
+
+Gräs- och tomtytor kan också ha "grashojd": klippt, kort, mellan, högt eller örter (högt gräs med
+hundkex, vallmo och tistel), se build_map.GRASS_KINDS.
 
 Vägar ({"kind": "väg", "type": "grusväg" | "asfaltväg", "width": m, "points": styrpunkter}) med
 valfria fält:
@@ -61,6 +65,7 @@ LAND_CLASSES = {"residential": "tomt", "farmyard": "gårdsplan"}   # markytor fr
 ROAD_LAYER = {"grusväg": "gravel01", "asfaltväg": "asphalt01"}
 CLEARS_ROADS = {"gräs", "åker", "skog", "sudda vägar"}     # ytor som tar bort vägar under sig
 NO_TREES = "inga träd"
+GRASS_ONLY = "gräshöjd"
 GROUND_TYPES = set(AREA_LAYER)                               # ytor som ändrar marken
 MIN_FIELD_HA = 0.1
 ROAD_PROFILES = {"riksväg": ("asfaltväg", 7.0), "småväg": ("asfaltväg", 5.0), "grusväg": ("grusväg", 3.5),
@@ -167,7 +172,7 @@ def parse(items, world):
             out.append({**d, "geom": None})
             continue
         pts = [(world.e0 + x, world.n0 + y) for x, y in d.get("points", [])]
-        if d.get("kind") == "yta" and len(pts) >= 3 and (d.get("type") in AREA_LAYER or d.get("type") == NO_TREES):
+        if d.get("kind") == "yta" and len(pts) >= 3 and (d.get("type") in AREA_LAYER or d.get("type") in (NO_TREES, GRASS_ONLY)):
             holes = [[(world.e0 + x, world.n0 + y) for x, y in h] for h in d.get("halen") or [] if len(h) >= 3]
             geom = Polygon(pts, holes).buffer(0)
         elif d.get("kind") == "väg" and len(pts) >= 2 and d.get("type") in ROAD_LAYER:
@@ -382,6 +387,12 @@ def roadbed(game, world, drawings):
             u = np.clip(1 - np.abs(dist - mid) / (dw / 2 + 0.01), 0, 1)
             cut = dd * (0.5 - 0.5 * np.cos(np.pi * u))
             win[near] = np.maximum(win[near] - cut[near], 0.5)
+
+
+def grass_areas(drawings):
+    """[(yta, gräshöjd)] i ritordning: ytorna "gräshöjd" och gräs- och tomtytor med "grashojd"."""
+    return [(d["geom"], d["grashojd"]) for d in drawings
+            if d["kind"] == "yta" and d.get("grashojd") and (d["type"] in ("gräs", "tomt", GRASS_ONLY))]
 
 
 def no_tree_zone(drawings):

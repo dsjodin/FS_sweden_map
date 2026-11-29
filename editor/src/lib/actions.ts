@@ -93,13 +93,16 @@ export function lassoFill(poly: Pt[], cands: CatalogItem[]) {
 /** Penseldraget slås ihop med (eller dras bort från) ytor av samma typ som det rör (servern räknar). */
 export async function finishBrush(pts: Pt[], erase: boolean) {
   const r = editor.opts.brushRadius, type = editor.opts.areaType, bb = bboxOf(pts, r);
-  const targets = editor.drawings.filter(d => d.kind === 'yta' && d.type === type && overlaps(bboxOf(d.points!), bb));
+  const grashojd = type === 'gräshöjd' ? editor.opts.grassKind : undefined;    // olika höjder slås inte ihop
+  const targets = editor.drawings.filter(d => d.kind === 'yta' && d.type === type && d.grashojd === grashojd
+    && overlaps(bboxOf(d.points!), bb));
   if (erase && !targets.length) return;
   try {
     const res = await api.geomStroke({ points: pts, radius: r, erase, simplify: 0.5, with: targets.map(d => d.points!) });
     const at = targets.length ? editor.drawings.indexOf(targets[0]) : editor.drawings.length;
     const rest = editor.drawings.filter(d => !targets.includes(d));
-    rest.splice(Math.min(at, rest.length), 0, ...res.polygons.map(p => ({ kind: 'yta' as const, type, points: p })));
+    rest.splice(Math.min(at, rest.length), 0, ...res.polygons.map(p => ({ kind: 'yta' as const, type, points: p,
+                                                                         ...(grashojd ? { grashojd } : {}) })));
     editor.drawings = rest; editor.sel = null; editor.commit('drawings');
   } catch (e) { editor.note('Penseln: ' + (e as Error).message, 'fel'); }
 }

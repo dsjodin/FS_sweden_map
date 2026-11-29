@@ -28,6 +28,7 @@ export interface Drawing {           // ritningar.json (scripts/drawings.py)
   ersatter?: string; vad?: string;
   halen?: Pt[][];                    // hål i en yta (en övertagen tomt eller gårdsplan)
   grodkod?: number | null; block?: string;   // ett övertaget fält behåller gröda och block
+  grashojd?: GrassKind;              // gräsets höjd i spelet (gräs, tomt, gräshöjd)
 }
 export interface Start {             // start.json
   gard: Pt | null; falt: Pt[]; bredd: number; langd: number; vridning: number;
@@ -52,7 +53,12 @@ export interface BaseField { id: string; block: string; kod: number | null; grod
 /** Tomt eller gårdsplan från datan (markytor.json). */
 export interface LandArea { id: string; klass: 'tomt' | 'gårdsplan'; points: Pt[]; halen: Pt[][] }
 /** Kanterna för hela kartan (kanter.json), meter. */
-export interface Kanter { akerkant: number; vagkant: number; vagren: number }
+export type GrassKind = 'klippt' | 'kort' | 'mellan' | 'högt' | 'örter';
+export interface Kanter {
+  akerkant: number; vagkant: number; vagren: number;   // m
+  gras_mark: GrassKind; gras_tomt: GrassKind;         // gräsets höjd på öppen mark och tomter
+  slaget: number; akerren: number;                    // m slaget närmast vägen, örter längs åkerkanterna
+}
 
 export interface Data {
   title: string; half: number; buildings: Building[]; backgrounds: Background[]; catalog: CatalogItem[];

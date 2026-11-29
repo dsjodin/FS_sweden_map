@@ -354,7 +354,7 @@ def main():
                 return self.send(200, b'{"ok": true}')
             if self.path == "/api/kanter":
                 req = json.loads(body or b"{}")
-                vals = {k: round(float(req.get(k, v)), 2) for k, v in bm.EDGE_DEFAULTS.items()}
+                vals = bm.clean_edges(req)
                 edges.write_text(json.dumps(vals, indent=1) + "\n", encoding="utf-8")
                 return self.send(200, b'{"ok": true}')
             if self.path == "/api/doors":

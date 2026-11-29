@@ -62,7 +62,7 @@ def test_overtaget_falt_behaller_groda_och_block():
 
 
 def test_kanter():
-    bm.apply_edges({"akerkant": 2, "vagkant": 3, "vagren": 6})
+    bm.apply_edges(bm.clean_edges({"akerkant": 2, "vagkant": 3, "vagren": 6}))
     assert (bm.FIELD_GRASS, bm.ROAD_MARGIN, bm.VERGE_WIDTH) == (2, bm.FIELD_SHRINK + 3, 6)
     bm.apply_edges(bm.EDGE_DEFAULTS)
     assert (bm.FIELD_GRASS, bm.ROAD_MARGIN, bm.VERGE_WIDTH) == (0, 1.5, 4)
@@ -71,6 +71,50 @@ def test_kanter():
         assert bm.load_edges(p) == bm.EDGE_DEFAULTS
         (Path(t) / "kanter.json").write_text('{"vagkant": 2}')
         assert bm.load_edges(p) == {**bm.EDGE_DEFAULTS, "vagkant": 2.0}
+    e = bm.clean_edges({"gras_mark": "högt", "gras_tomt": "x", "slaget": "-1", "akerren": None})
+    assert (e["gras_mark"], e["gras_tomt"], e["slaget"], e["akerren"]) == ("högt", "klippt", 0.0, 2.0), e
+
+
+def test_grashojd():
+    d = drawn.parse([{"kind": "yta", "type": "gräshöjd", "grashojd": "högt", "points": [[0, 0], [10, 0], [10, 10]]},
+                     {"kind": "yta", "type": "gräs", "grashojd": "klippt", "points": [[0, 0], [10, 0], [10, 10]]},
+                     {"kind": "yta", "type": "gräs", "points": [[0, 0], [10, 0], [10, 10]]}], W)
+    assert [k for _, k in drawn.grass_areas(d)] == ["högt", "klippt"]
+    assert drawn.overrides(d) and all(layer == "grass01" for layer, _ in drawn.overrides(d))   # gräshöjd ändrar inte marken
+    assert not drawn.no_tree_zone(d[:1]).area
+
+
+def test_grasets_zoner():
+    size, res = 256, 256
+    with tempfile.TemporaryDirectory() as t:
+        world = bm.World(NS(size=size, config={"center": {"lon": 15.0, "lat": 59.2}}, build=Path(t)))
+        bm.apply_edges(bm.clean_edges({"gras_mark": "mellan", "slaget": 2, "vagren": 6, "akerren": 3}))
+        try:
+            e0, n0 = world.e0, world.n0
+            road = ("länsväg", LineString([(e0 - 128, n0), (e0 + 128, n0)]))          # 7 m bred, öst–väst
+            field = (box(e0 - 60, n0 + 40, e0 + 60, n0 + 100), "A", 4)
+            tomt = box(e0 - 100, n0 - 100, e0 - 60, n0 - 60)
+            hogt = box(e0 + 60, n0 - 100, e0 + 100, n0 - 60)
+            labels = np.zeros((size, size), np.uint8)
+            path = Path(t) / "fruits.gdm"
+            veg = {}
+            orig = bm.binfmt.paint_gdm
+            bm.binfmt.paint_gdm = lambda p, r, v, *a, **k: veg.setdefault("v", v.copy())
+            try:
+                bm.paint_vegetation(path, [field], labels, [tomt], [road], world, res, grass_areas=[(hogt, "högt")])
+            finally:
+                bm.binfmt.paint_gdm = orig
+            v = veg["v"]
+            at = lambda x, y: int(v[res // 2 - y, res // 2 + x])
+            herbs = {bm.fruit_value("decoFoliage", n) for n, _ in bm.VERGE + bm.VERGE_FLOWERS if n}
+            assert at(0, 4) == bm.fruit_value("grass", 2)              # 3,5 m + 2 m slaget: kort
+            assert at(0, 8) in herbs                                    # vägrenen ut till 9,5 m: örter
+            assert at(-80, 20) == bm.fruit_value("grass", 3)            # öppen mark: mellan
+            assert at(0, 37) in herbs                                   # åkerkanten: örter
+            assert at(-80, -80) == 0                                    # tomten: klippt, bara marken
+            assert at(80, -80) == bm.fruit_value("grass", 4)            # gräshöjd högt
+        finally:
+            bm.apply_edges(bm.EDGE_DEFAULTS)
 
 
 def test_forhandsvisningen_malar_falten():

@@ -1,7 +1,7 @@
 // Editorns gemensamma tillstånd: datan, ändringarna (byggnader, ritningar, start, maskiner),
 // läge och verktyg, det valda objektet, ångra och gör om, och sparandet till byggeditor.py.
 import { api } from './api';
-import type { Building, Data, Drawing, GenRoad, GenWater, Kanter, LandArea, Placed, Pt, Start, VehicleEdits } from './types';
+import type { Building, Data, Drawing, GenRoad, GenWater, GrassKind, Kanter, LandArea, Placed, Pt, Start, VehicleEdits } from './types';
 
 export type Mode = 'bygg' | 'mala' | 'vag' | 'trad' | 'start' | 'fordon';
 export type View = '2d' | '3d';
@@ -21,7 +21,7 @@ export type Selection =
 export interface Note { id: number; text: string; kind: 'info' | 'fel' }
 
 type Part = 'placed' | 'drawings' | 'start' | 'vehicles' | 'doors' | 'kanter';
-export const KANTER: Kanter = { akerkant: 0, vagkant: 0, vagren: 4 };
+export const KANTER: Kanter = { akerkant: 0, vagkant: 0, vagren: 4, gras_mark: 'kort', gras_tomt: 'klippt', slaget: 1.5, akerren: 2 };
 const HISTORY_MAX = 200;
 
 class Editor {
@@ -47,7 +47,7 @@ class Editor {
   hover = $state<string | null>(null);
 
   opts = $state({
-    areaType: 'gräs', brushRadius: 6, lassoMax: 6, roadProfile: 'grusväg', waterType: 'bäck', treeType: '',
+    areaType: 'gräs', grassKind: 'högt' as GrassKind, brushRadius: 6, lassoMax: 6, roadProfile: 'grusväg', waterType: 'bäck', treeType: '',
     catalogMod: '', catalogQuery: '', vehicleQuery: '', vehicleCategory: '', hideSmall: true, onlyOpen: false,
     freeItem: null as null | { path: string; name: string; width: number; length: number; mod: string; thumb?: string | null },
     newVehicle: null as null | { file: string; name: string; mod?: string },

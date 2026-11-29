@@ -175,6 +175,22 @@
       list.push({ pts: plain(curve(r.points, r.kurva)), half: (r.width || 4) / 2 + (r.vagren?.typ === 'grus' ? r.vagren.bredd : 0) });
     s.setRoads(list);
   });
+  // Gräsets zoner, samma som bygget: tomterna, åkrarna och ritade ytor med egen gräshöjd.
+  $effect(() => {
+    if (!ready || !visible || !s) return;
+    const k = editor.kanter, ytor = editor.drawings.filter(d => d.kind === 'yta' && d.points);
+    const zones = {
+      mark: k.gras_mark, tomt: k.gras_tomt, slaget: k.slaget, vagren: k.vagren, akerren: k.akerren,
+      lawns: [...openLand().filter(a => a.klass === 'tomt').map(a => a.points),
+              ...ytor.filter(d => d.type === 'tomt').map(d => plain(d.points!))],
+      fields: [...openFields().map(f => f.poly), ...ytor.filter(d => d.type === 'åker').map(d => plain(d.points!))],
+      areas: ytor.filter(d => d.grashojd && (d.type === 'gräs' || d.type === 'tomt' || d.type === 'gräshöjd'))
+        .map(d => ({ pts: plain(d.points!), kind: d.grashojd! })),
+    };
+    clearTimeout(zoneTimer);                           // under en dragning: gräset räknas om när den är klar
+    zoneTimer = setTimeout(() => s?.setGrassZones(zones), 250);
+  });
+  let zoneTimer: ReturnType<typeof setTimeout> | undefined;
   // Konturerna: läser inte punkterna i det valda, så en dragning bygger inte om dem.
   $effect(() => {
     if (!ready || !visible) return;

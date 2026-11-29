@@ -1,9 +1,9 @@
 <script lang="ts">
   import Trash2 from '@lucide/svelte/icons/trash-2';
   import { adoptField, adoptLand, deleteSelected, removeField, removeLand } from '../../lib/actions';
-  import { AREA, AREA_HELP } from '../../lib/legend';
+  import { AREA, AREA_HELP, GRASS, GRASS_TYPES } from '../../lib/legend';
   import { KANTER, editor } from '../../lib/state.svelte';
-  import type { Kanter } from '../../lib/types';
+  import type { GrassKind, Kanter } from '../../lib/types';
   import Num from '../Num.svelte';
   import Section from '../Section.svelte';
   import Slider from '../Slider.svelte';
@@ -18,7 +18,8 @@
   const land = $derived(editor.sel?.kind === 'genland' ? editor.sel.a : null);
   const types = Object.keys(AREA);
   const nFields = $derived(new Set((editor.data?.fieldsBase || []).map(f => f.id)).size);
-  function setKant(k: keyof Kanter, v: number) { editor.kanter[k] = v; editor.commit('kanter'); }
+  function setKant<K extends keyof Kanter>(k: K, v: Kanter[K]) { editor.kanter[k] = v; editor.commit('kanter'); }
+  const grassDefault = (type?: string) => (type === 'tomt' ? editor.kanter.gras_tomt : editor.kanter.gras_mark);
   const changed = $derived((Object.keys(KANTER) as (keyof Kanter)[]).some(k => editor.kanter[k] !== KANTER[k]));
 </script>
 
@@ -48,6 +49,14 @@
       </select>
       <button class="btn danger" onclick={deleteSelected}><Trash2 size={14} />{sel.ersatter ? 'Ta bort ändringen' : 'Ta bort'}</button>
     </div>
+    {#if GRASS_TYPES.has(sel.type || '')}
+      <div class="row"><span class="muted">Gräset</span>
+        <select class="grow" value={sel.grashojd || ''} onchange={e => { const v = (e.target as HTMLSelectElement).value as GrassKind | '';
+          if (v) sel.grashojd = v; else delete sel.grashojd; editor.commit('drawings'); }}>
+          {#if sel.type !== 'gräshöjd'}<option value="">som standard ({grassDefault(sel.type)})</option>{/if}
+          {#each GRASS as [k, label] (k)}<option value={k}>{label}</option>{/each}
+        </select></div>
+    {/if}
     {#if sel.ersatter?.startsWith('skifte:')}<p class="small">Behåller grödan och blocket från skiftet.{sel.type !== 'åker' ? ' Som ' + sel.type + ' blir det inget fält.' : ''}</p>{/if}
     <p class="muted small">{sel.points?.length} hörn{sel.halen?.length ? `, ${sel.halen.length} hål` : ''}. Dra de blå hörnen för att ändra formen,
       dra en liten punkt för att lägga till ett hörn, högerklicka för att ta bort ett.{sel.ersatter ? ' Tar du bort ändringen kommer originalet tillbaka.' : ''}</p>
@@ -63,6 +72,11 @@
     {/each}
   </div>
   <p class="muted small">{AREA_HELP[editor.opts.areaType]}.</p>
+  {#if editor.opts.areaType === 'gräshöjd'}
+    <select class="wide" value={editor.opts.grassKind} onchange={e => (editor.opts.grassKind = (e.target as HTMLSelectElement).value as GrassKind)}>
+      {#each GRASS as [k, label] (k)}<option value={k}>{label}</option>{/each}
+    </select>
+  {/if}
   {#if editor.tool === 'pensel'}
     <Slider label="Radie" value={editor.opts.brushRadius} min={2} max={50} format={v => v + ' m'}
             oninput={v => (editor.opts.brushRadius = v)} onchange={v => (editor.opts.brushRadius = v)} />
@@ -79,15 +93,32 @@
   {/if}
 </Section>
 
+<Section title="Gräset, hela kartan">
+  <div class="grid">
+    <span class="muted">Öppen mark</span>
+    <select value={editor.kanter.gras_mark} onchange={e => setKant('gras_mark', (e.target as HTMLSelectElement).value as GrassKind)}>
+      {#each GRASS as [k, label] (k)}<option value={k}>{label}</option>{/each}</select>
+    <span class="muted">Tomter</span>
+    <select value={editor.kanter.gras_tomt} onchange={e => setKant('gras_tomt', (e.target as HTMLSelectElement).value as GrassKind)}>
+      {#each GRASS as [k, label] (k)}<option value={k}>{label}</option>{/each}</select>
+  </div>
+  <div class="kant"><Num label="Slaget närmast vägen" value={editor.kanter.slaget} min={0} max={10} step={0.5} unit="m" width={58}
+    onchange={v => setKant('slaget', v)} /></div>
+  <div class="kant"><Num label="Vägren med örter, ut till" value={editor.kanter.vagren} min={0} max={15} step={0.5} unit="m" width={58}
+    onchange={v => setKant('vagren', v)} /></div>
+  <div class="kant"><Num label="Örter längs åkerkanterna" value={editor.kanter.akerren} min={0} max={15} step={0.5} unit="m" width={58}
+    onchange={v => setKant('akerren', v)} /></div>
+  <p class="muted small">Från vägkanten: kort gräs (slaget), sedan högt gräs med hundkex, vallmo och tistel ut till vägrenens bredd.
+    Längs åkrarna växer samma höga gräs. Ändra gräset på en plats med yttypen <b>gräshöjd</b>, eller på en gräs- eller tomtyta.</p>
+</Section>
+
 <Section title="Kanter, hela kartan">
   <div class="kant"><Num label="Gräskant runt åkrarna" value={editor.kanter.akerkant} min={0} max={20} step={0.5} unit="m" width={58}
     onchange={v => setKant('akerkant', v)} /></div>
   <div class="kant"><Num label="Gräs mellan väg och åker" value={editor.kanter.vagkant} min={0} max={30} step={0.5} unit="m" width={58}
     onchange={v => setKant('vagkant', v)} /></div>
-  <div class="kant"><Num label="Vägren med örter" value={editor.kanter.vagren} min={0} max={15} step={0.5} unit="m" width={58}
-    onchange={v => setKant('vagren', v)} /></div>
   <p class="muted small">Gräskanten ligger innanför varje skiftes gräns, så två skiften får dubbelt så bred ren mellan sig. Vägrenens örter
-    syns först efter bygget. Gräskanten gäller inte åkrar du ritat eller tagit över, där är din kontur gränsen.</p>
+    syns i 3D-vyn men i spelet först efter bygget. Gräskanten gäller inte åkrar du ritat eller tagit över, där är din kontur gränsen.</p>
   {#if changed}<button class="btn" onclick={() => { Object.assign(editor.kanter, KANTER); editor.commit('kanter'); }}>Som standard</button>{/if}
 </Section>
 
@@ -102,5 +133,7 @@
   .type.on { border-color: var(--accent); background: var(--accent-soft); }
   .sw { width: 14px; height: 14px; border-radius: 3px; flex: none; border: 1px solid rgba(0, 0, 0, .2); }
   .kant { margin: 6px 0; }
+  .wide { width: 100%; margin-top: 6px; }
+  .grid { display: grid; grid-template-columns: 90px 1fr; gap: 6px 8px; align-items: center; margin-bottom: 4px; }
   .kant :global(.num) { display: grid; grid-template-columns: 1fr auto auto; width: 100%; }
 </style>

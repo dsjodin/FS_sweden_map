@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import type { PreviewMeta, Pt, TextureInfo } from './types';
+import type { GrassKind, PreviewMeta, Pt, TextureInfo } from './types';
 
 const CONIFERS = /^(spruce|pinus|lodgepole)/;
 const MAX_GRID = 1025;                       // högst så många höjdpunkter per sida i terrängnätet
@@ -85,6 +85,60 @@ function grassTexture(): THREE.Texture {
   const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.premultiplyAlpha = false; return t;
 }
 
+/** Gräsets zoner (samma som bygget, build_map.paint_vegetation): standard för öppen mark och tomter,
+ *  slaget och örter från vägkanten, örter längs åkerkanterna och ritade ytor med egen höjd. */
+export interface GrassZones {
+  mark: GrassKind; tomt: GrassKind; slaget: number; vagren: number; akerren: number;
+  lawns: Pt[][]; fields: Pt[][]; areas: { pts: Pt[]; kind: GrassKind }[];
+}
+/** Tuvans höjd i meter per gräshöjd (0 = inga tuvor, bara marken). */
+const GRASS_HEIGHT: Record<GrassKind, number> = { klippt: 0, kort: 0.13, mellan: 0.32, högt: 0.6, örter: 0.55 };
+
+/** Polygoner i ett rutnät: ger den sista (i ordning) som innehåller punkten, eller -1. */
+function polyIndex(polys: Pt[][]): (x: number, y: number) => number {
+  const CELL = 25, grid = new Map<string, number[]>();
+  const bbs = polys.map(pts => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity;
+    for (const [x, y] of pts) { a = Math.min(a, x); b = Math.min(b, y); c = Math.max(c, x); d = Math.max(d, y); } return [a, b, c, d]; });
+  polys.forEach((_, k) => { const [a, b, c, d] = bbs[k];
+    for (let i = Math.floor(a / CELL); i <= Math.floor(c / CELL); i++) for (let j = Math.floor(b / CELL); j <= Math.floor(d / CELL); j++) {
+      const key = i + ',' + j; (grid.get(key) || grid.set(key, []).get(key)!).push(k); } });
+  const inside = (x: number, y: number, P: Pt[]) => { let c = false;
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+      const [xi, yi] = P[i], [xj, yj] = P[j];
+      if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c; }
+    return c; };
+  return (x, y) => { let hit = -1;
+    for (const k of grid.get(Math.floor(x / CELL) + ',' + Math.floor(y / CELL)) || []) {
+      const [a, b, c, d] = bbs[k];
+      if (k > hit && x >= a && x <= c && y >= b && y <= d && inside(x, y, polys[k])) hit = k; }
+    return hit; };
+}
+
+/** Linjesträckor nära (cx, cy) i ett rutnät: ger avståndet till närmaste sträcka minus dess halva
+ *  bredd, eller Infinity längre bort än reach. */
+function segIndex(lines: { pts: Pt[]; half: number; closed?: boolean }[], cx: number, cy: number, r: number, reach: number) {
+  const CELL = 10, grid = new Map<string, [number, number, number, number, number][]>();
+  for (const ln of lines) {
+    const P = ln.closed ? [...ln.pts, ln.pts[0]] : ln.pts, m = ln.half + reach;
+    for (let i = 0; i < P.length - 1; i++) {
+      const [x0, y0] = P[i], [x1, y1] = P[i + 1];
+      if (Math.max(x0, x1) < cx - r - m || Math.min(x0, x1) > cx + r + m || Math.max(y0, y1) < cy - r - m || Math.min(y0, y1) > cy + r + m) continue;
+      for (let a = Math.floor((Math.min(x0, x1) - m) / CELL); a <= Math.floor((Math.max(x0, x1) + m) / CELL); a++)
+        for (let b = Math.floor((Math.min(y0, y1) - m) / CELL); b <= Math.floor((Math.max(y0, y1) + m) / CELL); b++) {
+          const k = a + ',' + b; (grid.get(k) || grid.set(k, []).get(k)!).push([x0, y0, x1, y1, ln.half]);
+        }
+    }
+  }
+  return (x: number, y: number) => {
+    let best = Infinity;
+    for (const [x0, y0, x1, y1, half] of grid.get(Math.floor(x / CELL) + ',' + Math.floor(y / CELL)) || []) {
+      const dx = x1 - x0, dy = y1 - y0, L = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L));
+      best = Math.min(best, Math.hypot(x - x0 - u * dx, y - y0 - u * dy) - half);
+    }
+    return best;
+  };
+}
+
 export interface Building3D { x: number; y: number; rot: number; w: number; l: number; file?: string }
 export interface Vehicle3D { x: number; y: number; rot: number; w: number; l: number }
 export type Tree3D = [number, number, string];
@@ -143,6 +197,7 @@ export class Scene3D {
   private overlayLive: Overlay3D = { lines: [], points: [] };
   private roads: { pts: Pt[]; half: number }[] = [];
   private grassColor: THREE.Color | null = null;
+  private zones: GrassZones = { mark: 'kort', tomt: 'klippt', slaget: 1.5, vagren: 4, akerren: 2, lawns: [], fields: [], areas: [] };
   private terrain: THREE.Mesh<THREE.PlaneGeometry, THREE.Material> | null = null;
   private hole = new THREE.Vector4(1, 0, 0, 0);
   private labels: { data: Uint8Array; res: number } | null = null;
@@ -422,8 +477,21 @@ export class Scene3D {
     this.grassAt = [cx, cy];
     if (this.camera.position.distanceTo(t) > GRASS_VIEW) return;          // högt uppifrån syns gräset inte
     const roadLayers = new Set(['gravel01', 'asphalt01'].map(n => this.texInfo?.layers.indexOf(n) ?? -1));
-    const road = this.onRoad(cx, cy, GRASS_R);
-    const pts: [number, number, number][] = [];
+    const road = this.onRoad(cx, cy, GRASS_R), z = this.zones;
+    const roadDist = segIndex(this.roads, cx, cy, GRASS_R, Math.max(z.vagren, z.slaget));
+    const fieldDist = segIndex(z.fields.map(pts => ({ pts, half: 0, closed: true })), cx, cy, GRASS_R, z.akerren + 1.5);
+    const inLawn = polyIndex(z.lawns), inArea = polyIndex(z.areas.map(a => a.pts));
+    const kindAt = (x: number, y: number): GrassKind => {           // samma ordning som bygget
+      let k = z.mark;
+      if (z.akerren > 0 && fieldDist(x, y) <= z.akerren + 1.5) k = 'örter';
+      const dr = roadDist(x, y);
+      if (dr <= z.vagren) k = 'örter';
+      if (dr <= z.slaget) k = 'kort';
+      if (inLawn(x, y) >= 0) k = z.tomt;
+      const a = inArea(x, y);
+      return a >= 0 ? z.areas[a].kind : k;
+    };
+    const pts: [number, number, number, number, boolean][] = [];    // x, y, slump, höjd (m), örter
     let seed = 1;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let y = Math.floor((cy - GRASS_R) / GRASS_STEP) * GRASS_STEP; y < cy + GRASS_R; y += GRASS_STEP)
@@ -435,7 +503,8 @@ export class Scene3D {
         const lab = this.labelAt(px, py);
         // Gräsmark, eller vägens pixlar utanför vägens verkliga kant (marklagret har en pixel per meter).
         if ((lab !== 0 && !roadLayers.has(lab)) || road(px, py)) continue;
-        pts.push([px, py, rnd()]);
+        const kind = kindAt(px, py), h = GRASS_HEIGHT[kind];
+        if (h > 0) pts.push([px, py, rnd(), h, kind === 'örter']);
       }
     if (!pts.length) return;
     if (!this.grassGeo) {
@@ -462,11 +531,16 @@ export class Scene3D {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3();
     const col = new THREE.Color(), hsl = { h: 0, s: 0, l: 0 };
     base.getHSL(hsl);
-    pts.forEach(([x, y, r], i) => {
-      const d = Math.hypot(x - cx, y - cy) / GRASS_R, k = (0.7 + r * 0.6) * (1 - 0.8 * d * d);   // mindre mot kanten
+    pts.forEach(([x, y, r, h, herb], i) => {
+      const d = Math.hypot(x - cx, y - cy) / GRASS_R, fade = 1 - 0.8 * d * d;            // mindre mot kanten
+      const k = (0.7 + r * 0.6) * fade, hk = (h / 0.38) * (0.75 + r * 0.5) * fade;      // tuvan är 0,38 m hög
       e.set((r - 0.5) * 0.5, r * 6.28, ((r * 7.3) % 1 - 0.5) * 0.5);            // lutar upp till ±14°
-      im.setMatrixAt(i, m.compose(p.set(x, this.heightAt(x, y) - 0.02, -y), q.setFromEuler(e), s.set(k, k * (0.8 + r * 0.5), k)));
-      im.setColorAt(i, col.setHSL(hsl.h + (r - 0.5) * 0.03, Math.min(1, hsl.s * 1.05), Math.min(1, hsl.l * (0.95 + r * 0.35))));
+      im.setMatrixAt(i, m.compose(p.set(x, this.heightAt(x, y) - 0.02, -y), q.setFromEuler(e), s.set(k, hk, k)));
+      const f = (r * 97.13) % 1;                                                 // örter: inslag av hundkex och vallmo
+      if (herb && f < 0.07) col.setRGB(0.85, 0.85, 0.78);
+      else if (herb && f < 0.1) col.setRGB(0.75, 0.12, 0.08);
+      else col.setHSL(hsl.h + (r - 0.5) * 0.03 - (herb ? 0.02 : 0), Math.min(1, hsl.s * 1.05), Math.min(1, hsl.l * (0.95 + r * 0.35) * (herb ? 1.08 : 1)));
+      im.setColorAt(i, col);
     });
     im.receiveShadow = true;
     g.add(im);
@@ -502,6 +576,7 @@ export class Scene3D {
   setBuildings(list: Building3D[]) { this.buildings = list; if (this.h) this.buildBuildings(); }
   /** Vägarnas mittlinjer och halva bredd (m): gräset slutar vid vägens verkliga kant, inte i trappsteg. */
   setRoads(list: { pts: Pt[]; half: number }[]) { this.roads = list; this.grassAt = null; }
+  setGrassZones(z: GrassZones) { this.zones = z; this.grassAt = null; }
   setVehicles(list: Vehicle3D[]) { this.vehicles = list; if (this.h) this.buildVehicles(); }
   /** Överlägget i två delar: konturerna (live = false) byggs om sällan, det som dras i (live = true) ofta. */
   setOverlay(o: Overlay3D, live = false) {

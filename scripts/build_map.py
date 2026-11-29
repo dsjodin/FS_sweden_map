@@ -110,8 +110,6 @@ SMALL_SITE = 25.0            # m²: mindre föremål (flaggstång, skylt) får i
 # avlästa i GIANTS Editor (kommentaren i barley.xml, "1 1 1 0 - harvest ready", stämmer inte: det är 8).
 CROP_STATE = {"WHEAT": ("wheat", 8), "BARLEY": ("barley", 8), "OAT": ("oat", 5), "CANOLA": ("canola", 9),
               "GRASS": ("grass", 4)}
-OPEN_GRASS = ("grass", 3)    # greenMiddle: gräs på öppen mark (marklagret grass01 utanför fälten)
-LAWN_GRASS = ("grass", 2)    # greenSmall: kortare gräs på en egen gårdsplan
 # Tillstånden i fruits-lagrets dekorationslager, i ordningen i GIANTS Editors lista (räknas från 1).
 DECO_STATES = {
     "forestPlants": ["dry branches", "clovers", "starflower", "bunchberry", "salmonBerryBush",
@@ -153,7 +151,15 @@ ROAD_MARGIN = 1.5            # m fri kant mellan vägkant och fält
 FIELD_GRASS = 0.0            # m gräskant innanför skiftets gräns (kanter.json, "akerkant")
 # Kanterna som byggeditorn ställer in för hela kartan (maps/<namn>/kanter.json). Standardvärdena ger
 # samma karta som utan filen.
-EDGE_DEFAULTS = {"akerkant": 0.0, "vagkant": 0.0, "vagren": 4.0}
+EDGE_DEFAULTS = {"akerkant": 0.0, "vagkant": 0.0, "vagren": 4.0,
+                 "gras_mark": "kort", "gras_tomt": "klippt", "slaget": 1.5, "akerren": 2.0}
+# Gräsets höjd i spelet (densityMap_fruits). "klippt" är bara marktexturen, "örter" högt gräs med
+# hundkex, vallmo och tistel (VERGE och VERGE_FLOWERS nedan).
+GRASS_KINDS = ("klippt", "kort", "mellan", "högt", "örter")
+GRASS_STATE = {"kort": ("grass", 2), "mellan": ("grass", 3), "högt": ("grass", 4)}
+GRASS_OPEN, GRASS_LAWN = "kort", "klippt"      # öppen mark och tomter (kanter.json)
+MOW_WIDTH = 1.5              # m slaget eller klippt närmast vägkanten, sedan örter ut till VERGE_WIDTH
+FIELD_HERBS = 2.0            # m högt gräs med örter längs åkerkanterna
 WATER_CUT = {"river": 8, "canal": 4, "stream": 3, "ditch": 1.5, "drain": 1.5,   # halv bredd inkl. kant, m
              "vattendrag": 2}   # Topografi 10: bäckar och större diken som linjer, breda åar är ytor
 OVERVIEW_COLORS = {
@@ -247,21 +253,39 @@ def obstacles(roads, waterways, world, areas=()):
     return unary_union(parts)
 
 
+def clean_edges(data):
+    """Kanterna och gräset med rätt typer: tal i meter, gräshöjder som namn i GRASS_KINDS. Saknade eller
+    felaktiga värden blir standardvärdena."""
+    out = {}
+    for k, v in EDGE_DEFAULTS.items():
+        x = data.get(k, v)
+        if isinstance(v, str):
+            out[k] = x if x in GRASS_KINDS else v
+        else:
+            try:
+                out[k] = round(max(0.0, float(x)), 2)
+            except (TypeError, ValueError):
+                out[k] = v
+    return out
+
+
 def load_edges(project):
-    """Kanterna för kartan (maps/<namn>/kanter.json): gräskant runt åkrarna, gräs mellan väg och åker,
-    vägrenens bredd (m). Saknade värden blir standardvärdena."""
+    """Kanterna och gräset för kartan (maps/<namn>/kanter.json): gräskant runt åkrarna, gräs mellan väg
+    och åker, vägrenens bredd, gräsets höjd på öppen mark och tomter, slaget närmast vägen och örter
+    längs åkerkanterna."""
     path = project.dir / "kanter.json"
-    data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    return {k: float(data.get(k, v)) for k, v in EDGE_DEFAULTS.items()}
+    return clean_edges(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})
 
 
 def apply_edges(edges):
     """Sätt kanterna: gräskant innanför skiftena (akerkant), gräs mellan vägkant och åker (vagkant,
     utöver den fria kanten), och vägrenens bredd med örter (vagren). Gäller resten av bygget."""
-    global FIELD_GRASS, ROAD_MARGIN, VERGE_WIDTH
+    global FIELD_GRASS, ROAD_MARGIN, VERGE_WIDTH, GRASS_OPEN, GRASS_LAWN, MOW_WIDTH, FIELD_HERBS
     FIELD_GRASS = max(0.0, edges["akerkant"])
     ROAD_MARGIN = FIELD_SHRINK + max(0.0, edges["vagkant"])
     VERGE_WIDTH = max(0.0, edges["vagren"])
+    GRASS_OPEN, GRASS_LAWN = edges["gras_mark"], edges["gras_tomt"]
+    MOW_WIDTH, FIELD_HERBS = edges["slaget"], edges["akerren"]
 
 
 def load_skiften(project, world, cut):
@@ -594,8 +618,9 @@ def build(project, args):
     ground_arr = np.array(ground, dtype=np.uint16)
     ground_arr[on_road] = 0
     binfmt.paint_gdm(str(data_dir / "densityMap_ground.gdm"), N, ground_arr, 11, 1, 0)
-    paint_vegetation(data_dir / "densityMap_fruits.gdm", fields, labels, [farm.box] if own_yard else [], roads,
-                     world, N, osm[2], [g for c, g in areas if c == "water"], on_road)
+    lawns = ([farm.box] if own_yard else []) + [g for c, g in areas if c == "residential"]     # tomterna
+    paint_vegetation(data_dir / "densityMap_fruits.gdm", fields, labels, lawns, roads,
+                     world, N, osm[2], [g for c, g in areas if c == "water"], on_road, drawn.grass_areas(drawings))
     paint_bushes(data_dir / "densityMap_groundFoliage.gdm", areas, world, N, on_road)
     no_build = no_build_mask(osm, world, cfg.il_res["placementCollision"])
     farm_arr = paint_farmlands(fields, properties, lone_id, farm.box, world, cfg.il_res["farmland"])
@@ -1092,30 +1117,44 @@ def paint_bushes(path, areas, world, res, on_road=None):
     binfmt.paint_gdm(str(path), res, bush, 4, 1, 0)
 
 
-def paint_vegetation(path, fields, labels, lawns, roads, world, res, waterways=(), water=(), on_road=None):
+def paint_vegetation(path, fields, labels, lawns, roads, world, res, waterways=(), water=(), on_road=None,
+                     grass_areas=()):
     """Växtligheten i densityMap_fruits: grödor på fälten (skördeklara, som fields.xml), gräs på öppen
-    mark, örter och blommor på vägrenarna, kaveldun längs vattnet, skogsväxter och ris i skogen och
-    kortare gräs på gårdsplanens gräsytor."""
+    mark (GRASS_OPEN), slaget gräs närmast vägen och örter och blommor ut till vägrenens kant, örter
+    längs åkerkanterna, kaveldun längs vattnet, skogsväxter och ris i skogen, tomterna (GRASS_LAWN)
+    och sist byggeditorns gräsytor (grass_areas: [(yta, höjd)])."""
     veg = np.zeros((res, res), np.uint16)
     f = res // labels.shape[0]
 
     def ground(name):
         return np.repeat(np.repeat(labels == GROUND_NAMES.index(name), f, axis=0), f, axis=1)
-    grass = ground("grass01")
-    veg[grass] = fruit_value(*OPEN_GRASS)
-    sq = world.square(-50)
-    verge = grass & mask_of([line.buffer(ROAD_STYLE[cls][1] / 2 + VERGE_WIDTH) for cls, line in roads
-                             if line.intersects(sq)], world, res)
-    veg[verge] = patches(veg.shape, res, world, VERGE, "decoFoliage", 21)[verge]
+    herbs = patches(veg.shape, res, world, VERGE, "decoFoliage", 21)
     flowers = patches(veg.shape, res, world, VERGE_FLOWERS, "decoFoliage", 24, FLOWER_PATCH, FLOWER_SPARSE)
-    veg[verge & (flowers > 0)] = flowers[verge & (flowers > 0)]
+    herbs[flowers > 0] = flowers[flowers > 0]
+
+    def put(mask, kind):                                    # gräsets höjd i masken
+        if kind == "örter":
+            veg[mask] = herbs[mask]
+        else:
+            veg[mask] = fruit_value(*GRASS_STATE[kind]) if kind in GRASS_STATE else 0
+    grass = ground("grass01")
+    put(grass, GRASS_OPEN)
+    sq = world.square(-50)
+    if FIELD_HERBS > 0:                                     # åkerkanterna: högt gräs med örter
+        put(grass & mask_of([g.buffer(FIELD_SHRINK + FIELD_HERBS) for g, *_ in fields if g.intersects(sq)], world, res), "örter")
+    near = [(ROAD_STYLE[cls][1] / 2, line) for cls, line in roads if line.intersects(sq)]
+    put(grass & mask_of([line.buffer(w + VERGE_WIDTH) for w, line in near], world, res), "örter")    # vägrenen
+    if MOW_WIDTH > 0:                                       # närmast vägen: slaget eller klippt
+        put(grass & mask_of([line.buffer(w + MOW_WIDTH) for w, line in near], world, res), "kort")
     forest = ground("forestLeaves01")
     veg[forest] = patches(veg.shape, res, world, FOREST_FLOOR, "forestPlants", 22)[forest]
     shore = [ln.buffer(REED_WIDTH) for _, ln in waterways if ln.intersects(sq)]
     shore += [g.boundary.buffer(REED_WIDTH) for g in water if g.intersects(sq)]
     reeds = (grass | forest) & mask_of(shore, world, res)
     veg[reeds] = patches(veg.shape, res, world, REEDS, "waterPlants", 23)[reeds]
-    veg[grass & mask_of(lawns, world, res)] = fruit_value(*LAWN_GRASS)
+    put(grass & mask_of(lawns, world, res), GRASS_LAWN)
+    for geom, kind in grass_areas:                          # byggeditorns gräsytor, i ritordning
+        put(grass & mask_of([geom], world, res), kind)
     crops = [c for c in CROP_STATE]
     img = Image.new("L", (res, res), 0)
     draw = ImageDraw.Draw(img)

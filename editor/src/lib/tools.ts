@@ -148,7 +148,8 @@ export function click(ev: PointerEv) {
   if (!editor.data || Date.now() - dragEnded < 300 || ev.button !== 0) return;
   const t = editor.tool, p = round(ev.p);
   if (['yta', 'väg', 'vatten', 'trädrad', 'plantering'].includes(t)) {
-    if (!editor.current) editor.current = t === 'yta' ? { kind: 'yta', type: editor.opts.areaType, points: [] }
+    if (!editor.current) editor.current = t === 'yta' ? { kind: 'yta', type: editor.opts.areaType, points: [],
+                                                          ...(editor.opts.areaType === 'gräshöjd' ? { grashojd: editor.opts.grassKind } : {}) }
       : t === 'väg' ? newRoad() : t === 'vatten' ? newWater() : newPlanting(t as 'trädrad' | 'plantering');
     editor.current.points!.push(t === 'väg' ? snapPoint(p, null) : p);
     return;
