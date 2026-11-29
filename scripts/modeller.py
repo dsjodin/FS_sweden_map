@@ -48,7 +48,7 @@ DECODER = ROOT / "tools" / "i3d_gpl" / "i3d_avkoda.py"
 IMPORTER = Path(os.environ.get("I3D_IMPORTER") or ROOT / "data" / "verktyg" / "blender-i3d-importer")   # containern: /opt
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
-VERSION = 7                                      # höj när GLB-filerna ska byggas om
+VERSION = 8                                      # höj när GLB-filerna ska byggas om
 NEED = "saknas.txt"                              # spelets filer som modellerna behöver (spel_export.ps1 -Lista)
 
 
@@ -321,6 +321,19 @@ def cutout_channel(img):
     return best
 
 
+# Spelets lövträd (treeBranchShader, SEASONAL): i masken är R grenarna (året runt) och G löven (som
+# spelet tar bort på vintern). Sommarens utskärning är den största av dem.
+LEAVES = "RG"
+
+
+def mask_alpha(mask, c):
+    """Alfan ur masken: en kanal (index), eller den största av flera kanaler (t.ex. "RG")."""
+    a = np.array(mask.convert("RGBA"))
+    if isinstance(c, str):
+        return Image.fromarray(np.max(np.stack([a[..., "RGBA".index(k)] for k in c]), axis=0).astype(np.uint8), "L")
+    return Image.fromarray(a[..., c], "L")
+
+
 def channel_stats(img):
     """Andelen mörkt och ljust i varje kanal, för --material."""
     a = np.array(img.convert("RGBA"))
@@ -354,8 +367,9 @@ def texture_info(src, ref, mask=False):
         if img.mode in ("RGBA", "LA"):
             a = f", {(np.array(img.getchannel('A')) < 128).mean():.0%} genomskinligt"
         if mask:
-            c = cutout_channel(img)
-            a += f"\n      kanaler (mörkt/ljust): {channel_stats(img)}; utskärning: {'RGBA'[c] if c is not None else 'ingen'}"
+            c = LEAVES if mask == "tree" else cutout_channel(img)
+            used = c if isinstance(c, str) else "RGBA"[c] if c is not None else "ingen"
+            a += f"\n      kanaler (mörkt/ljust): {channel_stats(img)}; utskärning: {used}"
         return f"{cand.rsplit('/', 1)[-1]}: {fmt}{img.width}×{img.height}, läses som {img.mode}{a}"
     return "saknas"
 
@@ -395,7 +409,9 @@ def describe_materials(ref):
                 extra = f" ({el.get('name')})" if el.get("name") else ""
                 fname = files.get(el.get("fileId"), el.get("fileId"))
                 lines.append(f"  {el.tag}{extra}: {fname}")
-                lines.append(f"      {texture_info(src, Source.join(i3d_ref, fname), el.get('name') == 'mMaskMap')}")
+                tree = "treeBranchShader" in (files.get(m.get("customShaderId")) or "")
+                kind = ("tree" if tree else True) if el.get("name") == "mMaskMap" else False
+                lines.append(f"      {texture_info(src, Source.join(i3d_ref, fname), kind)}")
             else:
                 lines.append(f"  {el.tag}: {dict(el.attrib)}")
         tint = material_tint(m, templates)
@@ -421,14 +437,14 @@ class Textures:
                 pass
         return None
 
-    def get(self, file_id, kind, mask_id=None):
+    def get(self, file_id, kind, mask_id=None, tree=False):
         """(png- eller jpeg-bytes, mime, har genomskinlighet) eller None. mask_id: spelets masktextur
         (mMaskMap) där lövens utskärning ligger när diffustexturen saknar alfa (träden)."""
         if file_id is None or file_id not in self.files:
             return None
         ref = Source.join(self.base, self.files[file_id])
-        if (ref, kind, mask_id) in self.cache:
-            return self.cache[(ref, kind, mask_id)]
+        if (ref, kind, mask_id, tree) in self.cache:
+            return self.cache[(ref, kind, mask_id, tree)]
         res = None
         for cand in (ref, re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I)):
             try:
@@ -447,10 +463,10 @@ class Textures:
             img = small(img)
             mask = self.image(mask_id) if kind == "diffuse" and mask_id is not None else None
             # Kanalen väljs på en nedskalning med närmaste pixel (skarpa värden), alfan skalas mjukt.
-            c = cutout_channel(small(mask, Image.NEAREST)) if mask is not None else None
+            c = (LEAVES if tree else cutout_channel(small(mask, Image.NEAREST))) if mask is not None else None
             mask = small(mask) if mask is not None else None
             if c is not None and (img.mode not in ("RGBA", "LA") or (np.array(img.getchannel("A")) < 128).mean() < 0.01):
-                cut = mask.convert("RGBA").getchannel("RGBA"[c]).resize(img.size, Image.BILINEAR)
+                cut = mask_alpha(mask, c).resize(img.size, Image.BILINEAR)
                 img = img.convert("RGB")
                 img.putalpha(cut)
             if kind == "diffuse" and img.mode in ("RGBA", "LA"):
@@ -464,7 +480,7 @@ class Textures:
             else:
                 img.convert("RGB").save(buf, "JPEG", quality=85)
                 res = (buf.getvalue(), "image/jpeg", False)
-        self.cache[(ref, kind, mask_id)] = res
+        self.cache[(ref, kind, mask_id, tree)] = res
         return res
 
 
@@ -583,7 +599,8 @@ def convert(ref, dst):
         mats[int(m.get("materialId"))] = {"color": (color + [1.0] * 4)[:4], "tint": tint,
                                          "tex": int(tex.get("fileId")) if tex is not None else None,
                                          "nrm": int(nrm.get("fileId")) if nrm is not None else None,
-                                         "mask": int(mask.get("fileId")) if mask is not None else None}
+                                         "mask": int(mask.get("fileId")) if mask is not None else None,
+                                         "tree": "treeBranchShader" in (files.get(int(m.get("customShaderId") or -1)) or "")}
     shapes_el = root.find("Shapes")
     ext = shapes_el.get("externalShapesFile") if shapes_el is not None else None
     if not ext:
@@ -621,7 +638,7 @@ def convert(ref, dst):
             mid = mat_ids[k] if k < len(mat_ids) else (mat_ids[-1] if mat_ids else None)
             if mid not in mat_index:
                 info = mats.get(mid, {"color": [0.7, 0.7, 0.7, 1], "tex": None, "nrm": None})
-                diffuse = tex.get(info["tex"], "diffuse", info.get("mask"))   # saknas texturen: materialets egen färg
+                diffuse = tex.get(info["tex"], "diffuse", info.get("mask"), info.get("tree", False))   # saknas: egen färg
                 color = info["color"] if diffuse is None else [1, 1, 1, 1]
                 if info.get("tint"):                         # shaderns färg (colorScale m.fl.) gånger texturen
                     color = list(info["tint"]) + [color[3]]

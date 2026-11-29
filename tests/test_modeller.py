@@ -184,6 +184,12 @@ def main(out=None):
             return tex(Image.new("RGB", (2048, 4096), (40, 160, 30)) if "diffuse" in ref else Image.fromarray(big, "RGBA"), "PNG")
     t = modeller.Textures(Big(), "x/a.i3d", {1: "d_diffuse.png", 2: "m_mask.png"}).get(1, "diffuse", 2)
     assert t[2] and max(Image.open(io.BytesIO(t[0])).size) == modeller.TEX_MAX, t[1:]
+    big[600:900, :, 1] = 255                                                # löv i G: lövträden tar både R och G
+    one = (np.array(Image.open(io.BytesIO(modeller.Textures(Big(), "x/a.i3d", {1: "d_diffuse.png", 2: "m_mask.png"})
+                                          .get(1, "diffuse", 2)[0])).getchannel("A")) > 128).mean()
+    both = (np.array(Image.open(io.BytesIO(modeller.Textures(Big(), "x/a.i3d", {1: "d_diffuse.png", 2: "m_mask.png"})
+                                           .get(1, "diffuse", 2, tree=True)[0])).getchannel("A")) > 128).mean()
+    assert both > one + 0.04, (one, both)                                    # G täcker mer än R ensam
     mtext = modeller.describe_materials("$moddir$FS25_TestLada/modell/mask.i3d")
     assert "utskärning: R" in mtext, mtext
     again = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")     # ur cachen
