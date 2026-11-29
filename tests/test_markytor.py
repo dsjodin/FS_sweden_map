@@ -118,7 +118,8 @@ def test_grasets_zoner():
 
 
 def test_vagarnas_bredd():
-    """En väg på 3 m blir 3 m bred i marklagret (förut 2 m med Pillows linjer)."""
+    """En väg på 3 m blir 4 pixlar i marklagret (1 px/m): rent grus på 3 m, övergången utanför.
+    Förut blev den 2 pixlar med Pillows linjer, alltså bara 1 m rent grus."""
     size = 256
     with tempfile.TemporaryDirectory() as t:
         world = bm.World(NS(size=size, config={"center": {"lon": 15.0, "lat": 59.2}}, build=Path(t)))
@@ -126,7 +127,7 @@ def test_vagarnas_bredd():
         try:
             line = LineString([(world.e0, world.n0 - 100), (world.e0 + 2, world.n0 + 100)])
             lab = bm.paint_over(np.zeros((size, size), np.uint8), [("test 3 m", line)], world)
-            assert (lab[size // 2] == bm.GROUND_NAMES.index("gravel01")).sum() == 3
+            assert (lab[size // 2] == bm.GROUND_NAMES.index("gravel01")).sum() == 4
         finally:
             del bm.ROAD_STYLE["test 3 m"]
 

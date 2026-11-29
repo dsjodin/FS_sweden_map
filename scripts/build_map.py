@@ -386,8 +386,12 @@ def paint_over(base, roads, world, overrides=()):
     for layer, geom in overrides:
         draw_polygon(d, geom, world, res, idx[layer], idx[layer])
     out = np.array(img)
+    # Spelet blandar marklagren mjukt mellan pixlarna, så en väg på N pixlar är rent grus bara på N - 1.
+    # Vägen målas därför en pixel bredare: det rena gruset blir lika brett som vägens bredd, och
+    # övergången till gräs ligger utanför.
+    px = world.size / res
     for layer in ("gravel01", "asphalt01"):  # grus först, asfalt överst
-        surfaces = [road_surface(line, ROAD_STYLE[cls][1]) for cls, line in roads
+        surfaces = [road_surface(line, ROAD_STYLE[cls][1] + px) for cls, line in roads
                     if ROAD_STYLE[cls][0] == layer and line.intersects(sq)]
         out[mask_of(surfaces, world, res)] = idx[layer]   # pixlar vars mitt ligger på vägbanan
     return out

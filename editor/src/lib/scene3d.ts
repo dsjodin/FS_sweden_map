@@ -456,7 +456,7 @@ export class Scene3D {
   private onRoad(cx: number, cy: number, r: number): (x: number, y: number) => boolean {
     const CELL = 10, grid = new Map<string, [number, number, number, number, number][]>();
     for (const rd of this.roads) for (let i = 0; i < rd.pts.length - 1; i++) {
-      const [x0, y0] = rd.pts[i], [x1, y1] = rd.pts[i + 1], m = rd.half + 0.3;   // tuvorna hänger inte in över vägbanan
+      const [x0, y0] = rd.pts[i], [x1, y1] = rd.pts[i + 1], m = rd.half + 0.7;   // där övergången från grus till gräs slutar
       if (Math.max(x0, x1) < cx - r - m || Math.min(x0, x1) > cx + r + m || Math.max(y0, y1) < cy - r - m || Math.min(y0, y1) > cy + r + m) continue;
       for (let a = Math.floor((Math.min(x0, x1) - m) / CELL); a <= Math.floor((Math.max(x0, x1) + m) / CELL); a++)
         for (let b = Math.floor((Math.min(y0, y1) - m) / CELL); b <= Math.floor((Math.max(y0, y1) + m) / CELL); b++) {
