@@ -155,6 +155,10 @@ def main(out=None):
     assert "lov_diffuse.png: 64×64, läses som RGBA, 31% genomskinligt" in lada, lada
     assert "vagg_diffuse.dds: DDS" in lada and "1024×1024" in lada, lada
     assert modeller.tree_ref("oak_stage04") == "$data/maps/trees/oak/oak_stage04.i3d"
+    hdr = bytearray(148); hdr[:4] = b"DDS "; struct.pack_into("<I", hdr, 4, 124); struct.pack_into("<II", hdr, 12, 2, 2)   # spelets B4G4R4A4 (lövtexturer)
+    hdr[84:88] = b"DX10"; struct.pack_into("<I", hdr, 128, 115)
+    b4 = modeller.open_image(bytes(hdr) + np.array([[0xF0F0, 0x0F81], [0x0F81, 0x0F81]], "<u2").tobytes())
+    assert b4.mode == "RGBA" and b4.getpixel((0, 0)) == (0, 255, 0, 255) and b4.getpixel((1, 1)) == (255, 136, 17, 0)
     edge = Image.new("RGBA", (8, 8), (0, 0, 0, 0))              # genomskinligt får grannens färg, alfan kvar
     edge.paste((40, 120, 30, 255), (0, 0, 4, 8))
     b = np.array(modeller.bleed(edge))

@@ -48,7 +48,7 @@ DECODER = ROOT / "tools" / "i3d_gpl" / "i3d_avkoda.py"
 IMPORTER = Path(os.environ.get("I3D_IMPORTER") or ROOT / "data" / "verktyg" / "blender-i3d-importer")   # containern: /opt
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
-VERSION = 5                                      # höj när GLB-filerna ska byggas om
+VERSION = 6                                      # höj när GLB-filerna ska byggas om
 NEED = "saknas.txt"                              # spelets filer som modellerna behöver (spel_export.ps1 -Lista)
 
 
@@ -281,7 +281,33 @@ def material_tint(m, templates):
     return template_color(name, templates) if name else None
 
 
-DXGI = {71: "BC1", 72: "BC1 sRGB", 74: "BC2", 77: "BC3", 78: "BC3 sRGB", 80: "BC4", 83: "BC5", 95: "BC6H",
+def open_image(data):
+    """En textur som PIL-bild. Pillow läser png, jpg och de vanliga DDS-formaten. Spelets okomprimerade
+    16-bitars DDS (B4G4R4A4, B5G6R5, B5G5R5A1, till exempel lövtexturer) avkodas här. Bara den största
+    nivån läses."""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        return img
+    except (NotImplementedError, OSError) as e:
+        if data[:4] != b"DDS " or data[84:88] != b"DX10":
+            raise ValueError(str(e)) from e
+    h, w = struct.unpack("<II", data[12:20])
+    fmt = struct.unpack("<I", data[128:132])[0]
+    px = np.frombuffer(data, "<u2", w * h, 148).reshape(h, w).astype(np.uint32)
+    if fmt == 115:                                    # B4G4R4A4: bitar 0–3 blått, 4–7 grönt, 8–11 rött, 12–15 alfa
+        ch = [(px >> 8) & 15, (px >> 4) & 15, px & 15, (px >> 12) & 15]
+        return Image.fromarray(np.stack([c * 17 for c in ch], -1).astype(np.uint8), "RGBA")
+    if fmt == 85:                                     # B5G6R5
+        r, g, b = (px >> 11) & 31, (px >> 5) & 63, px & 31
+        return Image.fromarray(np.stack([r * 255 // 31, g * 255 // 63, b * 255 // 31], -1).astype(np.uint8), "RGB")
+    if fmt == 86:                                     # B5G5R5A1
+        r, g, b, a = (px >> 10) & 31, (px >> 5) & 31, px & 31, px >> 15
+        return Image.fromarray(np.stack([r * 255 // 31, g * 255 // 31, b * 255 // 31, a * 255], -1).astype(np.uint8), "RGBA")
+    raise ValueError(f"DDS-formatet {DXGI.get(fmt, fmt)} kan inte läsas")
+
+
+DXGI = {115: "B4G4R4A4", 85: "B5G6R5", 86: "B5G5R5A1", 71: "BC1", 72: "BC1 sRGB", 74: "BC2", 77: "BC3", 78: "BC3 sRGB", 80: "BC4", 83: "BC5", 95: "BC6H",
         98: "BC7", 99: "BC7 sRGB", 28: "RGBA8", 29: "RGBA8 sRGB", 87: "BGRA8", 91: "BGRA8 sRGB"}
 
 
@@ -299,10 +325,9 @@ def texture_info(src, ref):
             fmt = DXGI.get(struct.unpack("<I", data[128:132])[0], "DX10 ?") if four == b"DX10" else four.decode("latin-1").strip("\0")
             fmt = f"DDS {fmt or 'okomprimerad'}, "
         try:
-            img = Image.open(io.BytesIO(data))
-            img.load()
+            img = open_image(data)
         except (OSError, ValueError) as e:
-            return f"{cand.rsplit('/', 1)[-1]}: {fmt}Pillow kan inte läsa den ({e})"
+            return f"{cand.rsplit('/', 1)[-1]}: {fmt}går inte att läsa ({e})"
         a = ""
         if img.mode in ("RGBA", "LA"):
             a = f", {(np.array(img.getchannel('A')) < 128).mean():.0%} genomskinligt"
@@ -369,8 +394,7 @@ class Textures:
         res = None
         for cand in (ref, re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I)):
             try:
-                img = Image.open(io.BytesIO(self.src.read(cand)))
-                img.load()
+                img = open_image(self.src.read(cand))
                 break
             except (ModelError, OSError, ValueError) as e:
                 img, err = None, e
