@@ -39,6 +39,7 @@ Användning:
 """
 import argparse
 import copy
+import io
 import json
 import sys
 import zipfile
@@ -268,6 +269,19 @@ def clean_edges(data):
             except (TypeError, ValueError):
                 out[k] = v
     return out
+
+
+def _png(path, arr):
+    """En bild till förhandsvisningens underlag, skriven i ett steg (se drawings.write_atomic)."""
+    buf = io.BytesIO()
+    Image.fromarray(arr.astype(np.uint8)).save(buf, "PNG")
+    drawn.write_atomic(path, buf.getvalue())
+
+
+def _npy(path, arr):
+    buf = io.BytesIO()
+    np.save(buf, arr.astype(np.float32))
+    drawn.write_atomic(path, buf.getvalue())
 
 
 def load_edges(project):
@@ -530,16 +544,15 @@ def build(project, args):
         farm.height = float(height_sampler(game, world)(farm.e, farm.n))
     preview_dir = project.build / "forhandsvisning"     # underlag för byggeditorns förhandsvisning
     preview_dir.mkdir(exist_ok=True)
-    np.save(preview_dir / "hojd_bas.npy", game.astype(np.float32))
-    Image.fromarray(base_labels.astype(np.uint8)).save(preview_dir / "marklager_bas.png")
+    _npy(preview_dir / "hojd_bas.npy", game)
+    _png(preview_dir / "marklager_bas.png", base_labels)
     # Förhandsvisningen målar fälten själv (falt_bas.json), så att övertagna fält och ändrade kanter syns.
-    Image.fromarray(ground_base(osm[0], world, [], cfg.weight_res, osm[4]).astype(np.uint8)).save(
-        preview_dir / "marklager_utan_falt.png")
-    (preview_dir / "kanter.json").write_text(json.dumps(edges), encoding="utf-8")
+    _png(preview_dir / "marklager_utan_falt.png", ground_base(osm[0], world, [], cfg.weight_res, osm[4]))
+    drawn.write_atomic(preview_dir / "kanter.json", json.dumps(edges))
     sq = world.square(-50)
-    (preview_dir / "byggnader.json").write_text(json.dumps(
+    drawn.write_atomic(preview_dir / "byggnader.json", json.dumps(
         [[[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in b.exterior.coords]
-         for b in osm[4] if b.geom_type == "Polygon" and b.intersects(sq)]), encoding="utf-8")
+         for b in osm[4] if b.geom_type == "Polygon" and b.intersects(sq)]))
     drawn.roadbed(game, world, drawings)                    # vägbank och diken för ritade vägar
     broar.deck_heights(game, world, bro)                    # däcket i vägens höjd, över vattnet
     broar.ramps(game, world, bro)
@@ -551,7 +564,7 @@ def build(project, args):
                                                          ensure_ascii=False), encoding="utf-8")   # korsningarna
     if game.max() > gen_i3d.HEIGHT_SCALE or game.min() < 0:
         sys.exit("Höjderna hamnar utanför heightScale efter planering.")
-    np.save(preview_dir / "hojd.npy", game.astype(np.float32))
+    _npy(preview_dir / "hojd.npy", game)
     dem = np.round(game / gen_i3d.HEIGHT_SCALE * 65535).astype(np.uint16)
     height_at = height_sampler(game, world)
     idx_yard = [name for name, _ in GROUND].index("gravelSmall01")
@@ -570,7 +583,7 @@ def build(project, args):
                    world, labels.shape[0]) & free] = idx_yard
     for layer, geom in drawn.overrides(drawings, osm[4]):
         labels[mask_of([geom], world, labels.shape[0]) & on_site] = GROUND_NAMES.index(layer)
-    Image.fromarray(np.where(labels != before_yard, labels, 255).astype(np.uint8)).save(preview_dir / "gardsplaner.png")
+    _png(preview_dir / "gardsplaner.png", np.where(labels != before_yard, labels, 255))
     spawn_pt = Point(*farm.at(-15, min(38, farm.length / 2 - 2)))   # framför gårdshuset
     keep_clear = ([Point(p).buffer(VEHICLE_CLEAR) for p in vehicle_points(project, world)]
                   + [spawn_pt.buffer(5), Point(*farm.at(min(38, farm.width / 2 - 6), 0)).buffer(25)])

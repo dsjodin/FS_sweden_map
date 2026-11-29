@@ -262,7 +262,10 @@ def main():
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", cache)
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass                                    # webbläsaren avbröt frågan (t.ex. en ny förhandsvisning)
 
         def do_GET(self):
             path = self.path.split("?")[0]
@@ -402,8 +405,12 @@ def main():
                     return self.send(409, json.dumps({"error": "Bygg kartan en gång (med den här versionen av "
                                                                "build_map.py) så finns underlaget."}).encode())
                 req = json.loads(body or b"{}")
-                return self.send(200, json.dumps(preview.compute(req.get("drawings", []), req.get("kanter"),
-                                                                 req.get("broar"))).encode())
+                try:
+                    result = preview.compute(req.get("drawings", []), req.get("kanter"), req.get("broar"))
+                except forhandsvisning.Busy as e:
+                    return self.send(409, json.dumps({"error": f"Bygget skriver underlaget ({e}), försök igen om "
+                                                               "en stund."}).encode())
+                return self.send(200, json.dumps(result).encode())
             if self.path == "/api/geom":
                 try:
                     return self.send(200, json.dumps(geom_op(json.loads(body or b"{}"))).encode())

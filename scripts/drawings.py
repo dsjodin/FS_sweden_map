@@ -97,6 +97,18 @@ def spline(points, kurva=0.0, step=SPLINE_STEP):
     return out
 
 
+def write_atomic(path, data):
+    """Skriv filen i ett steg (först en tillfällig fil, sedan byte), så att byggeditorns förhandsvisning
+    aldrig läser en halvskriven fil medan bygget pågår. data: text eller bytes."""
+    import os
+    tmp = path.with_name(path.name + ".tmp")
+    if isinstance(data, str):
+        tmp.write_text(data, encoding="utf-8")
+    else:
+        tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
 def feature_id(kind, geom):
     """Stabilt id för en väg, ett vattendrag eller en vattenyta från datan: samma data ger samma id
     vid varje bygge, så att byggeditorn kan ta över just det objektet ("ersatter")."""
@@ -151,9 +163,9 @@ def save_for_editor(build_dir, osm, world):
             if q.geom_type == "Polygon" and not q.is_empty and len(q.exterior.coords) >= 4:
                 mark.append({"id": feature_id(c, p), "klass": LAND_CLASSES[c], "points": rel(q.exterior.coords)[:-1],
                              "halen": [rel(r.coords)[:-1] for r in q.interiors if len(r.coords) >= 4]})
-    (build_dir / "vagar.json").write_text(_json.dumps(vagar, ensure_ascii=False), encoding="utf-8")
-    (build_dir / "vatten.json").write_text(_json.dumps(vatten, ensure_ascii=False), encoding="utf-8")
-    (build_dir / "markytor.json").write_text(_json.dumps(mark, ensure_ascii=False), encoding="utf-8")
+    write_atomic(build_dir / "vagar.json", _json.dumps(vagar, ensure_ascii=False))
+    write_atomic(build_dir / "vatten.json", _json.dumps(vatten, ensure_ascii=False))
+    write_atomic(build_dir / "markytor.json", _json.dumps(mark, ensure_ascii=False))
 
 
 def load(project, world):

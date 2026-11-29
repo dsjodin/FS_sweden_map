@@ -35,6 +35,10 @@ import water
 HEIGHT_STEP = 2           # var annan höjdpunkt: 4 m mellan punkterna i 3D-vyn
 
 
+class Busy(RuntimeError):
+    """Underlaget går inte att läsa just nu, oftast för att bygget skriver det."""
+
+
 class Preview:
     def __init__(self, project, world):
         self.project, self.world = project, world
@@ -53,7 +57,13 @@ class Preview:
         mtime = path.stat().st_mtime
         hit = self._cache.get(name)
         if not hit or hit[0] != mtime:
-            hit = self._cache[name] = (mtime, reader(path))
+            try:
+                value = reader(path)
+            except Exception as e:                   # bygget skriver filen just nu (äldre byggen skrev inte i ett steg)
+                if hit:
+                    return hit[1]                    # förra versionen duger tills bygget är klart
+                raise Busy(name) from e
+            hit = self._cache[name] = (mtime, value)
         return hit[1]
 
     def _data(self, replaced):
