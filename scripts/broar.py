@@ -29,7 +29,10 @@ import water
 
 MATCH = 12.0             # m: inställningarna i broar.json gäller korsningen närmast, inom så här långt
 END = 2.0                # m bro utanför vattnets kant (eller rännans) på var sida
-RAMP = 15.0              # m väg från brons ände ned till terrängen
+RAMP = 25.0              # m väg från brons ände ned till terrängen
+SIDE = 5.0               # m slänt på var sida av vägbanken upp till bron
+PLATEAU = 3.0            # m väg i däckets höjd närmast bron (höjdkartan har en punkt var 2:a meter)
+UNDER = 1.5              # m in under brons ände där marken lyfts till däckets undersida
 DECK = {"betong": 0.5, "tra": 0.35, "sten": 0.6, "modd": 0.0}       # däckets tjocklek, m
 DEFAULTS = {"typ": "bro", "variant": "betong", "racken": "stal", "hojd": 0.8, "skift": 0.0, "vridning": 0.0,
             "lyft": 0.0, "langd": None, "bredd": None, "modell": None}
@@ -166,16 +169,18 @@ def deck_heights(game, world, items):
 
 
 def ramps(game, world, items):
-    """Vägen upp till brons däck från terrängen, RAMP m på var sida (bara uppåt, mjukt)."""
+    """Vägen upp till brons däck från terrängen: plan i däckets höjd PLATEAU m från bron, sedan mjukt
+    ned till terrängen över RAMP m (bara uppåt). Under brons ände lyfts marken till däckets undersida,
+    så att höjdkartans punkter (var 2:a meter) inte ger ett hack vid brokanten."""
     n = game.shape[0]
     upp = world.size / (n - 1)
     for b in items:
         a = math.radians(b["angle"])
         u = np.array([math.cos(a), math.sin(a)])
         c = np.array([b["e"], b["n"]])
-        reach = b["langd"] / 2 + RAMP
+        reach = b["langd"] / 2 + PLATEAU + RAMP
         half = b["bredd"] / 2 + 1.0
-        r = math.hypot(reach, half) + upp
+        r = math.hypot(reach, half + SIDE) + upp
         c0, c1 = max(int((c[0] - r - world.e0 + world.half) / upp), 0), min(int((c[0] + r - world.e0 + world.half) / upp) + 2, n)
         r0, r1 = max(int((world.n0 + world.half - c[1] - r) / upp), 0), min(int((world.n0 + world.half - c[1] + r) / upp) + 2, n)
         if c0 >= c1 or r0 >= r1:
@@ -185,14 +190,20 @@ def ramps(game, world, items):
         dy = world.n0 + world.half - ys * upp - c[1]
         t = np.abs(dx * u[0] + dy * u[1])                      # längs vägen från brons mitt
         s = np.abs(-dx * u[1] + dy * u[0])                     # tvärs vägen
-        on = (s <= half) & (t >= b["langd"] / 2 - 1.0) & (t <= reach)
-        if not on.any():
-            continue
-        f = np.clip((t - b["langd"] / 2) / RAMP, 0, 1)
-        f = f * f * (3 - 2 * f)
+        end = b["langd"] / 2
+        on = (s <= half + SIDE) & (t >= end) & (t <= reach)
         win = game[r0:r1, c0:c1]
-        target = b["h"] * (1 - f) + win * f
-        win[on] = np.maximum(win[on], target[on])
+        if on.any():
+            f = np.clip((t - end - PLATEAU) / RAMP, 0, 1)
+            f = f * f * (3 - 2 * f)                                    # längs vägen: plan, sedan mjukt ned
+            k = np.clip((s - half) / SIDE, 0, 1)
+            k = k * k * (3 - 2 * k)                                    # tvärs vägen: slänt ut mot terrängen
+            target = b["h"] * (1 - f) + win * f
+            lift = np.maximum(target - win, 0) * (1 - k)
+            win[on] = win[on] + lift[on]
+        under = (s <= half) & (t >= end - UNDER) & (t < end)      # in under brons ände
+        if under.any():
+            win[under] = np.maximum(win[under], b["h"] - DECK.get(b["variant"], 0.5) - 0.05)
 
 
 # --- Brons modell ------------------------------------------------------------------------------------
