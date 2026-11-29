@@ -31,12 +31,16 @@ $lager = @("grass01", "forestLeaves01", "gravelSmall01", "mudDark01", "gravel01"
 $tmp = Join-Path $env:TEMP "FS25_speltexturer"
 if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+# Texturfilerna heter som marklagret, utom gravel01 som använder asphaltGravel01 (base_terrain_layers.json).
+$filnamn = @{ "gravel01" = "asphaltGravel01" }
 $antal = 0
 foreach ($l in $lager) {
+    $stam = if ($filnamn.ContainsKey($l)) { $filnamn[$l] } else { $l }
     foreach ($typ in @("diffuse", "normal")) {
-        $f = Get-ChildItem $terrang -File -Filter "$($l)_$typ.*" | Select-Object -First 1
-        if ($f) { Copy-Item $f.FullName (Join-Path $tmp $f.Name); $antal++ }
-        else { Write-Warning "Saknas: $($l)_$typ" }
+        $f = Get-ChildItem $terrang -File -Filter "$($stam)_$typ.*" | Select-Object -First 1
+        # sparas under lagrets namn, som byggeditorns 3D-vy letar efter
+        if ($f) { Copy-Item $f.FullName (Join-Path $tmp "$($l)_$typ$($f.Extension)"); $antal++ }
+        else { Write-Warning "Saknas: $($stam)_$typ" }
     }
 }
 # Trädmodellerna, med samma sökvägar som i spelet (data\maps\trees\<art>\...), för byggeditorns 3D-vy
