@@ -44,6 +44,7 @@ PIPE_COVER = 0.3         # m jord och väg minst över trummans rör
 PIPE_OUT = 0.6           # m som röret sticker ut i diket på var sida
 MOUTH = 0.3              # m utanför vägkanten där diket börjar vid en trumma
 PIPE_FILL = 0.35         # andel av trummans höjd som ligger under vattenytan
+CULVERT_RAMP = 15.0      # m väg från trumman ned till terrängen, där vägen höjs över röret
 RAILS = ("stal", "tra", "sten", "inga")
 # Spelets texturer (finns i spelet, $data) och färgen i byggeditorns 3D-vy.
 MATERIALS = {
@@ -53,6 +54,8 @@ MATERIALS = {
     "tra": (None, (0.42, 0.3, 0.19)),
     "stal": (None, (0.35, 0.37, 0.4)),
     "plat": (None, (0.56, 0.58, 0.6)),
+    "inne": (None, (0.22, 0.22, 0.21)),          # trummans insida
+    "morker": (None, (0.02, 0.02, 0.02)),        # längre in i trumman
 }
 COLLISION = {"static": "true", "collisionFilterGroup": "0x100", "collisionFilterMask": "0xfffff9c3"}   # som terrängen
 
@@ -183,30 +186,71 @@ def _wall(b):
     return 0.06 if b["variant"] == "plat" else 0.1
 
 
-def culvert_heights(game, world, items):
-    """Trummornas höjd, före vattnet (water.build_water): röret ligger så att vattnet fyller dess nedre
-    del (PIPE_FILL), och vägen höjs över röret där det behövs (minst PIPE_COVER), med samma ramper som
-    broarna. Sätter b["z"] (rörets mitt) och b["h"] (vägens höjd över röret)."""
+def culvert_water(items, water_meshes, game, world):
+    """Trummornas höjd efter vattnet (water.build_water): röret läggs i vattnets yta vid mynningarna, så
+    att vattnet fyller dess nedre del (PIPE_FILL). Utan vatten där: som vattnet i ett dike (uppskattat ur
+    terrängen). Sätter b["z"] (rörets mitt)."""
+    pts = np.array([p for _name, verts, _f in water_meshes for p in verts], dtype=float).reshape(-1, 3)
     for b in items:
-        c, w, half, sin = _pipe_axis(b)
+        c, w, half, _sin = _pipe_axis(b)
         D = float(b["diameter"])
         levels = []
         for p in (c + w * half, c - w * half):
-            ring = [p + 2.0 * np.array([math.cos(t), math.sin(t)]) for t in np.linspace(0, 2 * math.pi, 9)[:-1]]
-            bed = min(float(water._sample(game, world, q[0], q[1])) for q in ring + [p])
-            g = float(water._sample(game, world, p[0], p[1]))
-            levels.append(min(bed + water.WATER_ABOVE_BOTTOM, g - water.EDGE_CLEAR))   # som vattnet i diket
+            near = pts[np.hypot(pts[:, 0] - p[0], pts[:, 1] - p[1]) < max(3.0, D + 1.0)] if len(pts) else pts
+            if len(near):
+                levels.append(float(near[:, 2].min()))
+            else:
+                ring = [p + 2.0 * np.array([math.cos(t), math.sin(t)]) for t in np.linspace(0, 2 * math.pi, 9)[:-1]]
+                bed = min(float(water._sample(game, world, q[0], q[1])) for q in ring + [p])
+                levels.append(min(bed + water.WATER_ABOVE_BOTTOM, float(water._sample(game, world, p[0], p[1])) - water.EDGE_CLEAR))
         b["z"] = min(levels) - PIPE_FILL * D + D / 2
+    return items
+
+
+def culvert_road(game, world, items):
+    """Vägen över trummorna, efter vattnet: höjs där det behövs så att röret täcks (PIPE_COVER), plant över
+    röret och mjukt ned till terrängen längs vägen (CULVERT_RAMP) och åt sidorna (SIDE). Diket vid
+    mynningarna höjs inte. Sätter b["h"] (vägens höjd över röret)."""
+    n = game.shape[0]
+    upp = world.size / (n - 1)
+    for b in items:
+        c, w, half, sin = _pipe_axis(b)
+        D = float(b["diameter"])
+        a = math.radians(b["angle"])
+        u = np.array([math.cos(a), math.sin(a)])
         b["h"] = max(float(water._sample(game, world, c[0], c[1])), b["z"] + D / 2 + _wall(b) + PIPE_COVER)
-    ramps(game, world, [{**b, "langd": float(b["diameter"]) / sin + 1.0, "bredd": b["road"] + 1.0, "variant": "modd"}
-                        for b in items])
+        flat = D / sin / 2 + 1.0                                 # plant över röret, längs vägen
+        road = b["road"] / 2 + 1.0
+        ditch = b["span"] * sin / 2                              # rännans halva bredd
+        r = math.hypot(flat + CULVERT_RAMP, road + SIDE) + upp
+        c0, c1 = max(int((c[0] - r - world.e0 + world.half) / upp), 0), min(int((c[0] + r - world.e0 + world.half) / upp) + 2, n)
+        r0, r1 = max(int((world.n0 + world.half - c[1] - r) / upp), 0), min(int((world.n0 + world.half - c[1] + r) / upp) + 2, n)
+        if c0 >= c1 or r0 >= r1:
+            continue
+        ys, xs = np.mgrid[r0:r1, c0:c1]
+        dx = world.e0 - world.half + xs * upp - c[0]
+        dy = world.n0 + world.half - ys * upp - c[1]
+        t = np.abs(dx * u[0] + dy * u[1])                      # längs vägen
+        s_ = np.abs(-dx * u[1] + dy * u[0])                    # tvärs vägen
+        across = np.abs(-dx * w[1] + dy * w[0])                # från rörets linje
+        f = np.clip((t - flat) / CULVERT_RAMP, 0, 1)
+        f = f * f * (3 - 2 * f)
+        k = np.clip((s_ - road) / SIDE, 0, 1)
+        k = k * k * (3 - 2 * k)
+        win = game[r0:r1, c0:c1]
+        target = b["h"] * (1 - f) + win * f
+        lift = np.maximum(target - win, 0) * (1 - k)
+        lift[(across < ditch) & (s_ > b["road"] / 2 + MOUTH)] = 0   # diket fram till röret
+        win += lift.astype(win.dtype)
     return items
 
 
 def pipe_mesh(b, ground):
     """Trummans rör: [(material, vertices, normaler, uv, trianglar)] som mesh(). Röret ligger längs vattnet,
-    i höjden från culvert_heights (saknas: i dikets botten, men minst PIPE_COVER under vägen)."""
-    c, w, half, _sin = _pipe_axis(b)
+    i höjden från culvert_water (saknas: i dikets botten, men minst PIPE_COVER under
+    vägen). Det sticker ut förbi slänten på var sida, och en mörk skiva inne i röret döljer jorden som
+    fyller det i terrängen (höjdkartan kan inte ha hål)."""
+    c, w, half, sin = _pipe_axis(b)
     D = float(b["diameter"])
     R = D / 2
     T = _wall(b)
@@ -215,39 +259,57 @@ def pipe_mesh(b, ground):
     else:
         z = min(min(ground(*p) for p in (c + w * half, c - w * half)) + R - 0.15 * D, ground(*c) - PIPE_COVER - R)
         b["h"] = float(z)
+    inner = (b["road"] / 2) / sin                       # vägkanten längs röret
+    ends, caps = [], []
+    for sgn in (-1, 1):                                 # var marken längs röret når ned mot rörets botten
+        t_low = None
+        for t in np.arange(inner, half + 6.0, 0.25):
+            if ground(*(c + w * sgn * t)) < z - 0.6 * R:
+                t_low = float(t)
+                break
+        cap = min(t_low, half + 5.6) if t_low is not None else half - 0.3
+        caps.append(max(cap, inner))
+        ends.append(max(half, caps[-1] + 0.4))
     up = np.array([0.0, 0.0, 1.0])
     ax = np.array([w[0], w[1], 0.0])
     side = np.cross(up, ax)
     K = 20
     ang = np.linspace(0, 2 * math.pi, K + 1)
     ring = [side * math.cos(t) + up * math.sin(t) for t in ang]       # enhetsvektorer runt röret
-    verts, normals, uvs, tris = [], [], [], []
+    parts = {}
 
-    def quad(p, nrm, st):
+    def quad(mat, p, nrm, st):
+        verts, normals, uvs, tris = parts.setdefault(mat, ([], [], [], []))
         k0 = len(verts)
         for q, (s_, t_) in zip(p, st):
             verts.append([float(x) for x in q])
             normals.append([float(x) for x in nrm])
             uvs.append([s_, t_])
-        e1, e2 = p[1] - p[0], p[3] - p[0]
-        if np.dot(np.cross(e1, e2), nrm) >= 0:
+        fwd = np.dot(np.cross(p[1] - p[0], p[2] - p[0]), nrm) >= 0
+        if len(p) == 3:                                 # en triangel
+            tris.append((k0, k0 + 1, k0 + 2) if fwd else (k0, k0 + 2, k0 + 1))
+        elif fwd:
             tris.extend([(k0, k0 + 1, k0 + 2), (k0, k0 + 2, k0 + 3)])
         else:
             tris.extend([(k0, k0 + 2, k0 + 1), (k0, k0 + 3, k0 + 2)])
 
     o = np.array([c[0], c[1], z])
-    a0, a1 = o - ax * half, o + ax * half
-    L = 2 * half
+    a0, a1 = o - ax * ends[0], o + ax * ends[1]
+    L = ends[0] + ends[1]
+    ri = R - T
     for k in range(K):
         r0, r1 = ring[k], ring[k + 1]
         mid = (r0 + r1) / np.linalg.norm(r0 + r1)
         st = [(k / K * 2, 0), (k / K * 2, L / 2), ((k + 1) / K * 2, L / 2), ((k + 1) / K * 2, 0)]
-        quad([a0 + r0 * R, a1 + r0 * R, a1 + r1 * R, a0 + r1 * R], mid, st)                          # utsidan
-        ri = R - T
-        quad([a0 + r0 * ri, a1 + r0 * ri, a1 + r1 * ri, a0 + r1 * ri], -mid, st)                     # insidan
-        for end, nrm in ((a0, -ax), (a1, ax)):                                                        # kanterna
-            quad([end + r0 * ri, end + r0 * R, end + r1 * R, end + r1 * ri], nrm, [(0, 0), (T, 0), (T, 0.1), (0, 0.1)])
-    return [(b["variant"], verts, normals, uvs, tris)]
+        quad(b["variant"], [a0 + r0 * R, a1 + r0 * R, a1 + r1 * R, a0 + r1 * R], mid, st)            # utsidan
+        quad("inne", [a0 + r0 * ri, a1 + r0 * ri, a1 + r1 * ri, a0 + r1 * ri], -mid, st)              # insidan
+        for end, nrm in ((a0, -ax), (a1, ax)):                                                         # kanterna
+            quad(b["variant"], [end + r0 * ri, end + r0 * R, end + r1 * R, end + r1 * ri], nrm,
+                 [(0, 0), (T, 0), (T, 0.1), (0, 0.1)])
+        for sgn, t in ((-1, caps[0]), (1, caps[1])):                                                   # mörkret inne
+            m = o + ax * sgn * t
+            quad("morker", [m, m + r0 * ri, m + r1 * ri], ax * sgn, [(0, 0), (1, 0), (1, 1)])
+    return [(m, *parts[m]) for m in parts]
 
 
 def footprint(b, extra=0.0):

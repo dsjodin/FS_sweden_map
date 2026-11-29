@@ -166,11 +166,12 @@ class Preview:
             drawn.roadbed(game, w, ds)
             broar.deck_heights(game, w, bro)
             broar.ramps(game, w, bro)
-            broar.culvert_heights(game, w, trummor)
             lap("vägbankar")
             meshes = water.build_water(game, w, areas, waterways, [(bm.ROAD_STYLE[c][1], ln) for c, ln in roads],
                                        drawn.lake_depths(ds), [broar.opening(b) for b in bro],
                                        [m for b in trummor for m in broar.mouths(b)])
+            broar.culvert_water(trummor, meshes, game, w)
+            broar.culvert_road(game, w, trummor)
             bmesh = {b["id"]: broar.mesh(b, lambda e, n: float(water._sample(game, w, e, n))) for b in bro + trummor}
             lap("vattnet")
             Image.fromarray(labels.astype(np.uint8)).save(self.dir / "nu_index.png", compress_level=1)

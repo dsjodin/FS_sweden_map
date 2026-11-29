@@ -92,7 +92,7 @@ export interface GrassZones {
   lawns: Pt[][]; fields: Pt[][]; areas: { pts: Pt[]; kind: GrassKind }[];
 }
 /** Brornas färger per material (broar.MATERIALS). */
-const BRIDGE_COLORS: Record<string, number> = { betong: 0x9e9e99, sten: 0x857f75, mur: 0x8c7366, tra: 0x6b4d30, stal: 0x5a5e66, plat: 0x8f9399 };
+const BRIDGE_COLORS: Record<string, number> = { betong: 0x9e9e99, sten: 0x857f75, mur: 0x8c7366, tra: 0x6b4d30, stal: 0x5a5e66, plat: 0x8f9399, inne: 0x383836, morker: 0x050505 };
 /** Tuvans höjd i meter per gräshöjd (0 = inga tuvor, bara marken). */
 const GRASS_HEIGHT: Record<GrassKind, number> = { klippt: 0, kort: 0.13, mellan: 0.32, högt: 0.6, örter: 0.55 };
 
