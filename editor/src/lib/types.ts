@@ -68,6 +68,7 @@ export interface Data {
 export interface PreviewMeta {
   ok: boolean; version: number; ms: number; n: number; cell: number; size: number; labelRes: number;
   layers: string[]; water: [string, [number, number, number][], [number, number, number][]][];
+  tider?: Record<string, number>;   // ms per del (forhandsvisning.py)
 }
 export interface TextureInfo { files: string[]; unitSize: Record<string, number>; layers: string[]; colors: Record<string, number[]> }
 

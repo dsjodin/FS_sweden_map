@@ -152,7 +152,7 @@ export function snapPoint(p: Pt, exclude: Drawing | null, reach = 3): Pt {
 }
 
 /** Ta över en väg eller ett vatten från datan som en ritad kopia. */
-export function adoptGen(what: 'väg' | 'vatten', f: GenRoad | GenWater) {
+export function adoptGen(what: 'väg' | 'vatten', f: GenRoad | GenWater): Drawing {
   const d = editor.data!;
   let n: Drawing;
   if (what === 'väg') {
@@ -166,8 +166,10 @@ export function adoptGen(what: 'väg' | 'vatten', f: GenRoad | GenWater) {
     n = { kind: 'vatten', type: 'sjö', djup: d.waterAreas['sjö'] ?? 2, points: f.points.map(p => [...p] as Pt), ersatter: f.id };
   }
   editor.drawings.push(n);
-  editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - 1], pt: -1 };
+  const made = editor.drawings[editor.drawings.length - 1];
+  editor.sel = { kind: 'drawing', d: made, pt: -1 };
   editor.commit('drawings');
+  return made;
 }
 
 export function removeGen(what: 'väg' | 'vatten', f: GenRoad | GenWater) {
@@ -177,14 +179,15 @@ export function removeGen(what: 'väg' | 'vatten', f: GenRoad | GenWater) {
 
 // --- Fält och markytor från bygget -----------------------------------------------------------------
 /** Ta över ett fält (alla delar av skiftet) som ritade åkrar med flyttbara hörn. */
-export function adoptField(id: string) {
+export function adoptField(id: string): Drawing[] {
   const parts = (editor.data?.fieldsBase || []).filter(f => f.id === id);
-  if (!parts.length) return;
+  if (!parts.length) return [];
   for (const f of parts)
     editor.drawings.push({ kind: 'yta', type: 'åker', points: f.poly.map(p => [...p] as Pt), ersatter: id, grodkod: f.kod, block: f.block });
   editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - parts.length], pt: -1 };
   editor.commit('drawings');
   if (parts.length > 1) editor.note(`Skiftet har ${parts.length} delar (vägar eller vatten delar det). Alla togs över.`);
+  return editor.drawings.slice(editor.drawings.length - parts.length);
 }
 
 export function removeField(id: string) {
@@ -193,11 +196,31 @@ export function removeField(id: string) {
 }
 
 /** Ta över en tomt eller gårdsplan som en ritad yta (med sina hål). */
-export function adoptLand(a: LandArea) {
+export function adoptLand(a: LandArea): Drawing {
   editor.drawings.push({ kind: 'yta', type: a.klass, points: a.points.map(p => [...p] as Pt),
                          halen: a.halen.map(h => h.map(p => [...p] as Pt)), ersatter: a.id });
-  editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - 1], pt: -1 };
+  const made = editor.drawings[editor.drawings.length - 1];
+  editor.sel = { kind: 'drawing', d: made, pt: -1 };
   editor.commit('drawings');
+  return made;
+}
+
+/** Punkterna i det valda från datan (fält, tomt, väg, vatten), en lista per del, och om de är slutna. */
+export function genParts(): { pts: Pt[]; closed: boolean }[] {
+  const s = editor.sel;
+  if (s?.kind === 'gen') return [{ pts: s.f.points, closed: s.what === 'vatten' && !(s.f as GenWater).linje }];
+  if (s?.kind === 'genland') return [{ pts: s.a.points, closed: true }];
+  if (s?.kind === 'genfield') return (editor.data?.fieldsBase || []).filter(f => f.id === s.id).map(f => ({ pts: f.poly, closed: true }));
+  return [];
+}
+
+/** Ta över det valda från datan och ge tillbaka ritningen för del nummer part (samma punkter). */
+export function adoptSelected(part: number): Drawing | null {
+  const s = editor.sel;
+  if (s?.kind === 'gen') return adoptGen(s.what, s.f);
+  if (s?.kind === 'genland') return adoptLand(s.a);
+  if (s?.kind === 'genfield') return adoptField(s.id)[part] || null;
+  return null;
 }
 
 export function removeLand(a: LandArea) {

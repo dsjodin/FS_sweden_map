@@ -48,7 +48,7 @@ DECODER = ROOT / "tools" / "i3d_gpl" / "i3d_avkoda.py"
 IMPORTER = Path(os.environ.get("I3D_IMPORTER") or ROOT / "data" / "verktyg" / "blender-i3d-importer")   # containern: /opt
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
-VERSION = 4                                      # höj när GLB-filerna ska byggas om
+VERSION = 5                                      # höj när GLB-filerna ska byggas om
 NEED = "saknas.txt"                              # spelets filer som modellerna behöver (spel_export.ps1 -Lista)
 
 
@@ -281,6 +281,43 @@ def material_tint(m, templates):
     return template_color(name, templates) if name else None
 
 
+DXGI = {71: "BC1", 72: "BC1 sRGB", 74: "BC2", 77: "BC3", 78: "BC3 sRGB", 80: "BC4", 83: "BC5", 95: "BC6H",
+        98: "BC7", 99: "BC7 sRGB", 28: "RGBA8", 29: "RGBA8 sRGB", 87: "BGRA8", 91: "BGRA8 sRGB"}
+
+
+def texture_info(src, ref):
+    """Kort text om en textur: filen som hittades, DDS-formatet, hur Pillow läser den och hur stor del
+    som är genomskinlig (alfa under 128)."""
+    for cand in (ref, re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I)):
+        try:
+            data = src.read(cand)
+        except ModelError:
+            continue
+        fmt = ""
+        if data[:4] == b"DDS ":
+            four = data[84:88]
+            fmt = DXGI.get(struct.unpack("<I", data[128:132])[0], "DX10 ?") if four == b"DX10" else four.decode("latin-1").strip("\0")
+            fmt = f"DDS {fmt or 'okomprimerad'}, "
+        try:
+            img = Image.open(io.BytesIO(data))
+            img.load()
+        except (OSError, ValueError) as e:
+            return f"{cand.rsplit('/', 1)[-1]}: {fmt}Pillow kan inte läsa den ({e})"
+        a = ""
+        if img.mode in ("RGBA", "LA"):
+            a = f", {(np.array(img.getchannel('A')) < 128).mean():.0%} genomskinligt"
+        return f"{cand.rsplit('/', 1)[-1]}: {fmt}{img.width}×{img.height}, läses som {img.mode}{a}"
+    return "saknas"
+
+
+def tree_ref(name):
+    """En trädstorlek (t.ex. 'oak_stage04') blir spelets i3d-fil, annars som den är."""
+    if re.fullmatch(r"[A-Za-z]+_stage\d+", name):
+        import fs25_objects as obj
+        return f"{obj.TREE_DIR}/{name.split('_')[0]}/{name}.i3d"
+    return name
+
+
 def describe_materials(ref):
     """Text om varje material i modellen: shader, texturer och parametrar (python modeller.py --material)."""
     src = Source(ref)
@@ -306,7 +343,9 @@ def describe_materials(ref):
                 lines.append(f"  parameter {el.get('name')} = {el.get('value')}")
             elif el.get("fileId"):
                 extra = f" ({el.get('name')})" if el.get("name") else ""
-                lines.append(f"  {el.tag}{extra}: {files.get(el.get('fileId'), el.get('fileId'))}")
+                fname = files.get(el.get("fileId"), el.get("fileId"))
+                lines.append(f"  {el.tag}{extra}: {fname}")
+                lines.append(f"      {texture_info(src, Source.join(i3d_ref, fname))}")
             else:
                 lines.append(f"  {el.tag}: {dict(el.attrib)}")
         tint = material_tint(m, templates)
@@ -341,6 +380,8 @@ class Textures:
                 self.game.add(ref)
                 self.game.add(re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I))
         else:
+            if kind == "diffuse" and img.mode in ("RGBA", "LA"):
+                img = bleed(img.convert("RGBA"))
             if max(img.size) > TEX_MAX:
                 f = TEX_MAX / max(img.size)
                 img = img.resize((max(1, int(img.width * f)), max(1, int(img.height * f))), Image.LANCZOS)
@@ -355,6 +396,28 @@ class Textures:
                 res = (buf.getvalue(), "image/jpeg", False)
         self.cache[(ref, kind)] = res
         return res
+
+
+def bleed(img, steps=16):
+    """Genomskinliga pixlar får färgen från närmaste synliga pixel (i högst steps steg), så att
+    kanterna inte blir mörka när texturen skalas ned och mipmappas. Alfan ändras inte."""
+    a = np.array(img)
+    rgb, seen = a[..., :3].astype(np.float32), a[..., 3] >= 128
+    if seen.all() or not seen.any():
+        return img
+    for _ in range(steps):
+        if seen.all():
+            break
+        acc, n = np.zeros_like(rgb), np.zeros(seen.shape, np.float32)
+        for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0)):
+            m = np.roll(seen, (dy, dx), (0, 1))
+            acc += np.roll(rgb, (dy, dx), (0, 1)) * m[..., None]
+            n += m
+        new = ~seen & (n > 0)
+        rgb[new] = acc[new] / n[new][:, None]
+        seen = seen | new
+    a[..., :3] = rgb.round().clip(0, 255).astype(np.uint8)
+    return Image.fromarray(a, "RGBA")
 
 
 # --- GLB --------------------------------------------------------------------------------------------
@@ -582,7 +645,7 @@ def main():
     if args.material:
         for r in refs:
             try:
-                print(describe_materials(r))
+                print(describe_materials(tree_ref(r)))
             except ModelError as e:
                 print(f"FEL  {r}: {e}")
         return 0

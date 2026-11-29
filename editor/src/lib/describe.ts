@@ -9,7 +9,8 @@ export function describeHit(h: Hit | null): string | null {
   if (!h) return null;
   switch (h.kind) {
     case 'handle': return `Punkt ${h.i + 1}: dra för att flytta, högerklicka för att ta bort`;
-    case 'mid': return 'Dra för att lägga till en punkt';
+    case 'mid': case 'genmid': return 'Dra för att lägga till en punkt här';
+    case 'genhandle': return `Punkt ${h.i + 1}: dra för att flytta (tar över det från datan)`;
     case 'placed': return `${h.p.name} (${h.p.mod})`;
     case 'foot': return `${h.b.type || 'Byggnad'}, ${h.b.length} × ${h.b.width} m, ${h.b.area} m²`;
     case 'drawing': {

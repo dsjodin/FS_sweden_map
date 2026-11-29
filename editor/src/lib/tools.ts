@@ -1,7 +1,7 @@
 // Verktygen. 2D-kartan och 3D-vyn skickar mushändelser hit i kartans koordinater, med det som
 // träffades (hittest.ts eller en modell i 3D). Verktygen vet inte vilken vy händelsen kom ifrån.
 import {
-  addVehicle, adoptGenTree, finishBrush, finishCurrent, lassoFill, newPlanting, newRoad, newWater, placeFree,
+  addVehicle, adoptGenTree, adoptSelected, finishBrush, finishCurrent, lassoFill, newPlanting, newRoad, newWater, placeFree,
   removeGenTree, removePoint, snapPoint,
 } from './actions';
 import { fit, inside } from './geo';
@@ -64,6 +64,15 @@ export function down(ev: PointerEv): boolean {
       drag = { move: q => { d.points![i] = round(q); },
                end: () => { if (d.kind === 'väg' && (i === 0 || i === d.points!.length - 1)) d.points![i] = snapPoint(d.points![i], d);
                             editor.commit('drawings'); } };
+      return true;
+    }
+    case 'genhandle': case 'genmid': {                           // det valda från datan: ta över och dra direkt
+      const d = adoptSelected(hit.part);
+      if (!d?.points) return true;
+      let i = hit.i;
+      if (hit.kind === 'genmid') { i = hit.i + 1; d.points.splice(i, 0, round(hit.at)); }
+      editor.sel = { kind: 'drawing', d, pt: i };
+      drag = { move: q => { d.points![i] = round(q); }, end: () => editor.commit('drawings') };
       return true;
     }
     case 'mid': {

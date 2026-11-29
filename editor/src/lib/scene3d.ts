@@ -13,13 +13,14 @@ import type { PreviewMeta, Pt, TextureInfo } from './types';
 
 const CONIFERS = /^(spruce|pinus|lodgepole)/;
 const MAX_GRID = 1025;                       // högst så många höjdpunkter per sida i terrängnätet
-const NEAR_TREES = 350;                      // m från kameran där träden ritas med spelets modeller
-const MAX_NEAR = 6000;                       // högst så många träd med riktiga modeller
+const NEAR_TREES = 200;                      // m från kameran där träden ritas med spelets modeller
+const MAX_NEAR = 1500;                       // högst så många träd med riktiga modeller
 const ZOOM_SPEED = 3;                        // cirka 15 % av avståndet per hack på hjulet (OrbitControls: 5 %)
 const MOVE_UPDATE = 80;                      // m kameran ska flytta sig innan träden närmast räknas om
 const DETAIL = 300;                          // m: sidan på rutan med spelets fulla höjdupplösning (2 m) runt kameran
-const GRASS_R = 70;                          // m: gräs ritas så här långt från kameran
-const GRASS_STEP = 0.9;                      // m mellan grästuvorna
+const GRASS_R = 60;                          // m: gräs ritas så här långt från kameran
+const GRASS_STEP = 0.6;                      // m mellan grästuvorna
+const GRASS_VIEW = 180;                      // m: gräset ritas bara när kameran är så här nära marken
 
 const SPLAT_DECL = `
   uniform sampler2D labels; uniform float labelRes; uniform float size;
@@ -65,16 +66,23 @@ const SPLAT_MAIN = `
   splatN = normalize(T * tn.x + B * tn.y + N * max(tn.z, 0.2));
 `;
 
-function grassTexture(): THREE.Texture {                     // grässtrån som genomskinlig bild, ritad på en canvas
+/** Grässtrån som genomskinlig bild, ritad på en canvas. Hela bilden har gräsets färg, även där den
+ *  är genomskinlig, så att kanterna inte blir svarta när den skalas ned (mipmappning). */
+function grassTexture(): THREE.Texture {
   const cv = document.createElement('canvas'); cv.width = 128; cv.height = 128;
   const g = cv.getContext('2d')!;
-  for (let i = 0; i < 70; i++) {
-    const x = 4 + Math.random() * 120, h = 50 + Math.random() * 75, lean = (Math.random() - 0.5) * 30;
-    const shade = 90 + Math.random() * 70;
-    g.strokeStyle = `rgb(${shade * 0.55 | 0},${shade | 0},${shade * 0.35 | 0})`; g.lineWidth = 1.5 + Math.random() * 2;
+  g.fillStyle = 'rgb(225,232,210)'; g.fillRect(0, 0, 128, 128);
+  const img = g.getImageData(0, 0, 128, 128);
+  for (let i = 3; i < img.data.length; i += 4) img.data[i] = 0;        // samma färg, helt genomskinlig
+  g.putImageData(img, 0, 0);
+  for (let i = 0; i < 90; i++) {
+    const x = 4 + Math.random() * 120, h = 40 + Math.random() * 85, lean = (Math.random() - 0.5) * 36;
+    const k = 0.8 + Math.random() * 0.25;          // ljust och neutralt: färgen kommer från markens grästextur
+    g.strokeStyle = `rgb(${(235 * k) | 0},${(242 * k) | 0},${(220 * k) | 0})`; g.lineWidth = 2 + Math.random() * 2.5;
+    g.lineCap = 'round';
     g.beginPath(); g.moveTo(x, 128); g.quadraticCurveTo(x + lean * 0.3, 128 - h * 0.6, x + lean, 128 - h); g.stroke();
   }
-  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.premultiplyAlpha = false; return t;
 }
 
 export interface Building3D { x: number; y: number; rot: number; w: number; l: number; file?: string }
@@ -118,6 +126,7 @@ export class Scene3D {
   private detailBusy = false;
   private detailMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.Material> | null = null;
   private grassAt: Pt | null = null;
+  private grassNear = false;
   private grassTex = grassTexture();
   private grassGeo: THREE.BufferGeometry | null = null;
   private grassMat: THREE.Material | null = null;
@@ -131,6 +140,9 @@ export class Scene3D {
   private buildings: Building3D[] = [];
   private vehicles: Vehicle3D[] = [];
   private overlay: Overlay3D = { lines: [], points: [] };
+  private overlayLive: Overlay3D = { lines: [], points: [] };
+  private roads: { pts: Pt[]; half: number }[] = [];
+  private grassColor: THREE.Color | null = null;
   private terrain: THREE.Mesh<THREE.PlaneGeometry, THREE.Material> | null = null;
   private hole = new THREE.Vector4(1, 0, 0, 0);
   private labels: { data: Uint8Array; res: number } | null = null;
@@ -147,11 +159,17 @@ export class Scene3D {
   private cube: THREE.Mesh | null = null;
   private ro: ResizeObserver;
   private frame = 0;
+  /** Scenen ritas bara om när något har ändrats (kameran, objekten, överlägget), inte varje bildruta. */
+  private dirty = true;
+  private lastCam = '';
+  /** Träffa byggnader, träd och maskiner med musen (bara i lägen där de går att flytta). */
+  pickModels = true;
+  invalidate() { this.dirty = true; }
 
   constructor(el: HTMLElement, cubeEl: HTMLCanvasElement, on: Handlers3D) {
     this.el = el; this.on = on;
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.1;
     this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.style.display = 'block';
@@ -168,7 +186,7 @@ export class Scene3D {
                                               { capture: true, passive: true });
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: null as unknown as THREE.MOUSE, RIGHT: THREE.MOUSE.PAN };
     const dl = this.sunLight = new THREE.DirectionalLight(0xfff4e0, 2.4);
-    dl.castShadow = true; dl.shadow.mapSize.set(4096, 4096); dl.shadow.bias = -0.0004; dl.shadow.normalBias = 0.6;
+    dl.castShadow = true; dl.shadow.mapSize.set(2048, 2048); dl.shadow.bias = -0.0004; dl.shadow.normalBias = 0.6;
     Object.assign(dl.shadow.camera, { left: -220, right: 220, top: 220, bottom: -220, near: 1, far: 2000 });
     this.scene.add(dl, dl.target, new THREE.HemisphereLight(0xcfe3ff, 0x4a4630, 1.1));
     this.camera.position.set(0, 350, 450);
@@ -187,9 +205,10 @@ export class Scene3D {
     const w = this.el.clientWidth, h = this.el.clientHeight;
     if (!w || !h) return;
     this.renderer.setSize(w, h); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+    this.dirty = true;
   }
 
-  show() { if (this.visible) return; this.visible = true; this.resize(); this.clock.getDelta(); this.loop(); }
+  show() { if (this.visible) return; this.visible = true; this.dirty = true; this.resize(); this.clock.getDelta(); this.loop(); }
   hide() { this.visible = false; cancelAnimationFrame(this.frame); }
   get ready() { return !!this.h; }
 
@@ -268,6 +287,7 @@ export class Scene3D {
     this.buildTerrain(labels);
     this.buildWater(meta.water);
     this.rebuildObjects();
+    this.dirty = true;
     this.showModelStatus();
   }
 
@@ -348,6 +368,7 @@ export class Scene3D {
       const m = 2 * this.grid.cell;     // grovnätet hålls kvar en bit in under kanterna, så att inga glipor syns
       this.hole.set(r.x0 + m, -r.y0 + m, r.x0 + side - m, -r.y0 + side - m);
       this.grassAt = null;
+      this.dirty = true;
       this.rebuildObjects();             // objekten står på det täta nätets höjder
     } catch { this.detailAt = null; } finally { this.detailBusy = false; }
   }
@@ -359,10 +380,49 @@ export class Scene3D {
     return c < 0 || r < 0 || c >= L.res || r >= L.res ? -1 : L.data[r * L.res + c];
   }
 
-  /** Grästuvor på gräsytorna (marklager 0) närmast kameran. */
+  /** Grästuvor på gräsytorna (marklager 0) närmast kameran. Tre korsade plan per tuva, lutade och
+   *  vridna slumpvis så att de syns även uppifrån, färgade som marklagrets gräs och glesare mot kanten. */
+  /** Medelfärgen i spelets grästextur (marklagret grass01), eller översiktskartans färg. */
+  private grassBase(): THREE.Color {
+    if (this.grassColor) return this.grassColor;
+    const info = this.texInfo, i = info ? info.layers.indexOf('grass01') : -1, img = i >= 0 ? this.tex?.[i]?.image : null;
+    let rgb = (info?.colors?.grass01 || [126, 146, 84]) as number[];
+    if (img && (img as HTMLImageElement).width) {
+      const cv = document.createElement('canvas'); cv.width = cv.height = 8;
+      const g = cv.getContext('2d')!; g.drawImage(img as CanvasImageSource, 0, 0, 8, 8);
+      const d = g.getImageData(0, 0, 8, 8).data; rgb = [0, 0, 0];
+      for (let k = 0; k < d.length; k += 4) { rgb[0] += d[k]; rgb[1] += d[k + 1]; rgb[2] += d[k + 2]; }
+      rgb = rgb.map(v => v / 64);
+    }
+    return (this.grassColor = new THREE.Color(...(rgb.map(c => c / 255) as [number, number, number])).convertSRGBToLinear());
+  }
+
+  /** Vägsträckorna nära (cx, cy) i ett rutnät, och ett test för om en punkt ligger på en väg. */
+  private onRoad(cx: number, cy: number, r: number): (x: number, y: number) => boolean {
+    const CELL = 10, grid = new Map<string, [number, number, number, number, number][]>();
+    for (const rd of this.roads) for (let i = 0; i < rd.pts.length - 1; i++) {
+      const [x0, y0] = rd.pts[i], [x1, y1] = rd.pts[i + 1], m = rd.half;
+      if (Math.max(x0, x1) < cx - r - m || Math.min(x0, x1) > cx + r + m || Math.max(y0, y1) < cy - r - m || Math.min(y0, y1) > cy + r + m) continue;
+      for (let a = Math.floor((Math.min(x0, x1) - m) / CELL); a <= Math.floor((Math.max(x0, x1) + m) / CELL); a++)
+        for (let b = Math.floor((Math.min(y0, y1) - m) / CELL); b <= Math.floor((Math.max(y0, y1) + m) / CELL); b++) {
+          const k = a + ',' + b; (grid.get(k) || grid.set(k, []).get(k)!).push([x0, y0, x1, y1, m]);
+        }
+    }
+    return (x, y) => {
+      for (const [x0, y0, x1, y1, m] of grid.get(Math.floor(x / CELL) + ',' + Math.floor(y / CELL)) || []) {
+        const dx = x1 - x0, dy = y1 - y0, L = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, ((x - x0) * dx + (y - y0) * dy) / L));
+        if (Math.hypot(x - x0 - u * dx, y - y0 - u * dy) < m) return true;
+      }
+      return false;
+    };
+  }
+
   private updateGrass() {
     const t = this.controls.target, cx = t.x, cy = -t.z, g = this.group('grass');
     this.grassAt = [cx, cy];
+    if (this.camera.position.distanceTo(t) > GRASS_VIEW) return;          // högt uppifrån syns gräset inte
+    const roadLayers = new Set(['gravel01', 'asphalt01'].map(n => this.texInfo?.layers.indexOf(n) ?? -1));
+    const road = this.onRoad(cx, cy, GRASS_R);
     const pts: [number, number, number][] = [];
     let seed = 1;
     const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -370,29 +430,43 @@ export class Scene3D {
       for (let x = Math.floor((cx - GRASS_R) / GRASS_STEP) * GRASS_STEP; x < cx + GRASS_R; x += GRASS_STEP) {
         seed = (Math.abs(Math.round(x * 73856093) ^ Math.round(y * 19349663)) % 2147483646) + 1;   // samma tuvor varje gång
         const px = x + (rnd() - 0.5) * GRASS_STEP, py = y + (rnd() - 0.5) * GRASS_STEP;
-        if ((px - cx) ** 2 + (py - cy) ** 2 > GRASS_R ** 2 || this.labelAt(px, py) !== 0) continue;
+        const d = Math.hypot(px - cx, py - cy) / GRASS_R;
+        if (d > 1 || rnd() < d * d * d) continue;                             // glesare mot kanten
+        const lab = this.labelAt(px, py);
+        // Gräsmark, eller vägens pixlar utanför vägens verkliga kant (marklagret har en pixel per meter).
+        if ((lab !== 0 && !roadLayers.has(lab)) || road(px, py)) continue;
         pts.push([px, py, rnd()]);
       }
     if (!pts.length) return;
     if (!this.grassGeo) {
-      const a = new THREE.PlaneGeometry(1.1, 0.55).translate(0, 0.27, 0), b = a.clone().rotateY(Math.PI / 2);
-      const pos = [...a.attributes.position.array, ...b.attributes.position.array];
-      const uv = [...a.attributes.uv.array, ...b.attributes.uv.array];
-      const idx = [...a.index!.array, ...[...b.index!.array].map(i => i + 4)];
+      const blade = () => new THREE.PlaneGeometry(0.7, 0.38).translate(0, 0.19, 0);
+      const planes = [0, 1, 2].map(i => blade().rotateY((i * Math.PI) / 3));
+      const pos = planes.flatMap(p => [...p.attributes.position.array]);
+      const uv = planes.flatMap(p => [...p.attributes.uv.array]);
+      const idx = planes.flatMap((p, i) => [...p.index!.array].map(k => k + i * 4));
       this.grassGeo = new THREE.BufferGeometry();
       this.grassGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      this.grassGeo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+      this.grassGeo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));   // uppåt: ljust som marken
       this.grassGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
       this.grassGeo.setIndex(idx); this.grassGeo.userData.keep = true;
-      this.grassMat = new THREE.MeshStandardMaterial({ map: this.grassTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1 });
+      this.grassMat = new THREE.MeshStandardMaterial({ map: this.grassTex, alphaTest: 0.35, alphaToCoverage: true,
+                                                       side: THREE.DoubleSide, roughness: 1 });
+      // Båda sidorna av strået belyses som marken (normalen uppåt), annars blir baksidorna svarta.
+      this.grassMat.onBeforeCompile = sh => {
+        sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
+          THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''));
+      };
     }
+    const base = this.grassBase();
     const im = new THREE.InstancedMesh(this.grassGeo, this.grassMat!, pts.length);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
-    const col = new THREE.Color();
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), s = new THREE.Vector3();
+    const col = new THREE.Color(), hsl = { h: 0, s: 0, l: 0 };
+    base.getHSL(hsl);
     pts.forEach(([x, y, r], i) => {
-      const k = 0.7 + r * 0.6;
-      im.setMatrixAt(i, m.compose(p.set(x, this.heightAt(x, y) - 0.03, -y), q.setFromAxisAngle(up, r * 6.28), s.set(k, k, k)));
-      im.setColorAt(i, col.setHSL(0.22 + r * 0.06, 0.45, 0.45 + r * 0.15));
+      const d = Math.hypot(x - cx, y - cy) / GRASS_R, k = (0.7 + r * 0.6) * (1 - 0.8 * d * d);   // mindre mot kanten
+      e.set((r - 0.5) * 0.5, r * 6.28, ((r * 7.3) % 1 - 0.5) * 0.5);            // lutar upp till ±14°
+      im.setMatrixAt(i, m.compose(p.set(x, this.heightAt(x, y) - 0.02, -y), q.setFromEuler(e), s.set(k, k * (0.8 + r * 0.5), k)));
+      im.setColorAt(i, col.setHSL(hsl.h + (r - 0.5) * 0.03, Math.min(1, hsl.s * 1.05), Math.min(1, hsl.l * (0.95 + r * 0.35))));
     });
     im.receiveShadow = true;
     g.add(im);
@@ -407,6 +481,7 @@ export class Scene3D {
     }
     const g = this.groups[name] = new THREE.Group();
     this.scene.add(g);
+    this.dirty = true;
     return g;
   }
 
@@ -425,11 +500,17 @@ export class Scene3D {
   // --- Objekten -----------------------------------------------------------------------------------
   setTrees(list: Tree3D[]) { this.treeList = list; if (this.h) { this.treeCenter = null; this.updateTrees(); } }
   setBuildings(list: Building3D[]) { this.buildings = list; if (this.h) this.buildBuildings(); }
+  /** Vägarnas mittlinjer och halva bredd (m): gräset slutar vid vägens verkliga kant, inte i trappsteg. */
+  setRoads(list: { pts: Pt[]; half: number }[]) { this.roads = list; this.grassAt = null; }
   setVehicles(list: Vehicle3D[]) { this.vehicles = list; if (this.h) this.buildVehicles(); }
-  setOverlay(o: Overlay3D) { this.overlay = o; if (this.h) this.buildOverlay(); }
+  /** Överlägget i två delar: konturerna (live = false) byggs om sällan, det som dras i (live = true) ofta. */
+  setOverlay(o: Overlay3D, live = false) {
+    if (live) this.overlayLive = o; else this.overlay = o;
+    if (this.h) this.buildOverlay(live);
+  }
   private rebuildObjects() {
     if (!this.h) return;
-    this.treeCenter = null; this.updateTrees(); this.buildBuildings(); this.buildVehicles(); this.buildOverlay();
+    this.treeCenter = null; this.updateTrees(); this.buildBuildings(); this.buildVehicles(); this.buildOverlay(false); this.buildOverlay(true);
   }
 
   /** Startgårdens maskiner som lådor med rätt mått (spelets fordon visas inte). */
@@ -460,6 +541,7 @@ export class Scene3D {
         if (!mesh.isMesh) return;
         const geo = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
         geo.userData.keep = true;
+        for (const m of [mesh.material].flat()) if (m.alphaTest > 0) m.alphaToCoverage = true;   // löv: mjuka kanter
         parts.push({ geometry: geo, material: mesh.material });
       });
       this.modelInfo.ok++;
@@ -475,6 +557,7 @@ export class Scene3D {
       im.castShadow = im.receiveShadow = true;
       group.add(im);
     }
+    this.dirty = true;
   }
 
   /** Enkla former: långt bort, eller när modellen saknas. */
@@ -492,8 +575,7 @@ export class Scene3D {
         crown.setMatrixAt(i, m.compose(p.set(x, gy + h * crownAt, -y), q, s.set(h, h, h)));
         trunk.setMatrixAt(i, m.compose(p.set(x, gy, -y), q, s.set(h * 0.3, h, h * 0.3)));   // stammen 0,2–0,4 m tjock
       });
-      crown.castShadow = trunk.castShadow = true;
-      g.add(crown, trunk);
+      g.add(crown, trunk);                              // långt bort: inga skuggor (dyrt och syns inte)
     };
     add(con, new THREE.ConeGeometry(0.17, 0.82, 7).translate(0, 0.41, 0), 0x234d2a, 0.18);
     add(broad, new THREE.IcosahedronGeometry(0.26, 1).scale(1, 0.9, 1), 0x4f7f34, 0.62);
@@ -556,14 +638,15 @@ export class Scene3D {
         this.instanced(parts, idx.map(i => place(list[i])), g);
         idx.forEach(i => { walls.setMatrixAt(i, zero); roofs.setMatrixAt(i, zero); });
         walls.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = true;
+        this.dirty = true;
         this.showModelStatus();
       });
     }
   }
 
   /** Det som ritas och väljs i editorn, draperat på marken. */
-  private buildOverlay() {
-    const o = this.overlay, g = this.group('overlay');
+  private buildOverlay(live: boolean) {
+    const o = live ? this.overlayLive : this.overlay, g = this.group(live ? 'overlayLive' : 'overlay');
     const lift = 0.35, drape = (pts: Pt[], closed?: boolean) => {
       const out: THREE.Vector3[] = [];
       const all = closed && pts.length > 2 ? [...pts, pts[0]] : pts;
@@ -625,7 +708,7 @@ export class Scene3D {
       return (8 * 2 * d * Math.tan((this.camera.fov * Math.PI) / 360)) / Math.max(1, dom.clientHeight);
     };
     const ev = (e: PointerEvent | MouseEvent, objects: boolean): Pointer3D | null => {
-      const r = aim(e.clientX, e.clientY).ray, at = objects ? objectAt(e) : null;
+      const r = aim(e.clientX, e.clientY).ray, at = objects && this.pickModels ? objectAt(e) : null;
       // En dragning följer ett vågrätt plan i höjd med det man tog tag i, så att den inte hoppar
       // mellan marken bakom en modell och marken under den.
       const y0 = at ? this.heightAt(at[0], at[1]) : plane;
@@ -820,13 +903,20 @@ export class Scene3D {
     if (!this.visible) return;
     this.frame = requestAnimationFrame(() => this.loop());
     this.controls.update();
+    const c = this.camera.position, tt = this.controls.target;
+    const cam = `${c.x.toFixed(3)},${c.y.toFixed(3)},${c.z.toFixed(3)},${tt.x.toFixed(3)},${tt.y.toFixed(3)},${tt.z.toFixed(3)}`;
+    if (cam !== this.lastCam) { this.lastCam = cam; this.dirty = true; }
     const p = this.camera.position, ground = this.heightAt(p.x, -p.z) + 1.8;
     if (p.y < ground) p.y = ground;     // aldrig under marken
     const t = this.controls.target, sl = this.sunLight;
     sl.target.position.copy(t); sl.position.copy(t).addScaledVector(this.sun, 800);    // skuggorna följer kameran
     if (this.h && (!this.detailAt || Math.hypot(t.x - this.detailAt[0], -t.z - this.detailAt[1]) > DETAIL / 4)) this.updateDetail();
+    const near = this.camera.position.distanceTo(t) <= GRASS_VIEW;
+    if (near !== this.grassNear) { this.grassNear = near; this.grassAt = null; }
     if (this.h && this.detail && (!this.grassAt || Math.hypot(t.x - this.grassAt[0], -t.z - this.grassAt[1]) > GRASS_R / 3)) this.updateGrass();
     if (this.h && (!this.treeCenter || Math.hypot(t.x - this.treeCenter[0], -t.z - this.treeCenter[1]) > MOVE_UPDATE)) this.updateTrees();
+    if (!this.dirty) return;
+    this.dirty = false;
     this.renderer.render(this.scene, this.camera);
     this.renderCube();
   }

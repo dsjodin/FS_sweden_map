@@ -64,11 +64,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(await p.isVisible('text=Tomt från datan'), 'Tomt: tomten från datan väljs');
   await p.click('text=Ta över och ändra');
   ok(await until(s => D(s).some(d => d.ersatter === 'tomt1' && d.type === 'tomt')), 'Tomt: övertagen');
+  await E(() => window.byggeditor.setView([-250, 0], 2));
+  await click([-250, 0]);                                                   // ett annat fält: dra hörnet direkt
+  await drag([-300, -30], [-310, -40]);
+  ok(await until(s => D(s).some(d => d.ersatter === 'skifte:b' && d.points.some(q => Math.abs(q[0] + 310) < 1.5 && Math.abs(q[1] + 40) < 1.5))),
+     'Fält: hörnet dras direkt, utan att ta över först');
+  await drag([-200, 10], [-190, 10]);                                       // var som helst på en kant: en ny punkt
+  ok(await until(s => D(s).find(d => d.ersatter === 'skifte:b')?.points.length === 5), 'Fält: ny punkt var som helst på kanten');
+  await E(() => window.byggeditor.setView([20, 20], 1));
   const k = p.locator('aside >> text=Gräs mellan väg och åker').locator('..').locator('input');
   await k.fill('5'); await k.press('Enter');
   ok(await until(s => s['/api/kanter']?.vagkant === 5), 'Kanter: sparas');
   await shot('2d-falt');
-  await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z'); await p.keyboard.press('Control+z');
+  for (let i = 0; i < 15 && await E(() => { const e = window.byggeditor.editor; return e.drawings.length > 1 || e.kanter.vagkant !== 0; }); i++)
+    await p.keyboard.press('Control+z');                                     // ändringar inom en sekund kan vara ett steg
   ok(await until(s => D(s).length === 1 && s['/api/kanter'].vagkant === 0), 'Fält, tomt och kanter: ångra');
 
   // --- Vägar: rita en väg, ändra bredden i egenskapspanelen, dra en punkt
@@ -113,10 +122,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await shot('3d');
   await drag([30, 5], [40, 15]);
   ok(await until(s => Math.abs(P(s)[0].x - 40) < 2.5 && Math.abs(P(s)[0].y - 15) < 2.5), '3D: byggnaden går att dra');
+  const ytor = D(await saved()).filter(d => d.kind === 'yta').length;
   await p.keyboard.press('2'); await p.keyboard.press('a');
   for (const q of [[60, -20], [90, -20], [90, 10]]) await click(q);
   await p.keyboard.press('Enter');
-  ok(await until(s => D(s).filter(d => d.kind === 'yta').length === 2), '3D: en yta ritas med klick');
+  ok(await until(s => D(s).filter(d => d.kind === 'yta').length === ytor + 1), '3D: en yta ritas med klick');
   await p.keyboard.press('3'); await click([60, 160]); await p.waitForTimeout(300);
   ok(await p.isVisible('text=Vald väg'), '3D: vägen väljs med klick');
   await drag([90, 120], [100, 110]);

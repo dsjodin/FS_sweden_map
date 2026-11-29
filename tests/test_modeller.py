@@ -151,6 +151,14 @@ def main(out=None):
     assert [0.05, 0.01, 0.003] in cols, cols                    # mall via parentTemplate
     text = modeller.describe_materials("$moddir$FS25_TestLada/modell/farger.i3d")
     assert "parameter colorScale = 0.5 0.1 0.05 1" in text and "färg i 3D-vyn: textur × [0.5, 0.1, 0.05]" in text, text
+    lada = modeller.describe_materials("$moddir$FS25_TestLada/modell/lada.i3d")   # texturernas format
+    assert "lov_diffuse.png: 64×64, läses som RGBA, 31% genomskinligt" in lada, lada
+    assert "vagg_diffuse.dds: DDS" in lada and "1024×1024" in lada, lada
+    assert modeller.tree_ref("oak_stage04") == "$data/maps/trees/oak/oak_stage04.i3d"
+    edge = Image.new("RGBA", (8, 8), (0, 0, 0, 0))              # genomskinligt får grannens färg, alfan kvar
+    edge.paste((40, 120, 30, 255), (0, 0, 4, 8))
+    b = np.array(modeller.bleed(edge))
+    assert tuple(b[3, 6]) == (40, 120, 30, 0), b[3, 6]
     again = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")     # ur cachen
     assert again["fil"] == rep["fil"]
     bad = modeller.ensure("$moddir$FS25_Saknas/a.xml")

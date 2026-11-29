@@ -3,11 +3,12 @@
   // editorns tillstånd, och dess mushändelser går till samma verktyg som 2D-kartan (tools.ts).
   import House from '@lucide/svelte/icons/house';
   import { onMount } from 'svelte';
-  import { isArea, isNet, isWaterLine, openFields, openLand } from '../lib/actions';
+  import { isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
+  import { plain } from '../lib/plain.svelte';
   import { api } from '../lib/api';
   import { describeHit } from '../lib/describe';
   import { corners, curve, farmCorners, inside } from '../lib/geo';
-  import { allTrees, hitTest } from '../lib/hittest';
+  import { allTrees, handles, hitTest } from '../lib/hittest';
   import { Scene3D, type Line3D, type Pointer3D } from '../lib/scene3d';
   import { editor } from '../lib/state.svelte';
   import * as tools from '../lib/tools';
@@ -26,7 +27,8 @@
 
   const SEL = 0xffd400, EDIT = 0x1d6fd6;
 
-  const hitOf = (x: Pointer3D) => (x.at && hitTest(x.at, Math.max(2, x.tol))) || hitTest(x.p, x.tol);
+  // Handtagen (punkterna i det valda) går först, sedan en modell under muspekaren, sedan marken.
+  const hitOf = (x: Pointer3D) => handles(x.p, x.tol) || (x.at && hitTest(x.at, Math.max(2, x.tol))) || hitTest(x.p, x.tol);
   const pev = (x: Pointer3D, button = 0): tools.PointerEv =>
     ({ p: x.p, hit: hitOf(x), shift: x.e.shiftKey, alt: x.e.altKey, button });
 
@@ -64,8 +66,9 @@
     const d = editor.data!;
     return allVehicles(d, editor.VE).map(v => { const p = pose(v, editor.VE), i = vehInfo(d, v.file); return { x: p.x, y: p.y, rot: p.rot, w: i.w, l: i.l }; });
   }
-  function overlay() {
-    const lines: Line3D[] = [], points: { p: Pt; color: number }[] = [], d0 = editor.data!;
+  /** Det som dras i och ritas just nu: ändras vid varje musrörelse, så det är litet. */
+  function overlayLive() {
+    const lines: Line3D[] = [], points: { p: Pt; color: number }[] = [];
     const c = editor.current, st = editor.stroke, sel = editor.sel, m = editor.mode;
     if (c?.points?.length) {
       lines.push({ pts: c.kind === 'yta' || c.kind === 'plantering' ? c.points : curve(c.points, c.kurva), color: EDIT, closed: isArea(c) });
@@ -83,9 +86,32 @@
         }
       }
     }
-    if (sel?.kind === 'gen') lines.push({ pts: sel.f.points, color: SEL, closed: sel.what === 'vatten' && !('linje' in sel.f && sel.f.linje) });
+    for (const ln of genOutline()) { lines.push({ pts: ln.pts, color: SEL, closed: ln.closed }); ln.pts.forEach(p => points.push({ p, color: 0xffffff })); }
     if (sel?.kind === 'placed') lines.push({ pts: corners(sel.p), color: SEL, closed: true });
     if (sel?.kind === 'foot') lines.push({ pts: sel.b.poly, color: SEL, closed: true });
+    if (sel?.kind === 'vehicle') {
+      for (const v of allVehicles(editor.data!, editor.VE)) if (v.id === sel.id) {
+        const p = pose(v, editor.VE), i = vehInfo(editor.data!, v.file);
+        lines.push({ pts: corners({ x: p.x, y: p.y, w: i.w + 0.6, l: i.l + 0.6, rot: p.rot }), color: SEL, closed: true });
+      }
+    }
+    return { lines, points };
+  }
+
+  /** Det valda från datan (fält, tomt, väg, vatten) med sina punkter. */
+  function genOutline(): { pts: Pt[]; closed: boolean }[] {
+    const sel = editor.sel;
+    if (sel?.kind === 'gen') return [{ pts: sel.f.points, closed: sel.what === 'vatten' && !('linje' in sel.f && sel.f.linje) }];
+    if (sel?.kind === 'genland') return [{ pts: sel.a.points, closed: true }];
+    if (sel?.kind === 'genfield') return (editor.data?.fieldsBase || []).filter(f => f.id === sel.id).map(f => ({ pts: f.poly, closed: true }));
+    return [];
+  }
+
+  /** Lägets konturer (byggnader, ytor, fält, tomter, gården): byggs om bara när de ändras. Det valda
+   *  hoppas över (det ritas i overlayLive), så att en dragning inte bygger om allt. */
+  function overlay() {
+    const lines: Line3D[] = [], d0 = editor.data!, sel = editor.sel, m = editor.mode;
+    const selD = sel?.kind === 'drawing' ? sel.d : null;
     if (m === 'bygg') {
       const done = new Set(editor.placed.map(p => p.ref));
       for (const b of d0.buildings) {
@@ -94,12 +120,12 @@
       }
     }
     if (m === 'mala') {
-      for (const d of editor.drawings) if (d.kind === 'yta' && d.points && !(sel?.kind === 'drawing' && sel.d === d))
+      for (const d of editor.drawings) if (d.kind === 'yta' && d !== selD && d.type !== 'inga träd' && d.points)
         lines.push({ pts: d.points, color: 0xffffff, closed: true });
-      for (const f of openFields()) lines.push({ pts: f.poly, color: sel?.kind === 'genfield' && sel.id === f.id ? SEL : 0xd9822b, closed: true });
-      for (const a of openLand()) lines.push({ pts: a.points, color: sel?.kind === 'genland' && sel.a.id === a.id ? SEL : 0xa5d66f, closed: true });
+      for (const f of openFields()) if (!(sel?.kind === 'genfield' && sel.id === f.id)) lines.push({ pts: f.poly, color: 0xd9822b, closed: true });
+      for (const a of openLand()) if (!(sel?.kind === 'genland' && sel.a.id === a.id)) lines.push({ pts: a.points, color: 0xa5d66f, closed: true });
     }
-    if (m === 'vag') for (const d of editor.drawings) if (isNet(d) && d.points && !(sel?.kind === 'drawing' && sel.d === d))
+    if (m === 'vag') for (const d of editor.drawings) if (isNet(d) && d !== selD && d.points)
       lines.push({ pts: isWaterLine(d) || d.kind === 'väg' ? curve(d.points, d.kurva) : d.points, color: d.kind === 'väg' ? 0xffffff : 0x3b8fd9, closed: isArea(d) });
     if (m === 'start') {
       const s0 = editor.start;
@@ -107,13 +133,7 @@
       const own = s0.falt.length > 0;
       for (const f of d0.fields) lines.push({ pts: f.poly, color: (own ? s0.falt.some(p => inside(p, f.poly)) : f.start) ? 0xe53935 : 0xffb347, closed: true });
     }
-    if (sel?.kind === 'vehicle') {
-      for (const v of allVehicles(d0, editor.VE)) if (v.id === sel.id) {
-        const p = pose(v, editor.VE), i = vehInfo(d0, v.file);
-        lines.push({ pts: corners({ x: p.x, y: p.y, w: i.w + 0.6, l: i.l + 0.6, rot: p.rot }), color: SEL, closed: true });
-      }
-    }
-    return { lines, points };
+    return { lines, points: [] };
   }
 
   // Varje del byggs om högst en gång per bildruta.
@@ -130,19 +150,43 @@
     if (pending.has('t')) s.setTrees(allTrees());
     if (pending.has('v')) s.setVehicles(vehicles());
     if (pending.has('o')) s.setOverlay(overlay());
+    if (pending.has('l')) s.setOverlay(overlayLive(), true);
     pending.clear();
   }
-  const scheduleAll = () => ['b', 't', 'v', 'o'].forEach(schedule);
+  const scheduleAll = () => ['b', 't', 'v', 'o', 'l'].forEach(schedule);
   function pushAll() { scheduleAll(); }
 
-  $effect(() => { JSON.stringify(editor.placed); if (ready && visible) schedule('b'); });
-  $effect(() => { JSON.stringify(editor.drawings); editor.data?.genTrees; if (ready && visible) schedule('t'); });
-  $effect(() => { JSON.stringify(editor.VE); if (ready && visible) schedule('v'); });
+  // Varje del byggs om bara när det den visar har ändrats: att dra i ett fälts hörn ska inte bygga om träden.
+  const TREES = new Set(['träd', 'trädrad', 'plantering']);
+  $effect(() => { if (ready && visible) { JSON.stringify(editor.placed); schedule('b'); } });
   $effect(() => {
-    JSON.stringify([editor.current, editor.stroke, editor.mode, editor.tool, editor.start, editor.opts.hideSmall, editor.opts.onlyOpen]);
-    void editor.sel; if (editor.sel?.kind === 'drawing') JSON.stringify(editor.sel.d), editor.sel.pt;
-    if (ready && visible) schedule('o');
+    if (!ready || !visible) return;
+    JSON.stringify(editor.drawings.filter(d => TREES.has(d.kind) || (d.kind === 'yta' && d.type === 'inga träd')));
+    void editor.data?.genTrees; schedule('t');
   });
+  $effect(() => { if (ready && visible) { JSON.stringify(editor.VE); schedule('v'); } });
+  // Vägarnas kanter till gräset: datans vägar (utom övertagna) och de ritade, med grusvägren.
+  $effect(() => {
+    if (!ready || !visible || !s) return;
+    const d = editor.data!, gone = replacedIds();
+    const list = d.roads.filter(f => !gone.has(f.id) && f.points.length >= 2)
+      .map(f => ({ pts: f.points, half: (d.roadStyle[f.klass] || ['', 4])[1] / 2 }));
+    for (const r of editor.drawings) if (r.kind === 'väg' && r.points && r.points.length >= 2)
+      list.push({ pts: plain(curve(r.points, r.kurva)), half: (r.width || 4) / 2 + (r.vagren?.typ === 'grus' ? r.vagren.bredd : 0) });
+    s.setRoads(list);
+  });
+  // Konturerna: läser inte punkterna i det valda, så en dragning bygger inte om dem.
+  $effect(() => {
+    if (!ready || !visible) return;
+    overlay();                                         // läser det överlägget beror på
+    schedule('o');
+  });
+  $effect(() => {
+    if (!ready || !visible) return;
+    JSON.stringify(overlayLive());
+    schedule('l');
+  });
+  $effect(() => { if (s) s.pickModels = editor.mode === 'bygg' || editor.mode === 'trad' || editor.mode === 'fordon'; });
 
   $effect(() => {
     if (!mounted || !s) return;

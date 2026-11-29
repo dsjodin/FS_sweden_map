@@ -4,12 +4,13 @@
   import L from 'leaflet';
   import 'leaflet/dist/leaflet.css';
   import { onMount } from 'svelte';
-  import { isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
+  import { genParts, isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
   import { CONIFERS, corners, curve, farmCorners, inside, offsetLine, treeRadius, treesOf } from '../lib/geo';
   import { describeHit } from '../lib/describe';
   import { AREA, EDIT, FIELD, LAND, PROP, ROAD, SEL, VERGE, WATER } from '../lib/legend';
   import { hitTest } from '../lib/hittest';
   import { claude } from '../lib/claude.svelte';
+  import { noTreeTest } from '../lib/plain.svelte';
   import { editor } from '../lib/state.svelte';
   import * as tools from '../lib/tools';
   import type { Pt } from '../lib/types';
@@ -26,6 +27,9 @@
   const px = (m: number) => Math.max(2, m * ppm());
   const groups: Record<string, L.LayerGroup> = {};
   const group = (name: string) => (groups[name] ||= L.layerGroup().addTo(map));
+  // Varje lager har en egen canvas: när ett handtag flyttas ritas bara det lagret om, inte tiotusentals träd.
+  const renderers: Record<string, L.Canvas> = {};
+  const rend = (name: string) => (renderers[name] ||= L.canvas({ padding: 0.5 }));
   let ready = $state(false);
 
   export function center(): Pt { return map ? xy(map.getCenter()) : [0, 0]; }
@@ -115,7 +119,7 @@
   // --- Verkliga byggnader och placerade byggnader ----------------------------------------------
   $effect(() => {
     if (!ready) return;
-    const g = group('foot'); g.clearLayers();
+    const g = group('foot'), canvas = rend('foot'); g.clearLayers();
     if (!ui.layers.foot) return;
     const done = new Set(editor.placed.map(p => p.ref)), sel = editor.sel, bygg = editor.mode === 'bygg';
     for (const b of editor.data!.buildings) {
@@ -127,7 +131,7 @@
   });
   $effect(() => {
     if (!ready) return;
-    const g = group('placed'); g.clearLayers();
+    const g = group('placed'), canvas = rend('placed'); g.clearLayers();
     if (!ui.layers.placed) return;
     const sel = editor.sel;
     for (const p of editor.placed) {
@@ -144,21 +148,24 @@
   // --- Ritade ytor ------------------------------------------------------------------------------
   $effect(() => {
     if (!ready) return;
-    const g = group('areas'); g.clearLayers();
+    const g = group('areas'), canvas = rend('areas'); g.clearLayers();
     if (!ui.layers.areas) return;
-    const sel = editor.sel, mala = editor.mode === 'mala';
-    for (const d of editor.drawings) {
-      if (d.kind !== 'yta' || !d.points || d.points.length < 3) continue;
+    // En effekt per yta: när ett hörn dras ritas bara den ytan om.
+    for (const d of editor.drawings.filter(x => x.kind === 'yta')) $effect(() => {
+      if (!d.points || d.points.length < 3) return;
+      const sel = editor.sel, mala = editor.mode === 'mala';
       const isSel = sel?.kind === 'drawing' && sel.d === d, c = AREA[d.type || ''] || '#fff';
-      L.polygon([d.points.map(ll), ...(d.halen || []).map(h => h.map(ll))], { renderer: canvas, interactive: false, color: isSel ? SEL : c, weight: isSel ? 3 : 2,
-        dashArray: d.type === 'sudda vägar' || d.type === 'inga träd' ? '6 4' : undefined, fillColor: c, fillOpacity: mala ? 0.35 : 0.2 }).addTo(g);
-    }
+      const layer = L.polygon([d.points.map(ll), ...(d.halen || []).map(h => h.map(ll))], { renderer: canvas, interactive: false,
+        color: isSel ? SEL : c, weight: isSel ? 3 : 2, dashArray: d.type === 'sudda vägar' || d.type === 'inga träd' ? '6 4' : undefined,
+        fillColor: c, fillOpacity: mala ? 0.35 : 0.2 }).addTo(g);
+      return () => { g.removeLayer(layer); };
+    });
   });
 
   // --- Fält och markytor från bygget (kan tas över i Mark-läget) ----------------------------------
   $effect(() => {
     if (!ready) return;
-    const g = group('land'); g.clearLayers();
+    const g = group('land'), canvas = rend('land'); g.clearLayers();
     if (!ui.layers.land) return;
     const sel = editor.sel, on = editor.mode === 'mala';
     void editor.drawings.length;
@@ -177,7 +184,7 @@
   // --- Vägar och vatten -------------------------------------------------------------------------
   $effect(() => {
     if (!ready) return;
-    const g = group('net'); g.clearLayers();
+    const g = group('net'), canvas = rend('net'); g.clearLayers();
     if (!ui.layers.net) return;
     const d0 = editor.data!, zoom = ui.zoom, gone = replacedIds(), sel = editor.sel, on = editor.mode === 'vag';
     void zoom;
@@ -194,41 +201,50 @@
       L.polyline(f.points.map(ll), { renderer: canvas, interactive: false, weight: px(width) + (isSel ? 3 : 0), opacity: on ? 0.85 : 0.5,
         color: isSel ? SEL : layer === 'asphalt01' ? '#5b6168' : '#d9c48f' }).addTo(g);
     }
-    for (const d of editor.drawings) {
-      if (!isNet(d) || !d.points || d.points.length < (isArea(d) ? 3 : 2)) continue;
+  });
+  // Ritade vägar och vatten: en effekt per ritning, så att bara den som ändras ritas om.
+  $effect(() => {
+    if (!ready) return;
+    const g = group('netDrawn'), canvas = rend('netDrawn'); g.clearLayers();
+    if (!ui.layers.net) return;
+    for (const d of editor.drawings.filter(isNet)) $effect(() => {
+      if (!d.points || d.points.length < (isArea(d) ? 3 : 2)) return;
+      void ui.zoom;
+      const sel = editor.sel, mine = L.layerGroup().addTo(g);
       const isSel = sel?.kind === 'drawing' && sel.d === d, pts = curve(d.points, d.kurva), lls = pts.map(ll);
       if (d.kind === 'väg') {
         const w = d.width || 4, v = d.vagren?.bredd || 0;
-        if (isSel) L.polyline(lls, { renderer: canvas, interactive: false, color: SEL, weight: px(w + 2 * v) + 8, opacity: 0.9 }).addTo(g);
+        if (isSel) L.polyline(lls, { renderer: canvas, interactive: false, color: SEL, weight: px(w + 2 * v) + 8, opacity: 0.9 }).addTo(mine);
         if (d.dike) for (const side of [1, -1])
           L.polyline(offsetLine(pts, side * (w / 2 + v + d.dike.bredd / 2)).map(ll), { renderer: canvas, interactive: false, color: WATER,
-            weight: Math.max(1, d.dike.bredd * ppm()), opacity: 0.45, dashArray: '6 4' }).addTo(g);
-        if (v > 0) L.polyline(lls, { renderer: canvas, interactive: false, color: VERGE[d.vagren!.typ] || VERGE.grus, weight: px(w + 2 * v) }).addTo(g);
-        L.polyline(lls, { renderer: canvas, interactive: false, color: ROAD[d.type || ''] || '#999', weight: px(w) }).addTo(g);
+            weight: Math.max(1, d.dike.bredd * ppm()), opacity: 0.45, dashArray: '6 4' }).addTo(mine);
+        if (v > 0) L.polyline(lls, { renderer: canvas, interactive: false, color: VERGE[d.vagren!.typ] || VERGE.grus, weight: px(w + 2 * v) }).addTo(mine);
+        L.polyline(lls, { renderer: canvas, interactive: false, color: ROAD[d.type || ''] || '#999', weight: px(w) }).addTo(mine);
       } else if (isWaterLine(d)) {
-        if (isSel) L.polyline(lls, { renderer: canvas, interactive: false, color: SEL, weight: px(d.bredd || 2.4) + 8 }).addTo(g);
-        L.polyline(lls, { renderer: canvas, interactive: false, color: WATER, weight: px(d.bredd || 2.4), opacity: 0.9 }).addTo(g);
+        if (isSel) L.polyline(lls, { renderer: canvas, interactive: false, color: SEL, weight: px(d.bredd || 2.4) + 8 }).addTo(mine);
+        L.polyline(lls, { renderer: canvas, interactive: false, color: WATER, weight: px(d.bredd || 2.4), opacity: 0.9 }).addTo(mine);
       } else {
-        L.polygon(lls, { renderer: canvas, interactive: false, color: isSel ? SEL : WATER, weight: isSel ? 4 : 1.5, fillColor: WATER, fillOpacity: 0.45 }).addTo(g);
+        L.polygon(lls, { renderer: canvas, interactive: false, color: isSel ? SEL : WATER, weight: isSel ? 4 : 1.5, fillColor: WATER, fillOpacity: 0.45 }).addTo(mine);
       }
-    }
+      return () => { g.removeLayer(mine); };
+    });
   });
 
   // --- Träd -------------------------------------------------------------------------------------
   const treeFill = (st: string) => (CONIFERS.test(st || '') ? '#1f6b2c' : '#6cc04a');
   $effect(() => {
     if (!ready) return;
-    const g = group('genTrees'); g.clearLayers();
+    const g = group('genTrees'), canvas = rend('genTrees'); g.clearLayers();
     if (!ui.layers.genTrees) return;
-    const gone = editor.drawings.filter(d => d.kind === 'yta' && d.type === 'inga träd' && d.points);
+    const gone = noTreeTest();
     for (const [x, y, st] of editor.data!.genTrees) {
-      if (gone.some(a => inside([x, y], a.points!))) continue;
+      if (gone(x, y)) continue;
       L.circle(ll([x, y]), { renderer: canvas, interactive: false, radius: treeRadius(st), weight: 1, color: '#0d2a10', fillColor: treeFill(st), fillOpacity: 0.85 }).addTo(g);
     }
   });
   $effect(() => {
     if (!ready) return;
-    const g = group('trees'); g.clearLayers();
+    const g = group('trees'), canvas = rend('trees'); g.clearLayers();
     if (!ui.layers.trees) return;
     const sel = editor.sel, types = editor.data!.treeTypes;
     for (const d of editor.drawings) {
@@ -248,7 +264,7 @@
   // --- Startgård och fält, maskiner ------------------------------------------------------------
   $effect(() => {
     if (!ready) return;
-    const g = group('start'); g.clearLayers();
+    const g = group('start'), canvas = rend('start'); g.clearLayers();
     if (!ui.layers.start) return;
     const s = editor.start, own = s.falt.length > 0, on = editor.mode === 'start';
     if (on) for (const f of editor.data!.fields) {
@@ -261,7 +277,7 @@
   });
   $effect(() => {
     if (!ready) return;
-    const g = group('vehicles'); g.clearLayers();
+    const g = group('vehicles'), canvas = rend('vehicles'); g.clearLayers();
     if (!ui.layers.vehicles) return;
     const d = editor.data!, VE = editor.VE, groupsOf = vehGroups(d, VE), sel = editor.sel;
     const selG = sel?.kind === 'vehicle' ? groupsOf[sel.id] : null;
@@ -278,20 +294,20 @@
   // --- Det som ritas just nu, handtag och Claudes förslag --------------------------------------
   $effect(() => {
     if (!ready) return;
-    const g = group('edit'); g.clearLayers();
+    const g = group('edit'), canvas = rend('edit'); g.clearLayers();
     const c = editor.current, st = editor.stroke, sel = editor.sel, zoom = ui.zoom;
     void zoom;
     if (c?.points?.length) {
       const pts = c.kind === 'yta' || c.kind === 'plantering' ? c.points : curve(c.points, c.kurva);
-      (isArea(c) ? L.polygon(pts.map(ll), { color: EDIT, dashArray: '4 4', fillOpacity: 0.15, interactive: false })
-                 : L.polyline(pts.map(ll), { color: EDIT, dashArray: '4 4', interactive: false })).addTo(g);
-      for (const p of c.points) L.circleMarker(ll(p), { radius: 4, color: EDIT, interactive: false }).addTo(g);
+      (isArea(c) ? L.polygon(pts.map(ll), { renderer: canvas, color: EDIT, dashArray: '4 4', fillOpacity: 0.15, interactive: false })
+                 : L.polyline(pts.map(ll), { renderer: canvas, color: EDIT, dashArray: '4 4', interactive: false })).addTo(g);
+      for (const p of c.points) L.circleMarker(ll(p), { renderer: canvas, radius: 4, color: EDIT, interactive: false }).addTo(g);
     }
     if (st?.pts.length) {
       const col = st.erase ? '#e53935' : editor.tool === 'lasso' ? SEL : AREA[editor.opts.areaType];
-      if (editor.tool === 'pensel') L.polyline(st.pts.map(ll), { color: col, weight: 2 * editor.opts.brushRadius * ppm(), opacity: 0.45,
+      if (editor.tool === 'pensel') L.polyline(st.pts.map(ll), { renderer: canvas, color: col, weight: 2 * editor.opts.brushRadius * ppm(), opacity: 0.45,
         lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(g);
-      else L.polygon(st.pts.map(ll), { color: col, dashArray: '5 4', fillOpacity: 0.1, interactive: false }).addTo(g);
+      else L.polygon(st.pts.map(ll), { renderer: canvas, color: col, dashArray: '5 4', fillOpacity: 0.1, interactive: false }).addTo(g);
     }
     if (sel?.kind === 'drawing' && sel.d.points) {
       const d = sel.d, m = editor.mode, P = sel.d.points;
@@ -300,20 +316,23 @@
         const n = P.length, closed = isArea(d);
         if (m !== 'trad') for (let i = 0; i < (closed ? n : n - 1); i++) {
           const a = P[i], b = P[(i + 1) % n];
-          L.circleMarker(ll([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), { radius: 4, color: EDIT, fillColor: EDIT, fillOpacity: 0.5, weight: 1, interactive: false }).addTo(g);
+          L.circleMarker(ll([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), { renderer: canvas, radius: 4, color: EDIT, fillColor: EDIT, fillOpacity: 0.5, weight: 1, interactive: false }).addTo(g);
         }
-        P.forEach((p, i) => L.circleMarker(ll(p), { radius: i === sel.pt ? 8 : 6, color: EDIT, fillColor: i === sel.pt ? EDIT : '#fff',
+        P.forEach((p, i) => L.circleMarker(ll(p), { renderer: canvas, radius: i === sel.pt ? 8 : 6, color: EDIT, fillColor: i === sel.pt ? EDIT : '#fff',
           fillOpacity: 1, weight: 2, interactive: false }).addTo(g));
       }
     }
+    for (const part of genParts())                         // det valda från datan: punkterna går att dra direkt
+      for (const q of part.pts) L.circleMarker(ll(q), { renderer: canvas, radius: 4.5, color: EDIT, fillColor: '#fff', fillOpacity: 1, weight: 1.5,
+        interactive: false }).addTo(g);
     for (const pr of claude.status?.proposals || []) {
       if (!claude.selected.has(pr.id)) continue;
-      const o = { color: PROP, weight: 2.5, dashArray: '6 4', fillColor: PROP, fillOpacity: 0.15, interactive: false };
+      const o = { renderer: canvas, color: PROP, weight: 2.5, dashArray: '6 4', fillColor: PROP, fillOpacity: 0.15, interactive: false };
       const dd = pr.data;
       if (pr.typ === 'ritning' && dd.points?.length) (isArea(dd) ? L.polygon(dd.points.map(ll), o) : L.polyline(curve(dd.points, dd.kurva).map(ll), o)).addTo(g);
       else if (pr.typ === 'byggnad') L.polygon(corners(dd).map(ll), o).addTo(g);
       else if (pr.typ === 'start') L.polygon(farmCorners({ ...editor.start, ...dd }, ...dd.gard as Pt).map(ll), o).addTo(g);
-      else if (pr.typ === 'startfalt') for (const q of dd.falt) L.circleMarker(ll(q), { radius: 8, color: PROP, weight: 3, interactive: false }).addTo(g);
+      else if (pr.typ === 'startfalt') for (const q of dd.falt) L.circleMarker(ll(q), { renderer: canvas, radius: 8, color: PROP, weight: 3, interactive: false }).addTo(g);
       else if (pr.typ === 'bort' && dd.was?.points?.length) L.polygon(dd.was.points.map(ll), { ...o, color: '#e53935' }).addTo(g);
     }
   });

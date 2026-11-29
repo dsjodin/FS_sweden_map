@@ -25,7 +25,9 @@ export const KANTER: Kanter = { akerkant: 0, vagkant: 0, vagren: 4 };
 const HISTORY_MAX = 200;
 
 class Editor {
-  data = $state<Data | null>(null);
+  /** Datan från servern. Den ändras aldrig i editorn och är stor (tiotusentals träd), så den är inte
+   *  djupt reaktiv: bara bytet av hela datan (efter ett bygge) märks. */
+  data = $state.raw<Data | null>(null);
   placed = $state<Placed[]>([]);
   drawings = $state<Drawing[]>([]);
   start = $state<Start>({ gard: null, falt: [], bredd: 100, langd: 100, vridning: 0, byggnader: true, plana: true });
@@ -64,12 +66,13 @@ class Editor {
 
   load(d: Data) {
     this.data = d;
-    this.placed = d.placed || [];
-    this.drawings = d.drawings || [];
-    this.doors = d.doors || {};
+    const copy = <T>(v: T): T => structuredClone(v);      // det som redigeras får egna kopior
+    this.placed = copy(d.placed || []);
+    this.drawings = copy(d.drawings || []);
+    this.doors = copy(d.doors || {});
     this.kanter = { ...KANTER, ...(d.kanter || {}) };
-    this.VE = Object.assign({ flytt: {}, bort: [], nya: [], lankar: [], lossa: [] }, d.vehicleEdits || {});
-    const s0 = d.start || {};
+    this.VE = Object.assign({ flytt: {}, bort: [], nya: [], lankar: [], lossa: [] }, copy(d.vehicleEdits || {}));
+    const s0 = copy(d.start || {});
     this.start = { gard: s0.gard || null, falt: s0.falt || [], bredd: s0.bredd || d.farmSize || 100,
                    langd: s0.langd || d.farmSize || 100, vridning: s0.vridning || 0,
                    byggnader: s0.byggnader !== false, plana: s0.plana !== false };

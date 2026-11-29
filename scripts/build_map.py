@@ -101,7 +101,8 @@ START_MAX_HA = 80.0          # ha: största fastighet som väljs som startgård 
 LAND_PRICE_SCALE = {"åker": 1.0, "skog": 0.6, "tomt": 1.5, "övrigt": 0.5}   # del av åkerpriset
 NO_BUILD_WATER = 2.5         # m på var sida om diken och bäckar där man inte får bygga
 GROUND_CULTIVATED = 2        # terrainDetail groundType 2 = kultiverad
-YARD_APRON = 4.0             # m grus runt byggnader från byggeditorn
+YARD_APRON = 1.0             # m grus runt byggnader från byggeditorn (droppkant), inget runt små föremål
+SMALL_SITE = 25.0            # m²: mindre föremål (flaggstång, skylt) får inget grus
 # Växtlighet målad i densityMap_fruits. Värdet är lagrets nummer i fruits-lagret (1 = decoFoliage, i
 # ordningen i base_foliage.json) plus tillståndet × 32; tillstånden räknas från 1 i foliage-filens
 # ordning. Avläst och bekräftat i GIANTS Editor (Foliage-panelen): gräs harvestReady = 6 + 4 × 32 = 134,
@@ -503,8 +504,9 @@ def build(project, args):
     free = ~np.isin(labels, [GROUND_NAMES.index("gravel01"), GROUND_NAMES.index("asphalt01")])
     on_site = mask_of([s_.box for s_ in sites], world, labels.shape[0]) & free
     labels[mask_of([farm.box] if own_yard else [], world, labels.shape[0]) & free] = GROUND_NAMES.index("grass01")
-    labels[mask_of([s_.box.buffer(YARD_APRON) if s_.name.startswith("byggnad") else s_.box for s_ in sites
-                    if not (own_yard and s_ is farm)], world, labels.shape[0]) & free] = idx_yard
+    labels[mask_of([s_.box.buffer(YARD_APRON, join_style="mitre") if s_.name.startswith("byggnad") else s_.box for s_ in sites
+                    if not (own_yard and s_ is farm) and not (s_.name.startswith("byggnad") and s_.width * s_.length < SMALL_SITE)],
+                   world, labels.shape[0]) & free] = idx_yard
     for layer, geom in drawn.overrides(drawings, osm[4]):
         labels[mask_of([geom], world, labels.shape[0]) & on_site] = GROUND_NAMES.index(layer)
     Image.fromarray(np.where(labels != before_yard, labels, 255).astype(np.uint8)).save(preview_dir / "gardsplaner.png")
@@ -1009,7 +1011,7 @@ def load_editor_buildings(project, world):
         return []
     out = []
     for i, b in enumerate(json.loads(path.read_text(encoding="utf-8"))):
-        site = obj.Site(f"byggnad{i}", world.e0 + b["x"], world.n0 + b["y"], max(b["w"], b["l"]) + 2)
+        site = obj.Site(f"byggnad{i}", world.e0 + b["x"], world.n0 + b["y"], b["w"] + 0.5, b["l"] + 0.5, b["rot"])
         out.append((site, {"filename": b["file"], "position": [b["x"], 0.0, -b["y"]],
                            "rotation": [0.0, b["rot"], 0.0], "mod": b.get("mod")}))
     print(f"  Byggnader från byggeditorn: {len(out)}")

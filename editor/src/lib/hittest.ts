@@ -1,8 +1,9 @@
 // Träffberäkning i kartans koordinater: vad ligger i punkten p i det aktuella läget? Används av både
 // 2D-kartan och 3D-vyn (som först träffar modeller och annars punkten på marken). tol = hur nära
 // (meter) en punkt eller linje ska vara, efter vyns skala.
-import { insideArea, isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from './actions';
-import { corners, curve, distToLine, farmCorners, inside, treeRadius, treesOf } from './geo';
+import { genParts, insideArea, isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from './actions';
+import { corners, curve, distToLine, farmCorners, inside, nearestOnSegment, treeRadius, treesOf } from './geo';
+import { noTreeTest } from './plain.svelte';
 import { editor } from './state.svelte';
 import type { BaseField, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt } from './types';
 import { allVehicles, inRect, pose, vehInfo } from './vehicles';
@@ -16,6 +17,8 @@ export type Hit =
   | { kind: 'gentree'; x: number; y: number; stage: string }
   | { kind: 'gen'; what: 'väg' | 'vatten'; f: GenRoad | GenWater }
   | { kind: 'genfield'; f: BaseField }
+  | { kind: 'genhandle'; part: number; i: number }          // en punkt i det valda från datan
+  | { kind: 'genmid'; part: number; i: number; at: Pt }     // en ny punkt på en kant i det valda från datan
   | { kind: 'genland'; a: LandArea }
   | { kind: 'vehicle'; id: string }
   | { kind: 'farm' }
@@ -23,21 +26,41 @@ export type Hit =
 
 const near = (p: Pt, q: Pt, r: number) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= r;
 
-/** Handtagen (styrpunkter och mittpunkter) för den valda ritningen, om läget redigerar den. */
-function handles(p: Pt, tol: number): Hit | null {
+/** Närmaste punkt inom tol, och annars närmaste ställe på en kant inom tol (där läggs en ny punkt). */
+function onLine(p: Pt, P: Pt[], closed: boolean, tol: number): { i: number } | { edge: number; at: Pt } | null {
+  let best = -1, bd = tol;                                  // närmaste styrpunkten, inte den sista inom räckhåll
+  for (let i = 0; i < P.length; i++) { const dd = Math.hypot(p[0] - P[i][0], p[1] - P[i][1]); if (dd <= bd) { bd = dd; best = i; } }
+  if (best >= 0) return { i: best };
+  let edge = -1, at: Pt = [0, 0], ed = tol * 0.8;
+  const n = P.length;
+  for (let i = 0; i < (closed ? n : n - 1); i++) {
+    const { q, d } = nearestOnSegment(p, P[i], P[(i + 1) % n]);
+    if (d <= ed) { ed = d; edge = i; at = [Math.round(q[0] * 10) / 10, Math.round(q[1] * 10) / 10]; }
+  }
+  return edge >= 0 ? { edge, at } : null;
+}
+
+/** Handtagen för det valda: punkterna, och var som helst på en kant (en ny punkt läggs där). Gäller
+ *  ritningar som läget redigerar och det valda från datan (som då tas över när man drar). */
+export function handles(p: Pt, tol: number): Hit | null {
   const s = editor.sel;
+  if (s?.kind === 'gen' || s?.kind === 'genfield' || s?.kind === 'genland') {
+    const parts = genParts();
+    for (let k = 0; k < parts.length; k++) {
+      const h = onLine(p, parts[k].pts, parts[k].closed, tol);
+      if (h) return 'i' in h ? { kind: 'genhandle', part: k, i: h.i } : { kind: 'genmid', part: k, i: h.edge, at: h.at };
+    }
+    return null;
+  }
   if (s?.kind !== 'drawing' || !s.d.points) return null;
   const d = s.d, m = editor.mode, P = s.d.points;
   const editable = (m === 'mala' && d.kind === 'yta') || (m === 'vag' && isNet(d))
     || (m === 'trad' && (d.kind === 'trädrad' || d.kind === 'plantering'));
   if (!editable) return null;
-  for (let i = P.length - 1; i >= 0; i--) if (near(p, P[i], tol)) return { kind: 'handle', d, i };
-  const closed = isArea(d), n = P.length;
-  if (m === 'vag' || m === 'mala') for (let i = 0; i < (closed ? n : n - 1); i++) {
-    const a = P[i], b = P[(i + 1) % n], at: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    if (near(p, at, tol * 0.8)) return { kind: 'mid', d, i, at };
-  }
-  return null;
+  const h = onLine(p, P, isArea(d), tol);
+  if (!h) return null;
+  if ('i' in h) return { kind: 'handle', d, i: h.i };
+  return { kind: 'mid', d, i: h.edge, at: h.at };
 }
 
 export function hitTest(p: Pt, tol: number): Hit | null {
@@ -99,10 +122,10 @@ export function hitTest(p: Pt, tol: number): Hit | null {
         if (d.kind === 'trädrad' && distToLine(p, d.points) <= Math.max(tol, (d.forskjutning || 0) + 2)) return { kind: 'drawing', d };
         if (d.kind === 'plantering' && inside(p, d.points)) return { kind: 'drawing', d };
       }
-      const gone = editor.drawings.filter(d => d.kind === 'yta' && d.type === 'inga träd' && d.points);
+      const gone = noTreeTest();
       for (const [x, y, stage] of data.genTrees) {
         if (!near(p, [x, y], Math.max(treeRadius(stage), tol * 0.6))) continue;
-        if (gone.some(a => inside([x, y], a.points!))) continue;
+        if (gone(x, y)) continue;
         return { kind: 'gentree', x, y, stage };
       }
       return null;
@@ -124,8 +147,8 @@ export function hitTest(p: Pt, tol: number): Hit | null {
 export function allTrees(): [number, number, string][] {
   const data = editor.data;
   if (!data) return [];
-  const gone = editor.drawings.filter(d => d.kind === 'yta' && d.type === 'inga träd' && d.points);
-  const out = data.genTrees.filter(([x, y]) => !gone.some(a => inside([x, y], a.points!)));
+  const gone = noTreeTest();
+  const out = data.genTrees.filter(([x, y]) => !gone(x, y));
   for (const d of editor.drawings) {
     if (d.kind === 'träd' && d.points) out.push([d.points[0][0], d.points[0][1], d.type!]);
     else if (d.kind === 'trädrad' || d.kind === 'plantering') out.push(...treesOf(d, data.treeTypes));
