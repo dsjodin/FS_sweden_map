@@ -176,6 +176,14 @@ def main(out=None):
     lm = modeller.ensure("$moddir$FS25_TestLada/modell/mask.i3d")           # löv: alfa ur mMaskMap
     assert lm["ok"], lm
     assert [x.get("alphaMode") for x in glb_json(modeller.OUT / lm["fil"])["materials"]].count("MASK") == 1
+    big = np.zeros((2048, 1024, 4), np.uint8); big[..., 3] = 255           # stor mask: skalas ned först, alfan finns kvar
+    big[:300, :, 0] = 255; big[600:900, 200:800, 0] = 255
+
+    class Big:
+        def read(self, ref):
+            return tex(Image.new("RGB", (2048, 4096), (40, 160, 30)) if "diffuse" in ref else Image.fromarray(big, "RGBA"), "PNG")
+    t = modeller.Textures(Big(), "x/a.i3d", {1: "d_diffuse.png", 2: "m_mask.png"}).get(1, "diffuse", 2)
+    assert t[2] and max(Image.open(io.BytesIO(t[0])).size) == modeller.TEX_MAX, t[1:]
     mtext = modeller.describe_materials("$moddir$FS25_TestLada/modell/mask.i3d")
     assert "utskärning: R" in mtext, mtext
     again = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")     # ur cachen

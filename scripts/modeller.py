@@ -442,17 +442,19 @@ class Textures:
                 self.game.add(ref)
                 self.game.add(re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I))
         else:
+            # Först ned till TEX_MAX: resten (mask, kanter) blir då snabbt och tar lite minne. Pillow
+            # skalar RGBA med förmultiplicerad alfa, så genomskinliga kanter blir inte mörka.
+            img = small(img)
             mask = self.image(mask_id) if kind == "diffuse" and mask_id is not None else None
-            c = cutout_channel(mask) if mask is not None else None
+            # Kanalen väljs på en nedskalning med närmaste pixel (skarpa värden), alfan skalas mjukt.
+            c = cutout_channel(small(mask, Image.NEAREST)) if mask is not None else None
+            mask = small(mask) if mask is not None else None
             if c is not None and (img.mode not in ("RGBA", "LA") or (np.array(img.getchannel("A")) < 128).mean() < 0.01):
                 cut = mask.convert("RGBA").getchannel("RGBA"[c]).resize(img.size, Image.BILINEAR)
                 img = img.convert("RGB")
                 img.putalpha(cut)
             if kind == "diffuse" and img.mode in ("RGBA", "LA"):
                 img = bleed(img.convert("RGBA"))
-            if max(img.size) > TEX_MAX:
-                f = TEX_MAX / max(img.size)
-                img = img.resize((max(1, int(img.width * f)), max(1, int(img.height * f))), Image.LANCZOS)
             alpha = img.mode in ("RGBA", "LA") and kind == "diffuse" and \
                 bool((np.array(img.getchannel("A")) < 128).mean() > 0.01)
             buf = io.BytesIO()
@@ -464,6 +466,16 @@ class Textures:
                 res = (buf.getvalue(), "image/jpeg", False)
         self.cache[(ref, kind, mask_id)] = res
         return res
+
+
+def small(img, method=Image.LANCZOS):
+    """Bilden nedskalad så att största sidan är högst TEX_MAX."""
+    if max(img.size) <= TEX_MAX:
+        return img
+    if img.mode not in ("RGB", "RGBA", "L", "LA"):
+        img = img.convert("RGBA")
+    f = TEX_MAX / max(img.size)
+    return img.resize((max(1, int(img.width * f)), max(1, int(img.height * f))), method)
 
 
 def bleed(img, steps=16):
@@ -643,6 +655,7 @@ _lock = threading.Lock()
 _busy = {}                                       # nyckel -> lås, så att samma modell görs om en gång
 _failed = {}                                     # nyckel -> (tid, rapport): misslyckanden provas igen efter RETRY s
 RETRY = 300
+_work = threading.BoundedSemaphore(2)            # högst två konverteringar åt gången (minnet)
 
 
 def key_of(ref):
@@ -673,7 +686,8 @@ def ensure(ref):
 
 def _convert_and_store(ref, key, dst):
     try:
-        rep = convert(ref, dst)
+        with _work:
+            rep = convert(ref, dst)
     except ModelError as e:
         rep = {"ok": False, "fel": str(e)}
     except Exception as e:                       # okänt i3d-innehåll: rapportera, krascha inte servern
@@ -709,6 +723,7 @@ def main():
     ap.add_argument("ref", nargs="*", help="modeller att göra om")
     ap.add_argument("--katalog", action="store_true", help="alla byggnader i build/mod_katalog/katalog.json")
     ap.add_argument("--om", action="store_true", help="gör om även de som redan finns")
+    ap.add_argument("--trad", action="store_true", help="alla trädstorlekar i data/spel/data/maps/trees (spel_export.ps1)")
     ap.add_argument("--material", action="store_true", help="skriv ut modellernas material (shader, texturer, parametrar)")
     args = ap.parse_args()
     refs = list(args.ref)
@@ -724,6 +739,11 @@ def main():
         if not cat.exists():
             sys.exit("Katalogen saknas: kör python scripts/mod_katalog.py data/mods")
         refs += [c["path"] for c in json.loads(cat.read_text(encoding="utf-8"))]
+    if args.trad:
+        trees = sorted((GAME / "data" / "maps" / "trees").glob("*/*_stage*.i3d"))
+        if not trees:
+            sys.exit("Inga träd i data/spel/data/maps/trees: kör tools/spel_export.ps1 på Windows-datorn")
+        refs += ["$" + p.relative_to(GAME).as_posix() for p in trees]
     if not refs:
         ap.print_help()
         return 1

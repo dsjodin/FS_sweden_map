@@ -133,7 +133,7 @@ export class Scene3D {
   private groups: Record<string, THREE.Group> = {};
   private models = new Map<string, Promise<Part[] | null>>();
   private loader = new GLTFLoader();
-  private modelInfo = { ok: 0, fel: new Set<string>() };
+  private modelInfo = { ok: 0, fel: new Set<string>(), asked: 0, done: 0 };
   private bgen = 0; private tgen = 0;
   private treeCenter: Pt | null = null; private treeBusy = false; private treePending = false;
   private treeList: Tree3D[] = [];
@@ -529,6 +529,7 @@ export class Scene3D {
   /** Spelets och moddarnas modeller (GLB från scripts/modeller.py) som delar att rita med instansering. */
   private model(kind: 'ref' | 'stage', key: string): Promise<Part[] | null> {
     const id = kind + ':' + key;
+    if (!this.models.has(id)) { this.modelInfo.asked++; this.showModelStatus(); }
     if (!this.models.has(id)) this.models.set(id, (async () => {
       const url = kind === 'ref' ? 'api/modell?ref=' + encodeURIComponent(key) : 'api/tradmodell?stage=' + encodeURIComponent(key);
       const r = await (await fetch(url)).json();
@@ -546,7 +547,8 @@ export class Scene3D {
       });
       this.modelInfo.ok++;
       return parts.length ? parts : null;
-    })().catch(e => { this.modelInfo.fel.add(`${key}: ${(e as Error).message || e}`); return null; }));
+    })().catch(e => { this.modelInfo.fel.add(`${key}: ${(e as Error).message || e}`); return null; })
+      .finally(() => { this.modelInfo.done++; this.showModelStatus(); }));
     return this.models.get(id)!;
   }
 
@@ -679,8 +681,9 @@ export class Scene3D {
   }
 
   private showModelStatus() {
-    const f = this.modelInfo.fel.size;
-    this.status(`${this.modelInfo.ok} modeller` + (f ? `, ${f} saknas` : ''), [...this.modelInfo.fel].slice(0, 20).join('\n'));
+    const { fel, ok, asked, done } = this.modelInfo, f = fel.size;
+    const wait = asked > done ? `gör om modeller: ${done} av ${asked}, ` : '';    // lådorna är tillfälliga
+    this.status(wait + `${ok} modeller` + (f ? `, ${f} saknas` : ''), [...fel].slice(0, 20).join('\n'));
   }
 
   // --- Redigering: händelserna går till editorns verktyg i kartans meter -------------------------
