@@ -115,7 +115,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     ok(await until(s => s['/api/broar'].some(b => b.typ === 'trumma')), 'Broar: trumma sparas');
     await p.waitForFunction(() => (window.byggeditor.ui.preview.broar || [])[0]?.typ === 'trumma', null, { timeout: 10000 });
     ok(true, 'Broar: förhandsvisningen räknar om med trumman');
-    for (let i = 0; i < 4 && await E(() => window.byggeditor.editor.broar.some(b => b.typ || b.variant)); i++)
+    await p.waitForFunction(() => window.byggeditor.ui.preview.broar[0].mesh[0]?.[0] === 'betong', null, { timeout: 10000 });
+    ok(true, 'Broar: trumman får ett betongrör');
+    await p.locator('aside .grid', { hasText: 'Röret' }).locator('select').selectOption('plat');
+    const dia = p.locator('aside >> text=Diameter').locator('..').locator('input');
+    await dia.fill('1.4'); await dia.press('Enter');
+    ok(await until(s => s['/api/broar'].some(b => b.variant === 'plat' && b.diameter === 1.4)), 'Broar: plåtrör och diameter sparas');
+    await p.waitForFunction(() => window.byggeditor.ui.preview.broar[0].mesh[0]?.[0] === 'plat', null, { timeout: 10000 });
+    ok(true, 'Broar: förhandsvisningen visar plåtröret');
+    await shot('2d-trumma');
+    for (let i = 0; i < 8 && await E(() => window.byggeditor.editor.broar.some(b => b.typ || b.variant || b.diameter)); i++)
       await p.keyboard.press('Control+z');                                   // ändringar inom en sekund är ett steg
     ok(await until(s => !s['/api/broar'].some(b => b.typ === 'trumma' || b.variant === 'tra')), 'Broar: ångra');
     await shot('2d-bro');

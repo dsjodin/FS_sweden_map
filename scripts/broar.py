@@ -9,9 +9,11 @@ moddkatalogen.
 maps/<namn>/broar.json: det du har ändrat i byggeditorn, en lista med objekt. Varje objekt gäller den
 korsning som ligger närmast (x, y) (meter från kartans mitt), inom MATCH m, så att inställningarna
 följer med även om vägen ritas om lite:
-- "typ": "bro" (standard), "trumma" (vattnet i rör under vägen, som förut) eller "vagbank" (ingen
+- "typ": "bro" (standard), "trumma" (vattnet i ett rör under vägen) eller "vagbank" (ingen
   öppning: vägen på en bank genom vattnet)
-- "variant": "betong" (standard), "tra", "sten" eller "modd" (med "modell": placeable ur katalogen)
+- "variant": "betong" (standard), "tra", "sten" eller "modd" (med "modell": placeable ur katalogen);
+  för en trumma "betong" (betongrör) eller "plat" (korrugerad plåt)
+- "diameter": trummans rör, m (saknas: efter vattendragets bredd)
 - "langd", "bredd": m (saknas: efter vattnets och vägens bredd)
 - "hojd": fri höjd över vattnet till däckets undersida, m
 - "racken": "stal", "tra", "sten" eller "inga"
@@ -35,9 +37,13 @@ PLATEAU = 3.0            # m väg i däckets höjd närmast bron (höjdkartan ha
 UNDER = 1.5              # m in under brons ände där marken lyfts till däckets undersida
 DECK = {"betong": 0.5, "tra": 0.35, "sten": 0.6, "modd": 0.0}       # däckets tjocklek, m
 DEFAULTS = {"typ": "bro", "variant": "betong", "racken": "stal", "hojd": 0.8, "skift": 0.0, "vridning": 0.0,
-            "lyft": 0.0, "langd": None, "bredd": None, "modell": None}
+            "lyft": 0.0, "langd": None, "bredd": None, "modell": None, "diameter": None}
 TYPES = ("bro", "trumma", "vagbank")
-VARIANTS = ("betong", "tra", "sten", "modd")
+VARIANTS = ("betong", "tra", "sten", "modd", "plat")
+PIPE_COVER = 0.3         # m jord och väg minst över trummans rör
+PIPE_OUT = 0.6           # m som röret sticker ut i diket på var sida
+MOUTH = 0.3              # m utanför vägkanten där diket börjar vid en trumma
+PIPE_FILL = 0.35         # andel av trummans höjd som ligger under vattenytan
 RAILS = ("stal", "tra", "sten", "inga")
 # Spelets texturer (finns i spelet, $data) och färgen i byggeditorns 3D-vy.
 MATERIALS = {
@@ -46,6 +52,7 @@ MATERIALS = {
     "mur": ("$data/maps/textures/shared/bricksGeneric_diffuse.dds", (0.55, 0.45, 0.4)),
     "tra": (None, (0.42, 0.3, 0.19)),
     "stal": (None, (0.35, 0.37, 0.4)),
+    "plat": (None, (0.56, 0.58, 0.6)),
 }
 COLLISION = {"static": "true", "collisionFilterGroup": "0x100", "collisionFilterMask": "0xfffff9c3"}   # som terrängen
 
@@ -82,7 +89,7 @@ def crossings(roads, waterways, water_polys):
                 u = _dir(road, d)
                 v = _dir(ww, ww.project(p))
                 sin = abs(u[0] * v[1] - u[1] * v[0])
-                out.append(_crossing(p.x, p.y, u, ditch / max(sin, 0.35), width, kind))
+                out.append(_crossing(p.x, p.y, u, ditch / max(sin, 0.35), width, kind, v, w))
         for poly in water_polys:
             if not road.intersects(poly):
                 continue
@@ -91,7 +98,7 @@ def crossings(roads, waterways, water_polys):
                     continue
                 mid = seg.interpolate(0.5, normalized=True)
                 u = _dir(road, road.project(mid))
-                out.append(_crossing(mid.x, mid.y, u, seg.length, width, "vattenyta"))
+                out.append(_crossing(mid.x, mid.y, u, seg.length, width, "vattenyta", (-u[1], u[0]), seg.length))
     out.sort(key=lambda c: (round(c["n"]), round(c["e"])))
     seen, uniq = set(), []
     for c in out:                                 # samma korsning från två delar av en väg: en gång
@@ -102,9 +109,12 @@ def crossings(roads, waterways, water_polys):
     return uniq
 
 
-def _crossing(e, n, u, span, width, kind):
+def _crossing(e, n, u, span, width, kind, flow=None, wide=None):
+    """flow: vattnets riktning vid korsningen, wide: vattnets bredd (vattenremsan eller ytan), m."""
     cid = "bro:" + hashlib.sha1(f"{round(e)}|{round(n)}".encode()).hexdigest()[:10]
+    flow = (-u[1], u[0]) if flow is None else flow
     return {"id": cid, "e": float(e), "n": float(n), "angle": math.degrees(math.atan2(u[1], u[0])),
+            "flow": math.degrees(math.atan2(flow[1], flow[0])), "wide": float(wide or water.STREAM_WIDTH),
             "span": float(span), "road": float(width), "water": kind}
 
 
@@ -130,6 +140,11 @@ def resolve(found, settings, world):
         b["e"] += math.cos(a) * float(b["skift"])
         b["n"] += math.sin(a) * float(b["skift"])
         b["angle"] += float(b["vridning"])
+        b["flow"] = b.get("flow", b["angle"] + 90.0) + float(b["vridning"])
+        if b["typ"] == "trumma":
+            if b["variant"] not in ("betong", "plat"):
+                b["variant"] = "betong"
+            b["diameter"] = float(b["diameter"] or min(max(round(0.3 * b.get("wide", water.STREAM_WIDTH), 1), 0.4), 2.0))
         out.append(b)
     return out
 
@@ -137,6 +152,102 @@ def resolve(found, settings, world):
 def bridges(found, settings, world):
     """Bara de korsningar som blir broar (inte trumma eller vägbank)."""
     return [b for b in resolve(found, settings, world) if b["typ"] == "bro"]
+
+
+def culverts(found, settings, world):
+    """Bara de korsningar som blir trummor."""
+    return [b for b in resolve(found, settings, world) if b["typ"] == "trumma"]
+
+
+def _pipe_axis(b):
+    """Trummans mitt, riktning (längs vattnet) och halva längd: under vägen och PIPE_OUT ut i diket."""
+    a, f = math.radians(b["angle"]), math.radians(b["flow"])
+    u, w = np.array([math.cos(a), math.sin(a)]), np.array([math.cos(f), math.sin(f)])
+    sin = max(abs(u[0] * w[1] - u[1] * w[0]), 0.35)
+    return np.array([b["e"], b["n"]]), w, (b["road"] / 2 + MOUTH) / sin + PIPE_OUT, sin
+
+
+def mouths(b):
+    """Där diket går fram till vägen vid en trumma (water.build_water: inte i vägens trummzon), på båda
+    sidor: från MOUTH m utanför vägkanten och ut, lika brett som rännan."""
+    a = math.radians(b["angle"])
+    u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+    c = np.array([b["e"], b["n"]])
+    t = b["span"] / 2 + 1.0
+    s0, s1 = b["road"] / 2 + MOUTH, b["road"] / 2 + water.ROAD_GAP + 1.0
+    return [Polygon([c + u * t + v * s * s0, c - u * t + v * s * s0, c - u * t + v * s * s1, c + u * t + v * s * s1])
+            for s in (-1, 1)]
+
+
+def _wall(b):
+    return 0.06 if b["variant"] == "plat" else 0.1
+
+
+def culvert_heights(game, world, items):
+    """Trummornas höjd, före vattnet (water.build_water): röret ligger så att vattnet fyller dess nedre
+    del (PIPE_FILL), och vägen höjs över röret där det behövs (minst PIPE_COVER), med samma ramper som
+    broarna. Sätter b["z"] (rörets mitt) och b["h"] (vägens höjd över röret)."""
+    for b in items:
+        c, w, half, sin = _pipe_axis(b)
+        D = float(b["diameter"])
+        levels = []
+        for p in (c + w * half, c - w * half):
+            ring = [p + 2.0 * np.array([math.cos(t), math.sin(t)]) for t in np.linspace(0, 2 * math.pi, 9)[:-1]]
+            bed = min(float(water._sample(game, world, q[0], q[1])) for q in ring + [p])
+            g = float(water._sample(game, world, p[0], p[1]))
+            levels.append(min(bed + water.WATER_ABOVE_BOTTOM, g - water.EDGE_CLEAR))   # som vattnet i diket
+        b["z"] = min(levels) - PIPE_FILL * D + D / 2
+        b["h"] = max(float(water._sample(game, world, c[0], c[1])), b["z"] + D / 2 + _wall(b) + PIPE_COVER)
+    ramps(game, world, [{**b, "langd": float(b["diameter"]) / sin + 1.0, "bredd": b["road"] + 1.0, "variant": "modd"}
+                        for b in items])
+    return items
+
+
+def pipe_mesh(b, ground):
+    """Trummans rör: [(material, vertices, normaler, uv, trianglar)] som mesh(). Röret ligger längs vattnet,
+    i höjden från culvert_heights (saknas: i dikets botten, men minst PIPE_COVER under vägen)."""
+    c, w, half, _sin = _pipe_axis(b)
+    D = float(b["diameter"])
+    R = D / 2
+    T = _wall(b)
+    if "z" in b:
+        z = b["z"]
+    else:
+        z = min(min(ground(*p) for p in (c + w * half, c - w * half)) + R - 0.15 * D, ground(*c) - PIPE_COVER - R)
+        b["h"] = float(z)
+    up = np.array([0.0, 0.0, 1.0])
+    ax = np.array([w[0], w[1], 0.0])
+    side = np.cross(up, ax)
+    K = 20
+    ang = np.linspace(0, 2 * math.pi, K + 1)
+    ring = [side * math.cos(t) + up * math.sin(t) for t in ang]       # enhetsvektorer runt röret
+    verts, normals, uvs, tris = [], [], [], []
+
+    def quad(p, nrm, st):
+        k0 = len(verts)
+        for q, (s_, t_) in zip(p, st):
+            verts.append([float(x) for x in q])
+            normals.append([float(x) for x in nrm])
+            uvs.append([s_, t_])
+        e1, e2 = p[1] - p[0], p[3] - p[0]
+        if np.dot(np.cross(e1, e2), nrm) >= 0:
+            tris.extend([(k0, k0 + 1, k0 + 2), (k0, k0 + 2, k0 + 3)])
+        else:
+            tris.extend([(k0, k0 + 2, k0 + 1), (k0, k0 + 3, k0 + 2)])
+
+    o = np.array([c[0], c[1], z])
+    a0, a1 = o - ax * half, o + ax * half
+    L = 2 * half
+    for k in range(K):
+        r0, r1 = ring[k], ring[k + 1]
+        mid = (r0 + r1) / np.linalg.norm(r0 + r1)
+        st = [(k / K * 2, 0), (k / K * 2, L / 2), ((k + 1) / K * 2, L / 2), ((k + 1) / K * 2, 0)]
+        quad([a0 + r0 * R, a1 + r0 * R, a1 + r1 * R, a0 + r1 * R], mid, st)                          # utsidan
+        ri = R - T
+        quad([a0 + r0 * ri, a1 + r0 * ri, a1 + r1 * ri, a0 + r1 * ri], -mid, st)                     # insidan
+        for end, nrm in ((a0, -ax), (a1, ax)):                                                        # kanterna
+            quad([end + r0 * ri, end + r0 * R, end + r1 * R, end + r1 * ri], nrm, [(0, 0), (T, 0), (T, 0.1), (0, 0.1)])
+    return [(b["variant"], verts, normals, uvs, tris)]
 
 
 def footprint(b, extra=0.0):
@@ -240,6 +351,8 @@ def _box(parts, mat, c, u, v, size, z0):
 def mesh(b, ground=None):
     """Brons modell: [(material, vertices [(e, n, höjd)], normaler, uv, trianglar)]. ground(e, n) ger
     terrängens höjd för landfästena (saknas: 3 m under däcket)."""
+    if b["typ"] == "trumma":
+        return pipe_mesh(b, ground or (lambda e, n: 0.0))
     if b["variant"] == "modd":
         return []
     a = math.radians(b["angle"])
@@ -345,6 +458,7 @@ def for_editor(items, meshes, world):
         out.append({
             "id": b["id"], "x": round(b["e"] - world.e0, 2), "y": round(b["n"] - world.n0, 2), "angle": round(b["angle"], 2),
             "span": round(b["span"], 2), "road": b["road"], "water": b["water"], "h": round(b.get("h", 0.0), 2),
+            "flow": round(b.get("flow", b["angle"] + 90), 2), "wide": round(b.get("wide", 0.0), 2),
             **{k: b[k] for k in DEFAULTS},
             "mesh": [[name, [[round(p[0] - world.e0, 3), round(p[1] - world.n0, 3), round(p[2], 3)] for p in verts],
                       [[round(c, 3) for c in nn] for nn in normals], tris] for name, verts, normals, _uv, tris in parts],

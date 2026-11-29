@@ -466,8 +466,9 @@ def build(project, args):
                                 [p for c, g in osm[0] if c == "water" for p in water._polys(g) if p.area > 50])
     bridge_items = broar.resolve(crossings, broar.load(project), world)
     bro = [b for b in bridge_items if b["typ"] == "bro"]
+    trummor = [b for b in bridge_items if b["typ"] == "trumma"]
     if crossings:
-        print(f"  Korsningar mellan väg och vatten: {len(crossings)}, varav {len(bro)} broar")
+        print(f"  Korsningar mellan väg och vatten: {len(crossings)}, varav {len(bro)} broar och {len(trummor)} trummor")
     cut = obstacles(osm[1], osm[2], world, osm[0])
     skiften = load_skiften(project, world, cut)
     save_base_fields(project.build / "falt_bas.json", skiften, world)
@@ -557,10 +558,11 @@ def build(project, args):
     drawn.roadbed(game, world, drawings)                    # vägbank och diken för ritade vägar
     broar.deck_heights(game, world, bro)                    # däcket i vägens höjd, över vattnet
     broar.ramps(game, world, bro)
+    broar.culvert_heights(game, world, trummor)             # rören i vattnet, vägen lite upp över dem
     water_meshes = water.build_water(game, world, areas, osm[2],   # sänker terrängen under vattnet
                                      [(ROAD_STYLE[c][1], ln) for c, ln in roads], drawn.lake_depths(drawings),
-                                     [broar.opening(b) for b in bro])
-    bridge_meshes = [broar.mesh(b, lambda e, n: float(water._sample(game, world, e, n))) for b in bro]
+                                     [broar.opening(b) for b in bro], [m for b in trummor for m in broar.mouths(b)])
+    bridge_meshes = [broar.mesh(b, lambda e, n: float(water._sample(game, world, e, n))) for b in bro + trummor]
     (project.build / "broar.json").write_text(json.dumps(broar.for_editor(bridge_items, [[]] * len(bridge_items), world),
                                                          ensure_ascii=False), encoding="utf-8")   # korsningarna
     if game.max() > gen_i3d.HEIGHT_SCALE or game.min() < 0:
@@ -650,7 +652,7 @@ def build(project, args):
     gen_i3d.emit_layer_block = emit_layer_block
     i3d_path = maps_dir / cfg.i3d
     local_files = gen_i3d.build(cfg, str(i3d_path))
-    add_fields_to_i3d(i3d_path, fields, world, height_at, spawn_pt, trees, farm, water_meshes, (bro, bridge_meshes))
+    add_fields_to_i3d(i3d_path, fields, world, height_at, spawn_pt, trees, farm, water_meshes, (bro + trummor, bridge_meshes))
 
     # Data: fs25-empty-map skriver tomma lager, sedan ersätter vi med våra.
     gen_data.build(cfg, str(data_dir))

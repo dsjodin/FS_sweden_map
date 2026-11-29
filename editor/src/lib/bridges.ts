@@ -7,6 +7,7 @@ import { ui } from './ui.svelte';
 
 const MATCH = 12;   // m, som broar.MATCH
 const END = 2;      // m, som broar.END
+const MOUTH = 0.3, PIPE_OUT = 0.6;   // m, som broar.MOUTH och broar.PIPE_OUT
 
 export const allBridges = (): Bridge[] => ui.preview?.broar || [];
 
@@ -36,8 +37,16 @@ export function shape(b: Bridge) {
            langd: s?.langd ?? b.span + 2 * END, bredd: s?.bredd ?? b.road + 1, typ: s?.typ ?? b.typ };
 }
 
+/** Trummans rör: längd (längs vattnet) och diameter, som broar._pipe_axis. */
+export function pipe(b: Bridge) {
+  const s = settingsFor(b), vrid = s?.vridning ?? 0, flow = b.flow - b.vridning + vrid, road = b.angle - b.vridning + vrid;
+  const sin = Math.max(Math.abs(Math.sin(((flow - road) * Math.PI) / 180)), 0.35);
+  return { length: 2 * ((b.road / 2 + MOUTH) / sin + PIPE_OUT), diameter: s?.diameter ?? b.diameter ?? 1, flow };
+}
+
 export function rect(b: Bridge): Pt[] {
   const g = shape(b);
+  if (g.typ === 'trumma') { const p = pipe(b); return corners({ x: g.x, y: g.y, w: p.length, l: Math.max(p.diameter, 1), rot: p.flow }); }
   return corners({ x: g.x, y: g.y, w: g.langd, l: g.bredd, rot: g.angle });
 }
 

@@ -78,6 +78,42 @@ def test_vattnet_gar_under_bron():
     assert at(open_, 30 - bro[0]["langd"] / 2 - broar.RAMP - 4, 0) == 30.0   # och ned till terrängen
 
 
+def test_trumma():
+    w = world()
+    road, stream, _ = scene(w)
+    n = SIZE // 2 + 1
+    at = lambda g, x, y: float(water._sample(g, w, w.e0 + x, w.n0 + y))
+    found = broar.crossings([(5.0, road)], [("vattendrag", stream)], [])
+    tr = broar.culverts(found, [{"x": 30, "y": 0, "typ": "trumma"}], w)
+    assert len(tr) == 1 and tr[0]["variant"] == "betong" and abs(tr[0]["diameter"] - 0.7) < 0.01
+    assert abs(abs(tr[0]["flow"]) - 90) < 1                          # röret längs bäcken
+    plain, game = np.full((n, n), 30.0, np.float32), np.full((n, n), 30.0, np.float32)
+    near = lambda ms: min(abs(p[1] - w.n0) for _nm, v, _f in ms for p in v)
+    m0 = water.build_water(plain, w, [], [("vattendrag", stream)], [(5.0, road)])
+    m1 = water.build_water(game, w, [], [("vattendrag", stream)], [(5.0, road)], mouths=broar.mouths(tr[0]))
+    assert near(m0) >= 2.5 + water.ROAD_GAP - 0.01                   # utan mynningar: vattnet slutar före vägen
+    assert abs(near(m1) - (2.5 + broar.MOUTH)) < 0.05                # med: fram till vägkanten
+    assert at(game, 30, 0) == 30.0                                  # men inte under vägen
+    ground = lambda e, nn: float(water._sample(game, w, e, nn))
+    parts = broar.mesh(tr[0], ground)
+    lifted = np.full((n, n), 30.0, np.float32)
+    broar.culvert_heights(lifted, w, tr)
+    D = tr[0]["diameter"]
+    assert abs(tr[0]["z"] - (30 - water.EDGE_CLEAR - broar.PIPE_FILL * D + D / 2)) < 1e-4   # vattnet i rörets nedre del
+    assert abs(at(lifted, 30, 0) - tr[0]["h"]) < 0.1 and tr[0]["h"] > 30.3                  # vägen upp över röret
+    assert at(lifted, 30 + 40, 0) == 30.0                                                    # och ned till terrängen
+    assert [m for m, *_ in parts] == ["betong"]
+    v = np.array(parts[0][1])
+    assert np.ptp(v[:, 1]) > 6 and np.ptp(v[:, 0]) < 1.1            # nord–syd, under vägen och ut i diket
+    assert v[:, 2].max() <= 30 - broar.PIPE_COVER + 1e-6            # under vägen (utan culvert_heights)
+    for _m, verts, normals, _uv, tris in parts:
+        vv = np.array(verts)
+        for a, bb, c in tris[::7]:
+            assert np.dot(np.cross(vv[bb] - vv[a], vv[c] - vv[a]), normals[a]) > 0
+    plat = broar.culverts(found, [{"x": 30, "y": 0, "typ": "trumma", "variant": "plat", "diameter": 1.6}], w)[0]
+    assert [m for m, *_ in broar.mesh(plat, ground)] == ["plat"] and plat["diameter"] == 1.6
+
+
 def test_modellen():
     w = world()
     road, stream, _ = scene(w)

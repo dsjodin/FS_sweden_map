@@ -144,6 +144,9 @@ på en för att byta till trumma (vattnet i rör under vägen) eller vägbank, v
 sten eller en bro ur moddkatalogen), ändra längd, bredd, fri höjd över vattnet och räcken, och vrida
 den. Dra den för att flytta den längs vägen. Ändringarna sparas i `maps/<namn>/broar.json` och gäller
 korsningen närmast, även om vägen ritas om lite (se `scripts/broar.py`).
+En **trumma** blir ett rör (betong eller korrugerad plåt) längs vattnet under vägen. Diket går fram
+till vägkanten på båda sidor så att rörets ändar syns, vattnet fyller rörets nedre del, och vägen
+höjs lite över röret där diket är grunt. Diametern går att ändra (standard efter vattendragets bredd).
 
 Läget **Start** väljer var startgården står (en gul gårdsplan som går att dra, med valfri
 bredd, längd och vridning, med eller utan spelets gårdshus, maskinhall och silo) och vilka

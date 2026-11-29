@@ -79,14 +79,16 @@ export interface Data {
 /** Det du ändrat på en bro (maps/<namn>/broar.json): gäller korsningen närmast (x, y). */
 export interface BridgeSettings {
   x: number; y: number;
-  typ?: 'bro' | 'trumma' | 'vagbank'; variant?: 'betong' | 'tra' | 'sten' | 'modd'; modell?: string | null; mod?: string | null;
+  typ?: 'bro' | 'trumma' | 'vagbank'; variant?: 'betong' | 'tra' | 'sten' | 'modd' | 'plat'; modell?: string | null; mod?: string | null;
+  diameter?: number | null;
   langd?: number | null; bredd?: number | null; hojd?: number; racken?: 'stal' | 'tra' | 'sten' | 'inga';
   skift?: number; vridning?: number; lyft?: number;
 }
 /** En korsning mellan väg och vatten med sin bro, från förhandsvisningen (broar.for_editor). */
 export interface Bridge {
   id: string; x: number; y: number; angle: number; span: number; road: number; water: string; h: number;
-  typ: 'bro' | 'trumma' | 'vagbank'; variant: 'betong' | 'tra' | 'sten' | 'modd'; modell: string | null;
+  typ: 'bro' | 'trumma' | 'vagbank'; variant: 'betong' | 'tra' | 'sten' | 'modd' | 'plat'; modell: string | null;
+  flow: number; wide: number; diameter: number | null;   // vattnets riktning (grader) och bredd, trummans rör
   langd: number; bredd: number; hojd: number; racken: 'stal' | 'tra' | 'sten' | 'inga'; skift: number; vridning: number; lyft: number;
   mesh: [string, [number, number, number][], [number, number, number][], [number, number, number][]][];
 }

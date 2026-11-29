@@ -194,7 +194,7 @@
   });
   let zoneTimer: ReturnType<typeof setTimeout> | undefined;
   // Broarna från förhandsvisningen.
-  $effect(() => { if (ready && visible && s) s.setBridges((ui.preview?.broar || []).filter(b => b.typ === 'bro')); });
+  $effect(() => { if (ready && visible && s) s.setBridges((ui.preview?.broar || []).filter(b => b.typ !== 'vagbank')); });
   // Konturerna: läser inte punkterna i det valda, så en dragning bygger inte om dem.
   $effect(() => {
     if (!ready || !visible) return;

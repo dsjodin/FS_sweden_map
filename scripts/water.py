@@ -110,19 +110,22 @@ def road_banks(game, world, transform, water_polys, roads, open_zone=None):
             game[m] = np.maximum(game[m], level)
 
 
-def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges=()):
+def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges=(), mouths=()):
     """Sänker terrängen (game, spelets höjder) under vattnet och returnerar vattenytorna som
     [(namn, vertices [(e, n, höjd)], trianglar [(i, j, k)])]. roads = [(bredd, linje)]:
     under vägar blir det varken vatten eller ränna (trummor och broar). lake_depths = [(yta, djup)]
     för byggeditorns ritade sjöar och dammar, andra vattenytor får LAKE_DEPTH. Vattendrag med en
     klass i STREAM_PARAMS får sin egen bredd och sitt eget djup. bridges = brornas ytor (broar.footprint):
-    där går vattnet och rännan under vägen, och ingen vägbank byggs."""
+    där går vattnet och rännan under vägen, och ingen vägbank byggs. mouths = trummornas mynningar
+    (broar.mouths): där går diket ända fram till vägkanten, så att röret syns."""
     n = game.shape[0]
     transform, _upp = _grid(world, n)
     road_zone = shapely.union_all([ln.buffer(w / 2 + ROAD_GAP) for w, ln in roads]) if roads else None
     open_zone = shapely.union_all(list(bridges)) if bridges else None
     if road_zone is not None and open_zone is not None:
         road_zone = road_zone.difference(open_zone)          # under broarna: vattnet går igenom
+    if road_zone is not None and mouths:
+        road_zone = road_zone.difference(shapely.union_all(list(mouths)))   # diket fram till trumman
     if road_zone is not None:
         shapely.prepare(road_zone)
     inner_sq = world.square(4)

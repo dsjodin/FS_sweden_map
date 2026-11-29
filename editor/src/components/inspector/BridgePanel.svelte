@@ -2,7 +2,7 @@
   // En vald bro: typ, variant, mått, räcken och läge. Ändringarna gäller korsningen och sparas i broar.json.
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
-  import { resetBridge, setBridge, settingsFor, shape } from '../../lib/bridges';
+  import { pipe, resetBridge, setBridge, settingsFor, shape } from '../../lib/bridges';
   import { editor } from '../../lib/state.svelte';
   import type { Bridge, BridgeSettings } from '../../lib/types';
   import Num from '../Num.svelte';
@@ -10,6 +10,7 @@
 
   let { b }: { b: Bridge } = $props();
   const g = $derived(shape(b));
+  const rör = $derived(pipe(b));
   const s = $derived(settingsFor(b));
   const val = <K extends keyof BridgeSettings>(k: K, fallback: NonNullable<BridgeSettings[K]>) => (s?.[k] ?? fallback) as NonNullable<BridgeSettings[K]>;
   const mods = $derived((editor.data?.catalog || []).filter(c => /bro|bridge|brücke/i.test(`${c.name} ${c.category} ${c.file}`)));
@@ -62,6 +63,22 @@
     {/if}
     <p class="muted small">Däcket ligger {b.h.toFixed(1)} m över kartans nollnivå: vägens höjd vid brofästena, men minst vattnet plus fri höjd.</p>
   </Section>
+{:else if val('typ', b.typ) === 'trumma'}
+  <Section title="Trumman">
+    <div class="grid">
+      <span class="muted">Röret</span>
+      <select value={val('variant', b.variant) === 'plat' ? 'plat' : 'betong'}
+              onchange={e => setBridge(b, 'variant', (e.target as HTMLSelectElement).value as BridgeSettings['variant'])}>
+        <option value="betong">Betongrör</option><option value="plat">Korrugerad plåt</option>
+      </select>
+    </div>
+    <div class="row"><Num label="Diameter" value={rör.diameter} min={0.3} max={3} step={0.1} unit="m" width={58}
+      onchange={v => setBridge(b, 'diameter', v)} /></div>
+    <p class="muted small">Röret är {rör.length.toFixed(1)} m: under vägen och 0,6 m ut i diket på var sida. Diket går fram till vägkanten,
+      och röret ligger i dikets botten men minst 0,3 m under vägen.</p>
+  </Section>
+{/if}
+{#if val('typ', b.typ) !== 'vagbank'}
   <Section title="Läge">
     <div class="row"><Num label="Längs vägen" value={val('skift', 0)} min={-50} max={50} step={0.5} unit="m" width={58} onchange={v => setBridge(b, 'skift', v)} /></div>
     <div class="row"><span class="muted">Vridning {val('vridning', 0).toFixed(0)}°</span>
@@ -69,7 +86,7 @@
       <button class="btn" onclick={() => setBridge(b, 'vridning', val('vridning', 0) - 1)}><RotateCcw size={14} />1°</button>
       <button class="btn" onclick={() => setBridge(b, 'vridning', val('vridning', 0) + 1)}><RotateCw size={14} />1°</button>
       <button class="btn" onclick={() => setBridge(b, 'vridning', val('vridning', 0) + 5)}><RotateCw size={14} />5°</button></div>
-    <p class="muted small">Dra bron i kartan för att flytta den längs vägen.</p>
+    <p class="muted small">Dra {val('typ', b.typ) === 'trumma' ? 'trumman' : 'bron'} i kartan för att flytta den längs vägen.</p>
   </Section>
 {/if}
 {#if s}<Section><button class="btn" onclick={() => resetBridge(b)}>Som standard</button></Section>{/if}

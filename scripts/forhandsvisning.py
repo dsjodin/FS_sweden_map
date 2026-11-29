@@ -147,6 +147,7 @@ class Preview:
                                     [p for c, g in areas if c == "water" for p in water._polys(g) if p.area > 50])
             all_bridges = broar.resolve(found, bridges or [], w)
             bro = [b for b in all_bridges if b["typ"] == "bro"]
+            trummor = [b for b in all_bridges if b["typ"] == "trumma"]
             holes = [broar.footprint(b) for b in bro]
             lap("vägar och vatten")
             if own:
@@ -165,10 +166,12 @@ class Preview:
             drawn.roadbed(game, w, ds)
             broar.deck_heights(game, w, bro)
             broar.ramps(game, w, bro)
+            broar.culvert_heights(game, w, trummor)
             lap("vägbankar")
             meshes = water.build_water(game, w, areas, waterways, [(bm.ROAD_STYLE[c][1], ln) for c, ln in roads],
-                                       drawn.lake_depths(ds), [broar.opening(b) for b in bro])
-            bmesh = {b["id"]: broar.mesh(b, lambda e, n: float(water._sample(game, w, e, n))) for b in bro}
+                                       drawn.lake_depths(ds), [broar.opening(b) for b in bro],
+                                       [m for b in trummor for m in broar.mouths(b)])
+            bmesh = {b["id"]: broar.mesh(b, lambda e, n: float(water._sample(game, w, e, n))) for b in bro + trummor}
             lap("vattnet")
             Image.fromarray(labels.astype(np.uint8)).save(self.dir / "nu_index.png", compress_level=1)
             # Färgbilden till 2D-kartan: 2 m per pixel på kartor större än 2 km räcker och går fyra gånger fortare.
