@@ -86,6 +86,9 @@ def main(out=None):
         z.writestr("modell/textures/lov_diffuse.png", tex(leaf, "PNG"))
         z.writestr("modell/varianter.i3d", I3D.replace('<Scene>', '<Scene><TransformGroup name="v" visibility="false">')
                    .replace('</Scene>', '</TransformGroup></Scene>'))
+        z.writestr("modell/kollisionsrot.i3d", I3D.replace('<Scene>', '<Scene><Shape name="rot" shapeId="3" materialIds="10" nonRenderable="true">')
+                   .replace('</Scene>', '</Shape></Scene>').replace('<Shape name="kropp_lod1" shapeId="2" materialIds="10" nodeId="4"/>', '')
+                   .replace('<Shape name="spel" shapeId="4" materialIds="13" translation="0 5 0" nodeId="9"/>', ''))
         z.writestr("modell/trasig.i3d", re.sub(r'shapeId="(\d)"', r'shapeId="9\1"', I3D))
     modeller.MODS, modeller.OUT = mods, tmp / "ut"
     modeller.decode_shapes = lambda data: (10, {1: cube(), 2: cube(), 3: cube(), 4: plane()}, [])
@@ -115,6 +118,8 @@ def main(out=None):
     assert need == ["$data/shared/saknas_diffuse.dds", "$data/shared/saknas_diffuse.png"], need
     var = modeller.ensure("$moddir$FS25_TestLada/modell/varianter.i3d")    # bara dolda delar
     assert var["ok"] and var["varianter"] and var["former"] == 4, var        # alla dolda delar, men inte kollisionen
+    rot = modeller.ensure("$moddir$FS25_TestLada/modell/kollisionsrot.i3d")  # synliga delar under en kollisionsrot
+    assert rot["ok"] and not rot["varianter"] and rot["former"] == 2, rot
     trasig = modeller.ensure("$moddir$FS25_TestLada/modell/trasig.i3d")    # former som inte finns i .shapes
     assert not trasig["ok"] and "6 av 6 saknas" in trasig["fel"], trasig
     again = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")     # ur cachen

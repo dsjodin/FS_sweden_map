@@ -47,7 +47,7 @@ DECODER = ROOT / "tools" / "i3d_gpl" / "i3d_avkoda.py"
 IMPORTER = ROOT / "data" / "verktyg" / "blender-i3d-importer"
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
-VERSION = 2                                      # höj när GLB-filerna ska byggas om
+VERSION = 3                                      # höj när GLB-filerna ska byggas om
 NEED = "saknas.txt"                              # spelets filer som modellerna behöver (spel_export.ps1 -Lista)
 
 
@@ -178,8 +178,12 @@ def _matrix(node):
 
 
 def _hidden(node, show_hidden=False):
-    if node.get("visibility") == "false" and not show_hidden:
-        return True
+    """Noden och allt under den syns inte (visibility="false")."""
+    return node.get("visibility") == "false" and not show_hidden
+
+
+def _no_render(node):
+    """Bara noden själv ritas inte (kollisioner): barnen kan ändå synas, t.ex. under en kollisionsrot."""
     return node.get("nonRenderable") == "true" and node.get("terrainDecal") != "true"
 
 
@@ -192,7 +196,7 @@ def visible_shapes(scene, show_hidden=False):
         if _hidden(node, show_hidden):
             return
         m = parent @ _matrix(node)
-        if node.tag == "Shape" and node.get("shapeId"):
+        if node.tag == "Shape" and node.get("shapeId") and not _no_render(node):
             mats = [int(x) for x in re.split(r"[ ,]+", node.get("materialIds", "").strip()) if x.isdigit()]
             out.append((int(node.get("shapeId")), mats, m))
         kids = [k for k in node if k.tag in ("TransformGroup", "Shape", "Light", "Camera")]
