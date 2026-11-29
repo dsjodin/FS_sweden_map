@@ -27,12 +27,14 @@ const FRAG = `
   uniform vec3 sun; uniform vec3 fogColor; uniform float fogFar;
   varying vec3 vN; varying vec2 vXZ; varying float vDist;
   vec3 layerColor(int i, vec2 p) {
-    if (i == 0) return useTex[0] > 0.5 ? texture2D(t0, p / unit[0]).rgb : col[0];
-    if (i == 1) return useTex[1] > 0.5 ? texture2D(t1, p / unit[1]).rgb : col[1];
-    if (i == 2) return useTex[2] > 0.5 ? texture2D(t2, p / unit[2]).rgb : col[2];
-    if (i == 3) return useTex[3] > 0.5 ? texture2D(t3, p / unit[3]).rgb : col[3];
-    if (i == 4) return useTex[4] > 0.5 ? texture2D(t4, p / unit[4]).rgb : col[4];
-    return useTex[5] > 0.5 ? texture2D(t5, p / unit[5]).rgb : col[5];
+    vec3 c = col[5];
+    if (i == 0) c = useTex[0] > 0.5 ? texture2D(t0, p / unit[0]).rgb : col[0];
+    else if (i == 1) c = useTex[1] > 0.5 ? texture2D(t1, p / unit[1]).rgb : col[1];
+    else if (i == 2) c = useTex[2] > 0.5 ? texture2D(t2, p / unit[2]).rgb : col[2];
+    else if (i == 3) c = useTex[3] > 0.5 ? texture2D(t3, p / unit[3]).rgb : col[3];
+    else if (i == 4) c = useTex[4] > 0.5 ? texture2D(t4, p / unit[4]).rgb : col[4];
+    else if (useTex[5] > 0.5) c = texture2D(t5, p / unit[5]).rgb;
+    return c;
   }
   int labelAt(vec2 px) {
     vec2 uv = (clamp(px, vec2(0.0), vec2(labelRes - 1.0)) + 0.5) / labelRes;

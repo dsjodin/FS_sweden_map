@@ -116,6 +116,8 @@ def save_for_editor(build_dir, osm, world):
     vatten += [{"id": feature_id("water", p), "klass": "vattenyta", "linje": False,
                 "points": rel(p.simplify(1.0).exterior.coords)[:-1]}
                for c, p in water_parts(areas) if c == "water" and p.intersects(sq)]
+    vagar = [f for f in vagar if len(f["points"]) >= 2]           # förenklingen kan krympa små objekt till inget
+    vatten = [f for f in vatten if len(f["points"]) >= (2 if f["linje"] else 3)]
     (build_dir / "vagar.json").write_text(_json.dumps(vagar, ensure_ascii=False), encoding="utf-8")
     (build_dir / "vatten.json").write_text(_json.dumps(vatten, ensure_ascii=False), encoding="utf-8")
 

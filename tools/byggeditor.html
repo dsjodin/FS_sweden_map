@@ -522,6 +522,7 @@ function drawNet() {
   const pick = (e, g) => { L.DomEvent.stop(e); if (tool) { map.fire('click', {latlng: e.latlng}); return; }
                            selGen = g; selDraw = null; selPt = -1; draw(); panel(); };
   for (const f of D.waters) {                        // vattnet från datan
+    if ((f.points || []).length < (f.linje ? 2 : 3)) continue;
     if (gone.has(f.id)) continue;
     const sel = selGen && selGen.f === f;
     const opts = {renderer: canvas, color: sel ? '#ffd400' : WATER_COLOR, interactive: on, opacity: 0.7};
@@ -530,6 +531,7 @@ function drawNet() {
     shape.bindTooltip(`${f.klass} (från datan)`, {sticky: true}).addTo(netLayer).on('click', e => pick(e, {kind: 'vatten', f}));
   }
   for (const f of D.roads) {                         // vägarna från datan
+    if ((f.points || []).length < 2) continue;
     if (gone.has(f.id)) continue;
     const [layer, width] = genRoadStyle(f), sel = selGen && selGen.f === f;
     L.polyline(f.points.map(p => ll(...p)), {renderer: canvas, color: sel ? '#ffd400' : layer === 'asphalt01' ? '#5b6168' : '#d9c48f',
@@ -537,7 +539,7 @@ function drawNet() {
       .bindTooltip(`${f.klass}, ${width} m (från datan)`, {sticky: true}).addTo(netLayer).on('click', e => pick(e, {kind: 'väg', f}));
   }
   for (const d of drawings) {                        // ritade vägar och vatten
-    if (!isNet(d)) continue;
+    if (!isNet(d) || (d.points || []).length < (d.kind === 'vatten' && !isWaterLine(d) ? 3 : 2)) continue;
     const sel = d === selDraw, pts = curve(d.points, d.kurva), lls = pts.map(p => ll(...p));
     const click = e => { L.DomEvent.stop(e); if (tool) { map.fire('click', {latlng: e.latlng}); return; }
                          selDraw = d; selGen = null; selPt = -1; draw(); panel(); };
@@ -838,7 +840,7 @@ function newPlanting(kind) {
 }
 function drawPlantings() {
   for (const d of drawings) {
-    if (d.kind !== 'trädrad' && d.kind !== 'plantering') continue;
+    if ((d.kind !== 'trädrad' && d.kind !== 'plantering') || (d.points || []).length < (d.kind === 'trädrad' ? 2 : 3)) continue;
     const sel = d === selDraw, lls = d.points.map(p => ll(...p)), on = mode === 'trad';
     const opts = {color: sel ? '#ffd400' : '#2e7d32', weight: sel ? 3 : 1.5, dashArray: '5 4', interactive: on};
     const shape = d.kind === 'trädrad' ? L.polyline(lls, opts) : L.polygon(lls, {...opts, fillOpacity: 0.06});
@@ -950,7 +952,7 @@ function draw() {
     poly.on('click', e => { L.DomEvent.stop(e); selFoot = b; selPlace = placed.find(p => p.ref === b.id) || null; draw(); panel(); });
   }
   for (const d of drawings) {
-    if (d.kind !== 'yta') continue;
+    if (d.kind !== 'yta' || (d.points || []).length < 3) continue;
     const isSel = d === selDraw, c = colorOf(d), dash = (d.type === 'sudda vägar' || d.type === 'inga träd') ? '6 4' : null;
     const opts = {color: isSel ? '#1d6fd6' : c, weight: isSel ? 3 : 2, dashArray: dash, interactive: mode === 'mala'};
     const shape = d.kind === 'yta'
@@ -1399,8 +1401,9 @@ function showError(msg) {
   const el = document.getElementById('note');
   el.textContent = 'Fel i byggeditorn: ' + msg; el.hidden = false; el.style.borderColor = '#c62828'; clearTimeout(note.t);
 }
-window.addEventListener('error', e => showError(`${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
-window.addEventListener('unhandledrejection', e => showError(e.reason && e.reason.stack ? e.reason.stack.split('\n').slice(0, 2).join(' ') : String(e.reason)));
+window.addEventListener('error', e => showError(e.error && e.error.stack ? e.error.stack.split('\n').slice(0, 4).join(' ')
+  : `${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`));
+window.addEventListener('unhandledrejection', e => showError(e.reason && e.reason.stack ? e.reason.stack.split('\n').slice(0, 4).join(' ') : String(e.reason)));
 fetch('api/data').then(r => r.json()).then(d => {
   map.fitBounds([[-d.half, -d.half], [d.half, d.half]]);   // vyn först: utan den ritas ingenting alls
   D = d; placed = d.placed || []; drawings = d.drawings || []; D.doors = d.doors || {};
