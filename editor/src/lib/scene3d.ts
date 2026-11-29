@@ -186,6 +186,7 @@ export class Scene3D {
   private grassMat: THREE.Material | null = null;
   private groups: Record<string, THREE.Group> = {};
   private models = new Map<string, Promise<Part[] | null>>();
+  private modelReady = new Map<string, Part[] | null>();   // modeller som har kommit (eller saknas: null)
   private loader = new GLTFLoader();
   private modelInfo = { ok: 0, fel: new Set<string>(), asked: 0, done: 0 };
   private bgen = 0; private tgen = 0;
@@ -623,6 +624,7 @@ export class Scene3D {
       this.modelInfo.ok++;
       return parts.length ? parts : null;
     })().catch(e => { this.modelInfo.fel.add(`${key}: ${(e as Error).message || e}`); return null; })
+      .then(r => { this.modelReady.set(id, r); return r; })
       .finally(() => { this.modelInfo.done++; this.showModelStatus(); }));
     return this.models.get(id)!;
   }
@@ -661,29 +663,38 @@ export class Scene3D {
   /** Spelets trädmodeller närmast kameran, enkla former längre bort. */
   private async updateTrees() {
     if (this.treeBusy) { this.treePending = true; return; }
-    this.treeBusy = true;
     const gen = ++this.tgen, t = this.controls.target, cx = t.x, cy = -t.z;
     this.treeCenter = [cx, cy];
     const d2 = ([x, y]: Tree3D) => (x - cx) ** 2 + (y - cy) ** 2;
     const near = this.treeList.filter(tr => d2(tr) < NEAR_TREES ** 2).sort((a, b) => d2(a) - d2(b)).slice(0, MAX_NEAR);
     const nearSet = new Set(near);
     const stages = [...new Set(near.map(tr => tr[2]).filter(Boolean))];
-    const models: Record<string, Part[] | null> = Object.fromEntries(await Promise.all(stages.map(async st => [st, await this.model('stage', st)])));
+    // Ritas direkt med de modeller som finns och klot för resten, och igen när resten har kommit:
+    // träden ska aldrig saknas medan modellerna görs om.
+    const draw = () => {
+      const has = (st: string) => this.modelReady.get('stage:' + st);
+      const g = this.group('trees');
+      this.simpleTrees(this.treeList.filter(tr => !nearSet.has(tr) || !has(tr[2])), g);
+      const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+      for (const st of stages) {
+        const parts = has(st);
+        if (!parts) continue;
+        const mats = near.filter(tr => tr[2] === st).map(([x, y]) => {
+          const turn = ((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1) * Math.PI * 2;   // fast slumpvridning per träd
+          return new THREE.Matrix4().compose(p.set(x, this.heightAt(x, y), -y), q.setFromAxisAngle(up, turn), one);
+        });
+        this.instanced(parts, mats, g);
+      }
+      this.showModelStatus();
+    };
+    draw();
+    const missing = stages.filter(st => !this.modelReady.has('stage:' + st));
+    if (!missing.length) return;
+    this.treeBusy = true;
+    await Promise.all(missing.map(st => this.model('stage', st)));
     this.treeBusy = false;
     if (this.treePending) { this.treePending = false; this.updateTrees(); return; }
-    if (gen !== this.tgen) return;
-    const g = this.group('trees');
-    this.simpleTrees(this.treeList.filter(tr => !nearSet.has(tr) || !models[tr[2]]), g);
-    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
-    for (const st of stages) {
-      if (!models[st]) continue;
-      const mats = near.filter(tr => tr[2] === st).map(([x, y]) => {
-        const turn = ((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1) * Math.PI * 2;   // fast slumpvridning per träd
-        return new THREE.Matrix4().compose(p.set(x, this.heightAt(x, y), -y), q.setFromAxisAngle(up, turn), one);
-      });
-      this.instanced(models[st]!, mats, g);
-    }
-    this.showModelStatus();
+    if (gen === this.tgen) draw();
   }
 
   /** Moddarnas byggnader, lådor tills modellen har laddats eller om den saknas. */
