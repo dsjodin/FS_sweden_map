@@ -1,8 +1,9 @@
 # Exporterar spelets marktexturer till en zip-fil för byggeditorns 3D-vy (speltexturer.py på servern).
 #
-# Tar bara med färg- och normaltexturerna för marklagren som kartorna använder (gräs, skog, gårdsplan,
-# åker, grus, asfalt) och vattnets normaltextur. Filerna stannar på dina egna datorer: de laddas inte
-# upp någonstans och kommer inte med i modden.
+# Tar med färg- och normaltexturerna för marklagren som kartorna använder (gräs, skog, gårdsplan,
+# åker, grus, asfalt), vattnets normaltextur och trädmodellerna för arterna i kartorna (i3d, shapes
+# och texturer under data\maps\trees). Filerna stannar på dina egna datorer: de laddas inte upp
+# någonstans och kommer inte med i modden. Med -UtanTrad hoppas träden över.
 #
 # Kör i PowerShell på Windows-datorn:
 #   powershell -ExecutionPolicy Bypass -File spel_export.ps1
@@ -13,7 +14,8 @@
 #   python scripts/speltexturer.py data/FS25_speltexturer.zip
 param(
     [string]$Spel = "D:\SteamLibrary\steamapps\common\Farming Simulator 25",
-    [string]$Ut = "$env:USERPROFILE\Downloads\FS25_speltexturer.zip"
+    [string]$Ut = "$env:USERPROFILE\Downloads\FS25_speltexturer.zip",
+    [switch]$UtanTrad
 )
 $ErrorActionPreference = "Stop"
 $terrang = Join-Path $Spel "data\maps\mapUS\textures\terrain"
@@ -28,6 +30,23 @@ foreach ($l in $lager) {
         $f = Get-ChildItem $terrang -File -Filter "$($l)_$typ.*" | Select-Object -First 1
         if ($f) { Copy-Item $f.FullName (Join-Path $tmp $f.Name); $antal++ }
         else { Write-Warning "Saknas: $($l)_$typ" }
+    }
+}
+# Trädmodellerna, med samma sökvägar som i spelet (data\maps\trees\<art>\...), för byggeditorns 3D-vy
+if (-not $UtanTrad) {
+    $arter = @("pinusSylvestris", "lodgepolePine", "betulaErmanii", "aspen", "oak", "tiliaAmurensis", "americanElm")
+    $trad = Join-Path $Spel "data\maps\trees"
+    $mappar = @($arter | ForEach-Object { Join-Path $trad $_ }) + @(Get-ChildItem $trad -Directory |
+        Where-Object { $_.Name -match '^(shared|textures)$' } | ForEach-Object { $_.FullName })
+    foreach ($m in $mappar) {
+        if (-not (Test-Path $m)) { Write-Warning "Saknas: $m"; continue }
+        foreach ($f in Get-ChildItem $m -Recurse -File -Include *.i3d, *.shapes, *.dds, *.png) {
+            $rel = $f.FullName.Substring($Spel.Length).TrimStart('\')
+            $mal = Join-Path $tmp $rel
+            New-Item -ItemType Directory -Force -Path (Split-Path $mal) | Out-Null
+            Copy-Item $f.FullName $mal
+            $antal++
+        }
     }
 }
 $vatten = Get-ChildItem (Join-Path $Spel "data\maps\textures\shared") -File -Filter "water_normal.*" -ErrorAction SilentlyContinue | Select-Object -First 1

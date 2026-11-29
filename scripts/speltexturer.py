@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Spelets marktexturer för byggeditorns 3D-vy.
+"""Spelets marktexturer och trädmodeller för byggeditorns 3D-vy.
 
-Packar upp zip-filen från tools/spel_export.ps1 (spelets DDS-texturer för marklagren) och sparar
-dem som PNG i build/speltexturer/, högst 1024 × 1024 pixlar. Texturerna stannar på servern och
-visas bara i byggeditorn på dina egna datorer.
+Packar upp zip-filen från tools/spel_export.ps1: marklagrens DDS-texturer sparas som PNG i
+build/speltexturer/ (högst 1024 × 1024 pixlar), och spelets trädmodeller (data/maps/trees/...)
+hamnar i data/spel/ med spelets sökvägar, där modeller.py hittar dem. Filerna stannar på servern
+och visas bara i byggeditorn på dina egna datorer.
 
 Användning:
     python scripts/speltexturer.py data/FS25_speltexturer.zip
@@ -12,13 +13,14 @@ import io
 import json
 import sys
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from PIL import Image
 
 from area import ROOT
 
 OUT = ROOT / "build" / "speltexturer"
+GAME = ROOT / "data" / "spel"                   # spelets filer med spelets sökvägar (modeller.py)
 LAYERS = ROOT / "third_party" / "fs25_empty_map" / "tools" / "base_terrain_layers.json"
 MAX_SIZE = 1024
 
@@ -33,9 +35,16 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
-    done, failed = [], []
+    done, failed, game_files = [], [], 0
     with zipfile.ZipFile(sys.argv[1]) as z:
         for info in z.infolist():
+            rel = PurePosixPath(info.filename.replace("\\", "/"))
+            if rel.parts and rel.parts[0] == "data" and ".." not in rel.parts and not info.is_dir():
+                dst = GAME.joinpath(*rel.parts)          # spelets filer (trädmodeller) med spelets sökvägar
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.write_bytes(z.read(info))
+                game_files += 1
+                continue
             name = Path(info.filename).name
             stem, ext = name.rsplit(".", 1) if "." in name else (name, "")
             if ext.lower() not in ("dds", "png"):
@@ -53,7 +62,7 @@ def main():
             done.append(stem)
     (OUT / "texturer.json").write_text(json.dumps({"files": sorted(done), "unitSize": unit_sizes()}, indent=1),
                                        encoding="utf-8")
-    print(f"{len(done)} texturer i {OUT}")
+    print(f"{len(done)} texturer i {OUT}, {game_files} av spelets filer (träd) i {GAME}")
     for f in failed:
         print("  Kunde inte läsa", f, file=sys.stderr)
     return 0 if done else 1

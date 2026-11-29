@@ -30,6 +30,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -105,9 +106,9 @@ class Source:
             if part == "..":
                 if parts:
                     parts.pop()
-            elif part != ".":
+            elif part not in (".", "/"):
                 parts.append(part)
-        return "/".join(parts).replace("$moddir$/", "$moddir$")
+        return ("/" if base.startswith("/") else "") + "/".join(parts).replace("$moddir$/", "$moddir$")
 
 
 def i3d_of(src, ref):
@@ -372,6 +373,9 @@ def convert(ref, dst):
 
 # --- Cache ----------------------------------------------------------------------------------------
 _lock = threading.Lock()
+_busy = {}                                       # nyckel -> lås, så att samma modell görs om en gång
+_failed = {}                                     # nyckel -> (tid, rapport): misslyckanden provas igen efter RETRY s
+RETRY = 300
 
 
 def key_of(ref):
@@ -389,9 +393,18 @@ def ensure(ref):
     key = key_of(ref)
     dst = OUT / f"{key}.glb"
     with _lock:
-        idx = index()
-        if key in idx and (dst.exists() or not idx[key].get("ok")):
-            return idx[key]
+        one = _busy.setdefault(key, threading.Lock())
+    with one:
+        with _lock:
+            idx = index()
+            if key in idx and dst.exists():
+                return idx[key]
+            if key in _failed and time.time() - _failed[key][0] < RETRY:
+                return _failed[key][1]
+        return _convert_and_store(ref, key, dst)
+
+
+def _convert_and_store(ref, key, dst):
     try:
         rep = convert(ref, dst)
     except ModelError as e:
@@ -400,6 +413,10 @@ def ensure(ref):
         rep = {"ok": False, "fel": f"{type(e).__name__}: {e}"}
     rep.update(ref=ref, fil=f"{key}.glb")
     with _lock:
+        if not rep["ok"]:                        # sparas inte: filerna kan komma senare (spel_export.ps1)
+            _failed[key] = (time.time(), rep)
+            return rep
+        _failed.pop(key, None)
         idx = index()
         idx[key] = rep
         (OUT / "index.json").write_text(json.dumps(idx, indent=1, ensure_ascii=False), encoding="utf-8")

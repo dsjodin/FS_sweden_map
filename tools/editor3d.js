@@ -7,9 +7,13 @@
 // höjderna kommer däremot från samma uträkning som bygget.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const CONIFERS = /^(spruce|pinus|lodgepole)/;
 const MAX_GRID = 1025;                       // högst så många höjdpunkter per sida i terrängnätet
+const NEAR_TREES = 350;                      // m från kameran där träden ritas med spelets modeller
+const MAX_NEAR = 6000;                       // högst så många träd med riktiga modeller
+const MOVE_UPDATE = 80;                      // m kameran ska flytta sig innan träden närmast räknas om
 
 const VERT = `
   varying vec3 vN; varying vec2 vXZ; varying float vDist;
@@ -73,6 +77,8 @@ export class View3D {
     const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.copy(this.sun).multiplyScalar(1000);
     this.scene.add(dl, new THREE.HemisphereLight(0xdfefff, 0x5b5a40, 1.0));
     this.groups = {};
+    this.models = new Map(); this.loader = new GLTFLoader(); this.modelInfo = {ok: 0, fel: new Set()};
+    this.bgen = 0; this.tgen = 0; this.treeCenter = null; this.treeBusy = false; this.treeList = [];
     this.info = document.createElement('div'); this.info.className = 'v3info'; el.appendChild(this.info);
     this.info.innerHTML = `<b>3D</b> · vänster mus vrider, höger flyttar, hjulet zoomar · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går,
       <kbd>Q</kbd>/<kbd>E</kbd> ned/upp, <kbd>Shift</kbd> fortare · <span class="v3stat"></span>`;
@@ -187,7 +193,7 @@ export class View3D {
   group(name) {                        // en grupp objekt som byggs om från början
     if (this.groups[name]) {
       this.scene.remove(this.groups[name]);
-      this.groups[name].traverse(o => { if (o.geometry) o.geometry.dispose(); });
+      this.groups[name].traverse(o => { if (o.geometry && !o.geometry.userData.keep) o.geometry.dispose(); });
     }
     return this.scene.add(this.groups[name] = new THREE.Group()), this.groups[name];
   }
@@ -205,21 +211,52 @@ export class View3D {
 
   refreshObjects() {                   // träd och byggnader ur byggeditorns tillstånd
     if (!this.h) return;
-    this.buildTrees(this.api.trees());
+    this.treeList = this.api.trees(); this.treeCenter = null; this.updateTrees();
     this.buildBuildings(this.api.buildings());
   }
 
-  buildTrees(trees) {
-    const g = this.group('trees');
-    const con = trees.filter(t => CONIFERS.test(t[2] || '')), broad = trees.filter(t => !CONIFERS.test(t[2] || ''));
+  // Spelets och moddarnas modeller (scripts/modeller.py gör om dem till GLB). Varje modell blir en
+  // lista med delar (geometri i modellens koordinater och material), som ritas med instansering.
+  model(kind, key) {
+    const id = kind + ':' + key;
+    if (!this.models.has(id)) this.models.set(id, (async () => {
+      const url = kind === 'ref' ? 'api/modell?ref=' + encodeURIComponent(key) : 'api/tradmodell?stage=' + encodeURIComponent(key);
+      const r = await (await fetch(url)).json();
+      if (!r.ok) { this.modelInfo.fel.add(`${key}: ${r.fel}`); return null; }
+      const gltf = await this.loader.loadAsync(r.url);
+      gltf.scene.updateMatrixWorld(true);
+      const parts = [];
+      gltf.scene.traverse(o => {
+        if (!o.isMesh) return;
+        const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+        geo.userData.keep = true;
+        parts.push({geometry: geo, material: o.material});
+      });
+      this.modelInfo.ok++;
+      return parts.length ? parts : null;
+    })().catch(e => { this.modelInfo.fel.add(`${key}: ${e.message || e}`); return null; }));
+    return this.models.get(id);
+  }
+
+  instanced(parts, matrices, group) {
+    for (const part of parts) {
+      const im = new THREE.InstancedMesh(part.geometry, part.material, matrices.length);
+      matrices.forEach((m, i) => im.setMatrixAt(i, m));
+      im.castShadow = im.receiveShadow = true;
+      group.add(im);
+    }
+  }
+
+  simpleTrees(list, g) {                // enkla former: långt bort, eller när modellen saknas
+    const con = list.filter(t => CONIFERS.test(t[2] || '')), broad = list.filter(t => !CONIFERS.test(t[2] || ''));
     const height = st => { const m = /stage0*(\d+)/.exec(st || ''); return 4 + (m ? +m[1] : 3) * 2.4; };
-    const add = (list, geo, color, crownAt) => {
-      if (!list.length) return;
-      const crown = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({color}), list.length);
+    const add = (items, geo, color, crownAt) => {
+      if (!items.length) return;
+      const crown = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({color}), items.length);
       const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.09, 1, 5).translate(0, 0.5, 0),
-                                            new THREE.MeshLambertMaterial({color: 0x5a4632}), list.length);
+                                            new THREE.MeshLambertMaterial({color: 0x5a4632}), items.length);
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-      list.forEach(([x, y, st], i) => {
+      items.forEach(([x, y, st], i) => {
         const h = height(st), gy = this.heightAt(x, y);
         crown.setMatrixAt(i, m.compose(p.set(x, gy + h * crownAt, -y), q, s.set(h, h, h)));
         trunk.setMatrixAt(i, m.compose(p.set(x, gy, -y), q, s.set(h * 0.3, h, h * 0.3)));   // stammen 0,2–0,4 m tjock
@@ -230,8 +267,35 @@ export class View3D {
     add(broad, new THREE.IcosahedronGeometry(0.26, 1).scale(1, 0.9, 1), 0x4f7f34, 0.62);
   }
 
-  buildBuildings(list) {
-    const g = this.group('buildings');
+  async updateTrees() {                 // spelets trädmodeller närmast kameran, enkla former längre bort
+    if (this.treeBusy) { this.treePending = true; return; }
+    this.treeBusy = true;
+    const gen = ++this.tgen, t = this.controls.target, cx = t.x, cy = -t.z;
+    this.treeCenter = [cx, cy];
+    const d2 = ([x, y]) => (x - cx) ** 2 + (y - cy) ** 2;
+    const near = this.treeList.filter(tr => d2(tr) < NEAR_TREES ** 2).sort((a, b) => d2(a) - d2(b)).slice(0, MAX_NEAR);
+    const nearSet = new Set(near);
+    const stages = [...new Set(near.map(tr => tr[2]).filter(Boolean))];
+    const models = Object.fromEntries(await Promise.all(stages.map(async st => [st, await this.model('stage', st)])));
+    this.treeBusy = false;
+    if (this.treePending) { this.treePending = false; this.updateTrees(); return; }
+    if (gen !== this.tgen) return;
+    const g = this.group('trees');
+    this.simpleTrees(this.treeList.filter(tr => !nearSet.has(tr) || !models[tr[2]]), g);
+    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    for (const st of stages) {
+      if (!models[st]) continue;
+      const mats = near.filter(tr => tr[2] === st).map(([x, y]) => {
+        const turn = ((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1) * Math.PI * 2;   // fast slumpvridning per träd
+        return new THREE.Matrix4().compose(p.set(x, this.heightAt(x, y), -y), q.setFromAxisAngle(up, turn), one);
+      });
+      this.instanced(models[st], mats, g);
+    }
+    this.showModelStatus();
+  }
+
+  buildBuildings(list) {                // moddarnas byggnader, lådor tills modellen har laddats eller om den saknas
+    const gen = ++this.bgen, g = this.group('buildings');
     if (!list.length) return;
     const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
                                           new THREE.MeshLambertMaterial({color: 0x9c3b2e}), list.length);
@@ -239,6 +303,8 @@ export class View3D {
     const roofGeo = new THREE.ExtrudeGeometry(roofShape, {depth: 1, bevelEnabled: false}).translate(0, 0, -0.5);
     const roofs = new THREE.InstancedMesh(roofGeo, new THREE.MeshLambertMaterial({color: 0x3b3b3b}), list.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    const place = b => new THREE.Matrix4().compose(new THREE.Vector3(b.x, this.heightAt(b.x, b.y), -b.y),
+      new THREE.Quaternion().setFromAxisAngle(up, b.rot * Math.PI / 180), new THREE.Vector3(1, 1, 1));
     list.forEach((b, i) => {
       const gy = this.heightAt(b.x, b.y), wall = Math.max(3, Math.min(8, Math.min(b.w, b.l) * 0.45));
       q.setFromAxisAngle(up, b.rot * Math.PI / 180);
@@ -246,6 +312,24 @@ export class View3D {
       roofs.setMatrixAt(i, m.compose(p.set(b.x, gy + wall, -b.y), q, s.set(b.w * 1.05, Math.min(b.w, 12) * 0.7, b.l * 1.04)));
     });
     g.add(walls, roofs);
+    const byFile = new Map();
+    list.forEach((b, i) => { if (b.file) { if (!byFile.has(b.file)) byFile.set(b.file, []); byFile.get(b.file).push(i); } });
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const [file, idx] of byFile) {
+      this.model('ref', file).then(parts => {
+        if (!parts || gen !== this.bgen) return;
+        this.instanced(parts, idx.map(i => place(list[i])), g);
+        idx.forEach(i => { walls.setMatrixAt(i, zero); roofs.setMatrixAt(i, zero); });
+        walls.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = true;
+        this.showModelStatus();
+      });
+    }
+  }
+
+  showModelStatus() {
+    const f = this.modelInfo.fel.size;
+    this.status(`förhandsvisning ${this.meta ? this.meta.ms : '?'} ms · ${this.modelInfo.ok} modeller` + (f ? `, ${f} saknas` : ''));
+    this.info.title = [...this.modelInfo.fel].slice(0, 20).join('\n');
   }
 
   move(dt) {                           // gå med WASD, Q/E ned och upp
@@ -268,6 +352,8 @@ export class View3D {
     this.controls.update();
     const p = this.camera.position, ground = this.heightAt(p.x, -p.z) + 1.8;
     if (p.y < ground) p.y = ground;     // aldrig under marken
+    const t = this.controls.target;
+    if (this.h && (!this.treeCenter || Math.hypot(t.x - this.treeCenter[0], -t.z - this.treeCenter[1]) > MOVE_UPDATE)) this.updateTrees();
     this.renderer.render(this.scene, this.camera);
   }
 }

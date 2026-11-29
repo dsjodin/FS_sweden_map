@@ -22,12 +22,14 @@ Användning:
     python scripts/byggeditor.py [--map tysslinge] [--port 8080]
 """
 import argparse
+import re
 import json
 import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 import rasterio
@@ -222,6 +224,19 @@ def main():
                 "waterAreas": drawn.WATER_AREAS})
         return claude["session"]
 
+    import modeller
+    mod_name = project.config.get("mod_name") or f"FS25_{project.name.capitalize()}"
+
+    def tree_ref(stage):
+        """Modellen för en trädstorlek (t.ex. 'oak_stage04'): granarna ur prefab-paketet finns i den
+        byggda modden, spelets egna träd i data/spel (spel_export.ps1)."""
+        art = stage.split("_")[0]
+        if not re.fullmatch(r"[A-Za-z]+_[A-Za-z0-9_]+", stage):
+            return ""
+        if art in obj.PREFAB_TREES:
+            return str(project.build / mod_name / "maps" / "trees" / art / f"{stage}.i3d")
+        return f"{obj.TREE_DIR}/{art}/{stage}.i3d"
+
     files = {"/": (TEMPLATE, "text/html; charset=utf-8"),
              "/js/editor3d.js": (ROOT / "tools" / "editor3d.js", "text/javascript; charset=utf-8"),
              "/js/claude_panel.js": (ROOT / "tools" / "claude_panel.js", "text/javascript; charset=utf-8"),
@@ -265,6 +280,17 @@ def main():
                 ok, why = claude_available()
                 st = claude["session"].status() if claude["session"] else {"running": False, "proposals": [], "log": []}
                 return self.send(200, json.dumps({"available": ok, "why": why, **st}, ensure_ascii=False).encode())
+            if path in ("/api/modell", "/api/tradmodell"):
+                q = parse_qs(urlparse(self.path).query)
+                ref = q.get("ref", [""])[0] if path == "/api/modell" else tree_ref(q.get("stage", [""])[0])
+                if not ref:
+                    return self.send(400, b'{"ok": false, "fel": "ingen modell"}')
+                rep = modeller.ensure(ref)
+                return self.send(200, json.dumps({**rep, "url": "modell/" + rep["fil"]}, ensure_ascii=False).encode())
+            if path.startswith("/modell/"):
+                f = modeller.OUT / Path(path).name
+                if f.suffix == ".glb" and f.exists():
+                    return self.send(200, f.read_bytes(), "model/gltf-binary")
             if path == "/api/texturer":
                 return self.send(200, json.dumps(textures()).encode())
             if path.startswith("/tex/"):

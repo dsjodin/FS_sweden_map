@@ -18,6 +18,7 @@ data/*/savegame*/
 # Moddar, spelets maskinfiler och fastighetsgränser: bara på våra egna datorer
 data/mods/
 data/fordon/
+data/spel/
 data/*/fastigheter.geojson
 
 # Externa verktyg (GPL-avkodaren för modellfiler, se tools/i3d_gpl/README.md)
