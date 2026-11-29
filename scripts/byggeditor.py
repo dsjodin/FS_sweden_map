@@ -280,6 +280,13 @@ def main():
                 ok, why = claude_available()
                 st = claude["session"].status() if claude["session"] else {"running": False, "proposals": [], "log": []}
                 return self.send(200, json.dumps({"available": ok, "why": why, **st}, ensure_ascii=False).encode())
+            if path == "/prev/ruta":
+                q = parse_qs(urlparse(self.path).query)
+                try:
+                    win = preview.window(float(q["x"][0]), float(q["y"][0]), min(float(q["r"][0]), 400))
+                except (KeyError, ValueError):
+                    win = None
+                return self.send(200, json.dumps(win or {"ok": False}).encode())
             if path in ("/api/modell", "/api/tradmodell"):
                 q = parse_qs(urlparse(self.path).query)
                 ref = q.get("ref", [""])[0] if path == "/api/modell" else tree_ref(q.get("stage", [""])[0])

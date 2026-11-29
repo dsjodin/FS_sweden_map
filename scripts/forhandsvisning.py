@@ -14,6 +14,7 @@ och vatten med drawings.roadbed och water.build_water, alltså samma kod som byg
 kommer med: fälten och skogen som ritade ytor tar bort (marken målas om men fältgränserna räknas
 inte om) och nya träd i ritad skog.
 """
+import base64
 import json
 import threading
 import time
@@ -95,6 +96,7 @@ class Preview:
             k = 2 if labels.shape[0] > 2048 else 1
             bm.save_ground_image(self.dir / "nu_marklager.png", labels[::k, ::k], [g for c, g in areas if c == "water"], w,
                                  compress_level=1)
+            self.game = game                      # full upplösning, för window()
             h = game[::HEIGHT_STEP, ::HEIGHT_STEP].astype("<f4")
             (self.dir / "nu_hojd.bin").write_bytes(h.tobytes())
             self.version += 1
@@ -105,3 +107,19 @@ class Preview:
             return {"ok": True, "version": self.version, "ms": round((time.time() - t0) * 1000),
                     "n": int(h.shape[0]), "cell": cell, "size": w.size, "labelRes": int(labels.shape[0]),
                     "layers": bm.GROUND_NAMES, "water": rel}
+
+    def window(self, x, y, r):
+        """Höjderna med full upplösning (2 m) i en kvadrat runt (x, y) (meter från mitten, y norrut), för
+        3D-vyns täta nät nära kameran. Kvadraten flyttas in om den hamnar utanför kartan."""
+        game = getattr(self, "game", None)
+        if game is None:
+            return None
+        n_all = game.shape[0]
+        upp = self.world.size / (n_all - 1)
+        k = int(min(2 * r / upp, n_all - 1)) + 1
+        c0 = int(round((x + self.world.half) / upp - (k - 1) / 2))
+        r0 = int(round((self.world.half - y) / upp - (k - 1) / 2))
+        c0, r0 = max(0, min(n_all - k, c0)), max(0, min(n_all - k, r0))
+        win = game[r0:r0 + k, c0:c0 + k].astype("<f4")
+        return {"ok": True, "n": k, "cell": upp, "x0": c0 * upp - self.world.half, "y0": self.world.half - r0 * upp,
+                "h": base64.b64encode(win.tobytes()).decode("ascii")}

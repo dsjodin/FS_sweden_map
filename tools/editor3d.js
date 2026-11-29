@@ -2,9 +2,9 @@
 // (scripts/forhandsvisning.py), spelets egna marktexturer om de finns (speltexturer.py), vatten,
 // träd och byggnader. Koordinater som i spelet: x österut, z söderut, y uppåt, origo i kartans mitt.
 //
-// Det här är ingen kopia av spelets grafik: byggnader och maskiner är enkla lådor med rätt mått,
-// träden enkla former med rätt storlek, och gräs och grödor ritas inte. Marken, vägarna, vattnet och
-// höjderna kommer däremot från samma uträkning som bygget.
+// Byggnaderna och träden är spelets och moddarnas egna modeller (scripts/modeller.py), marken har
+// spelets texturer, och höjderna, vägarna och vattnet kommer från samma uträkning som bygget. Ljuset
+// och gräset är three.js egna, inte spelets, och maskiner och grödor visas inte.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -15,21 +15,20 @@ const NEAR_TREES = 350;                      // m från kameran där träden rit
 const MAX_NEAR = 6000;                       // högst så många träd med riktiga modeller
 const MOVE_UPDATE = 80;                      // m kameran ska flytta sig innan träden närmast räknas om
 
-const VERT = `
-  varying vec3 vN; varying vec2 vXZ; varying float vDist;
-  void main() {
-    vN = normal; vXZ = position.xz;
-    vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    vDist = -mv.z;
-    gl_Position = projectionMatrix * mv;
-  }`;
-const FRAG = `
-  precision highp float;
+const DETAIL = 300;                          // m: sidan på rutan med spelets fulla höjdupplösning (2 m) runt kameran
+const GRASS_R = 70;                          // m: gräs ritas så här långt från kameran
+const GRASS_STEP = 0.9;                      // m mellan grästuvorna
+
+// Marklagren blandas in i three.js standardmaterial (onBeforeCompile), så att terrängen får samma
+// ljus, skuggor och dimma som modellerna. Lagret i de fyra närmaste pixlarna (1 m) blandas, så att
+// kanterna blir mjuka, och spelets normaltexturer ger ytan struktur.
+const SPLAT_DECL = `
   uniform sampler2D labels; uniform float labelRes; uniform float size;
-  uniform sampler2D t0, t1, t2, t3, t4, t5;
-  uniform float unit[6]; uniform float useTex[6]; uniform vec3 col[6];
-  uniform vec3 sun; uniform vec3 fogColor; uniform float fogFar;
-  varying vec3 vN; varying vec2 vXZ; varying float vDist;
+  uniform sampler2D t0, t1, t2, t3, t4, t5, n0, n1, n2, n3, n4, n5;
+  uniform float unit[6]; uniform float useTex[6]; uniform float useNrm[6]; uniform vec3 col[6];
+  uniform vec4 hole;                          // rutan där det täta nätet ligger: (x0, z0, x1, z1), tom om x0 > x1
+  varying vec2 vXZ; varying vec3 vWN;
+  vec3 splatN;
   vec3 layerColor(int i, vec2 p) {
     vec3 c = col[5];
     if (i == 0) c = useTex[0] > 0.5 ? texture2D(t0, p / unit[0]).rgb : col[0];
@@ -40,30 +39,52 @@ const FRAG = `
     else if (useTex[5] > 0.5) c = texture2D(t5, p / unit[5]).rgb;
     return c;
   }
+  vec3 layerNormal(int i, vec2 p) {           // tangentrummets normal (x, y i texturen, z ut ur ytan)
+    vec3 n = vec3(0.5, 0.5, 1.0);
+    if (i == 0 && useNrm[0] > 0.5) n = texture2D(n0, p / unit[0]).rgb;
+    else if (i == 1 && useNrm[1] > 0.5) n = texture2D(n1, p / unit[1]).rgb;
+    else if (i == 2 && useNrm[2] > 0.5) n = texture2D(n2, p / unit[2]).rgb;
+    else if (i == 3 && useNrm[3] > 0.5) n = texture2D(n3, p / unit[3]).rgb;
+    else if (i == 4 && useNrm[4] > 0.5) n = texture2D(n4, p / unit[4]).rgb;
+    else if (i == 5 && useNrm[5] > 0.5) n = texture2D(n5, p / unit[5]).rgb;
+    return n * 2.0 - 1.0;
+  }
   int labelAt(vec2 px) {
     vec2 uv = (clamp(px, vec2(0.0), vec2(labelRes - 1.0)) + 0.5) / labelRes;
     return int(texture2D(labels, uv).r * 255.0 + 0.5);
   }
-  void main() {
-    // Marklagret i de fyra närmaste pixlarna (1 m) blandas, så att kanterna blir mjuka som i spelet.
-    vec2 px = (vXZ + size * 0.5) / size * labelRes - 0.5;
-    vec2 i0 = floor(px), f = px - i0;
-    vec3 c = layerColor(labelAt(i0), vXZ) * (1.0 - f.x) * (1.0 - f.y)
-           + layerColor(labelAt(i0 + vec2(1.0, 0.0)), vXZ) * f.x * (1.0 - f.y)
-           + layerColor(labelAt(i0 + vec2(0.0, 1.0)), vXZ) * (1.0 - f.x) * f.y
-           + layerColor(labelAt(i0 + vec2(1.0, 1.0)), vXZ) * f.x * f.y;
-    vec3 n = normalize(vN);
-    float light = 0.42 + 0.7 * max(dot(n, normalize(sun)), 0.0);
-    vec3 rgb = c * light;
-    float fog = clamp(vDist / fogFar, 0.0, 1.0);
-    gl_FragColor = vec4(mix(rgb, fogColor, fog * fog), 1.0);
-  }`;
+`;
+const SPLAT_MAIN = `
+  if (hole.x < hole.z && vXZ.x > hole.x && vXZ.x < hole.z && vXZ.y > hole.y && vXZ.y < hole.w) discard;
+  vec2 lp = (vXZ + size * 0.5) / size * labelRes - 0.5;
+  vec2 i0 = floor(lp), f = lp - i0;
+  int a = labelAt(i0), b = labelAt(i0 + vec2(1.0, 0.0)), c = labelAt(i0 + vec2(0.0, 1.0)), d = labelAt(i0 + vec2(1.0, 1.0));
+  float wa = (1.0 - f.x) * (1.0 - f.y), wb = f.x * (1.0 - f.y), wc = (1.0 - f.x) * f.y, wd = f.x * f.y;
+  diffuseColor.rgb *= layerColor(a, vXZ) * wa + layerColor(b, vXZ) * wb + layerColor(c, vXZ) * wc + layerColor(d, vXZ) * wd;
+  vec3 tn = layerNormal(a, vXZ) * wa + layerNormal(b, vXZ) * wb + layerNormal(c, vXZ) * wc + layerNormal(d, vXZ) * wd;
+  vec3 N = normalize(vWN), T = normalize(vec3(1.0, 0.0, 0.0) - N * N.x), B = cross(T, N);
+  splatN = normalize(T * tn.x + B * tn.y + N * max(tn.z, 0.2));
+`;
+
+function grassTexture() {                     // grässtrån som genomskinlig bild, ritad på en canvas
+  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 128;
+  const g = cv.getContext('2d');
+  for (let i = 0; i < 70; i++) {
+    const x = 4 + Math.random() * 120, h = 50 + Math.random() * 75, lean = (Math.random() - 0.5) * 30;
+    const shade = 90 + Math.random() * 70;
+    g.strokeStyle = `rgb(${shade * 0.55 | 0},${shade | 0},${shade * 0.35 | 0})`; g.lineWidth = 1.5 + Math.random() * 2;
+    g.beginPath(); g.moveTo(x, 128); g.quadraticCurveTo(x + lean * 0.3, 128 - h * 0.6, x + lean, 128 - h); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
 
 export class View3D {
   constructor(el, api) {
     this.el = el; this.api = api; this.visible = false; this.keys = new Set(); this.meta = null;
     this.renderer = new THREE.WebGLRenderer({antialias: true});
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.1;
+    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     el.appendChild(this.renderer.domElement);
     this.scene = new THREE.Scene();
     this.sky = new THREE.Color(0xbcd3e6);
@@ -73,9 +94,12 @@ export class View3D {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.maxPolarAngle = Math.PI * 0.49;
     this.controls.enableDamping = true;
-    this.sun = new THREE.Vector3(0.5, 0.8, 0.3).normalize();
-    const dl = new THREE.DirectionalLight(0xffffff, 1.6); dl.position.copy(this.sun).multiplyScalar(1000);
-    this.scene.add(dl, new THREE.HemisphereLight(0xdfefff, 0x5b5a40, 1.0));
+    this.sun = new THREE.Vector3(0.45, 0.7, 0.35).normalize();
+    const dl = this.sunLight = new THREE.DirectionalLight(0xfff4e0, 2.4);
+    dl.castShadow = true; dl.shadow.mapSize.set(4096, 4096); dl.shadow.bias = -0.0004; dl.shadow.normalBias = 0.6;
+    Object.assign(dl.shadow.camera, {left: -220, right: 220, top: 220, bottom: -220, near: 1, far: 2000});
+    this.scene.add(dl, dl.target, new THREE.HemisphereLight(0xcfe3ff, 0x4a4630, 1.1));
+    this.detail = null; this.detailAt = null; this.grassAt = null; this.grassTex = grassTexture();
     this.groups = {};
     this.models = new Map(); this.loader = new GLTFLoader(); this.modelInfo = {ok: 0, fel: new Set()};
     this.bgen = 0; this.tgen = 0; this.treeCenter = null; this.treeBusy = false; this.treeList = [];
@@ -112,6 +136,15 @@ export class View3D {
   }
 
   heightAt(x, y) {                     // bilinjärt i höjdnätet, x österut och y norrut
+    const d = this.detail;
+    if (d) {                            // spelets fulla upplösning nära kameran
+      const c = (x - d.x0) / d.cell, r = (d.y0 - y) / d.cell;
+      if (c >= 0 && r >= 0 && c <= d.n - 1 && r <= d.n - 1) {
+        const c0 = Math.min(d.n - 2, Math.floor(c)), r0 = Math.min(d.n - 2, Math.floor(r)), fc = c - c0, fr = r - r0, H = d.h;
+        return H[r0 * d.n + c0] * (1 - fc) * (1 - fr) + H[r0 * d.n + c0 + 1] * fc * (1 - fr)
+             + H[(r0 + 1) * d.n + c0] * (1 - fc) * fr + H[(r0 + 1) * d.n + c0 + 1] * fc * fr;
+      }
+    }
     if (!this.h) return 0;
     const {n, cell, size} = this.grid, c = (x + size / 2) / cell, r = (size / 2 - y) / cell;
     const c0 = Math.max(0, Math.min(n - 2, Math.floor(c))), r0 = Math.max(0, Math.min(n - 2, Math.floor(r)));
@@ -124,12 +157,14 @@ export class View3D {
     if (this.tex) return;
     const loader = new THREE.TextureLoader(), max = this.renderer.capabilities.getMaxAnisotropy();
     const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
-    this.tex = await Promise.all(info.layers.map(name => new Promise(res => {
-      if (!info.files.includes(name + '_diffuse')) return res(null);
-      loader.load('tex/' + name + '_diffuse.png', t => {
-        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = max; t.colorSpace = THREE.SRGBColorSpace; res(t);
+    const get = (name, srgb) => new Promise(res => {
+      if (!info.files.includes(name)) return res(null);
+      loader.load('tex/' + name + '.png', t => {
+        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = max; if (srgb) t.colorSpace = THREE.SRGBColorSpace; res(t);
       }, undefined, () => res(null));
-    })));
+    });
+    this.tex = await Promise.all(info.layers.map(name => get(name + '_diffuse', true)));
+    this.nrm = await Promise.all(info.layers.map(name => get(name + '_normal', false)));
     this.texInfo = info;
     this.texWhite = white;
   }
@@ -160,34 +195,125 @@ export class View3D {
     this.status(`förhandsvisning ${meta.ms} ms`);
   }
 
+  terrainMaterial(hole) {               // standardmaterial med marklagren inblandade (se SPLAT_MAIN)
+    const info = this.texInfo, cols = info.layers.map(l => new THREE.Color(...(info.colors[l] || [128, 128, 128]).map(x => x / 255)));
+    cols.forEach(c => c.convertSRGBToLinear());
+    const uni = {labels: this.labelUniform, labelRes: this.labelResUniform, size: {value: this.meta.size},
+      unit: {value: info.layers.map(l => info.unitSize[l] || 2)}, useTex: {value: this.tex.map(t => t ? 1 : 0)},
+      useNrm: {value: this.nrm.map(t => t ? 1 : 0)}, col: {value: cols}, hole: {value: hole}};
+    this.tex.forEach((t, i) => { uni['t' + i] = {value: t || this.texWhite}; });
+    this.nrm.forEach((t, i) => { uni['n' + i] = {value: t || this.texWhite}; });
+    const mat = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 0.95, metalness: 0});
+    mat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, uni);
+      sh.vertexShader = 'varying vec2 vXZ;\nvarying vec3 vWN;\n' + sh.vertexShader
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvXZ = (modelMatrix * vec4(transformed, 1.0)).xz; vWN = normalize(mat3(modelMatrix) * normal);');
+      sh.fragmentShader = SPLAT_DECL + sh.fragmentShader
+        .replace('#include <map_fragment>', SPLAT_MAIN)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize((viewMatrix * vec4(splatN, 0.0)).xyz);');
+    };
+    return mat;
+  }
+
   buildTerrain(labelImg, meta) {
     const {n, size} = this.grid;
     const cv = document.createElement('canvas'); cv.width = labelImg.width; cv.height = labelImg.height;
     const ctx = cv.getContext('2d'); ctx.drawImage(labelImg, 0, 0);
     const px = ctx.getImageData(0, 0, cv.width, cv.height).data, lab = new Uint8Array(cv.width * cv.height);
     for (let i = 0; i < lab.length; i++) lab[i] = px[i * 4];
+    this.labels = {data: lab, res: cv.width};
     const lt = new THREE.DataTexture(lab, cv.width, cv.height, THREE.RedFormat, THREE.UnsignedByteType);
     lt.magFilter = lt.minFilter = THREE.NearestFilter; lt.flipY = false; lt.needsUpdate = true;
+    if (!this.labelUniform) { this.labelUniform = {value: lt}; this.labelResUniform = {value: cv.width}; }
+    else { this.labelUniform.value.dispose(); this.labelUniform.value = lt; this.labelResUniform.value = cv.width; }
     if (!this.terrain || this.terrain.geometry.parameters.widthSegments !== n - 1) {
       if (this.terrain) { this.scene.remove(this.terrain); this.terrain.geometry.dispose(); }
       const g = new THREE.PlaneGeometry(size, size, n - 1, n - 1);
       g.rotateX(-Math.PI / 2);
-      const info = this.texInfo, cols = info.layers.map(l => new THREE.Color(...(info.colors[l] || [128, 128, 128]).map(x => x / 255)));
-      const uni = {labels: {value: lt}, labelRes: {value: cv.width}, size: {value: meta.size},
-        unit: {value: info.layers.map(l => info.unitSize[l] || 2)}, useTex: {value: this.tex.map(t => t ? 1 : 0)},
-        col: {value: cols}, sun: {value: this.sun}, fogColor: {value: this.sky}, fogFar: {value: 3500}};
-      this.tex.forEach((t, i) => { uni['t' + i] = {value: t || this.texWhite}; });
-      this.terrain = new THREE.Mesh(g, new THREE.ShaderMaterial({uniforms: uni, vertexShader: VERT, fragmentShader: FRAG}));
+      this.hole = new THREE.Vector4(1, 0, 0, 0);
+      this.terrain = new THREE.Mesh(g, this.terrainMaterial(this.hole));
+      this.terrain.receiveShadow = true;
       this.scene.add(this.terrain);
-    } else {
-      const u = this.terrain.material.uniforms;
-      u.labels.value.dispose(); u.labels.value = lt; u.labelRes.value = cv.width;
     }
     const pos = this.terrain.geometry.attributes.position;
     for (let i = 0; i < pos.count; i++) pos.setY(i, this.h[i]);
     pos.needsUpdate = true;
     this.terrain.geometry.computeVertexNormals();
     this.terrain.geometry.computeBoundingSphere();
+    this.detailAt = null; this.grassAt = null;            // räknas om kring kameran i loop()
+  }
+
+  async updateDetail() {                // tätt nät (2 m) kring kameran, ur förhandsvisningens fulla höjdkarta
+    if (this.detailBusy || !this.meta) return;
+    this.detailBusy = true;
+    const t = this.controls.target, cx = Math.round(t.x / 2) * 2, cy = Math.round(-t.z / 2) * 2;
+    try {
+      const r = await (await fetch(`prev/ruta?x=${cx}&y=${cy}&r=${DETAIL / 2}&v=${this.meta.version}`)).json();
+      if (!r.ok) return;
+      const raw = Uint8Array.from(atob(r.h), ch => ch.charCodeAt(0));
+      const h = new Float32Array(raw.buffer), n = r.n, side = (n - 1) * r.cell;
+      this.detail = {h, n, cell: r.cell, x0: r.x0, y0: r.y0};
+      if (!this.detailMesh || this.detailMesh.geometry.parameters.widthSegments !== n - 1) {
+        if (this.detailMesh) { this.scene.remove(this.detailMesh); this.detailMesh.geometry.dispose(); }
+        const g = new THREE.PlaneGeometry(side, side, n - 1, n - 1); g.rotateX(-Math.PI / 2);
+        this.detailMesh = new THREE.Mesh(g, this.terrainMaterial(new THREE.Vector4(1, 0, 0, 0)));
+        this.detailMesh.receiveShadow = true; this.scene.add(this.detailMesh);
+      }
+      const pos = this.detailMesh.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) pos.setY(i, h[i]);
+      pos.needsUpdate = true;
+      this.detailMesh.position.set(r.x0 + side / 2, 0, -(r.y0 - side / 2));
+      this.detailMesh.geometry.computeVertexNormals(); this.detailMesh.geometry.computeBoundingSphere();
+      const m = 2 * this.grid.cell;     // grovnätet hålls kvar en bit in under kanterna, så att inga glipor syns
+      this.hole.set(r.x0 + m, -r.y0 + m, r.x0 + side - m, -r.y0 + side - m);
+      this.detailAt = [cx, cy];
+      this.grassAt = null;
+    } finally { this.detailBusy = false; }
+  }
+
+  labelAt(x, y) {                      // marklagret (index) i punkten
+    const L = this.labels, s = this.meta.size;
+    if (!L) return -1;
+    const c = Math.floor((x + s / 2) / s * L.res), r = Math.floor((s / 2 - y) / s * L.res);
+    return c < 0 || r < 0 || c >= L.res || r >= L.res ? -1 : L.data[r * L.res + c];
+  }
+
+  updateGrass() {                       // grästuvor på gräsytorna (marklager 0) närmast kameran
+    const t = this.controls.target, cx = t.x, cy = -t.z, g = this.group('grass');
+    this.grassAt = [cx, cy];
+    const pts = [];
+    let seed = 1;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let y = Math.floor((cy - GRASS_R) / GRASS_STEP) * GRASS_STEP; y < cy + GRASS_R; y += GRASS_STEP)
+      for (let x = Math.floor((cx - GRASS_R) / GRASS_STEP) * GRASS_STEP; x < cx + GRASS_R; x += GRASS_STEP) {
+        seed = (Math.abs(Math.round(x * 73856093) ^ Math.round(y * 19349663)) % 2147483646) + 1;   // samma tuvor varje gång
+        const px = x + (rnd() - 0.5) * GRASS_STEP, py = y + (rnd() - 0.5) * GRASS_STEP;
+        if ((px - cx) ** 2 + (py - cy) ** 2 > GRASS_R ** 2 || this.labelAt(px, py) !== 0) continue;
+        pts.push([px, py, rnd()]);
+      }
+    if (!pts.length) return;
+    if (!this.grassGeo) {
+      const a = new THREE.PlaneGeometry(1.1, 0.55).translate(0, 0.27, 0), b = a.clone().rotateY(Math.PI / 2);
+      const pos = [...a.attributes.position.array, ...b.attributes.position.array];
+      const uv = [...a.attributes.uv.array, ...b.attributes.uv.array];
+      const idx = [...a.index.array, ...[...b.index.array].map(i => i + 4)];
+      this.grassGeo = new THREE.BufferGeometry();
+      this.grassGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      this.grassGeo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => i % 3 === 1 ? 1 : 0), 3));
+      this.grassGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      this.grassGeo.setIndex(idx); this.grassGeo.userData.keep = true;
+      this.grassMat = new THREE.MeshStandardMaterial({map: this.grassTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1});
+    }
+    const im = new THREE.InstancedMesh(this.grassGeo, this.grassMat, pts.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
+    const col = new THREE.Color();
+    pts.forEach(([x, y, r], i) => {
+      const k = 0.7 + r * 0.6;
+      im.setMatrixAt(i, m.compose(p.set(x, this.heightAt(x, y) - 0.03, -y), q.setFromAxisAngle(up, r * 6.28), s.set(k, k, k)));
+      im.setColorAt(i, col.setHSL(0.22 + r * 0.06, 0.45, 0.45 + r * 0.15));
+    });
+    im.receiveShadow = true;
+    g.add(im);
   }
 
   group(name) {                        // en grupp objekt som byggs om från början
@@ -261,6 +387,7 @@ export class View3D {
         crown.setMatrixAt(i, m.compose(p.set(x, gy + h * crownAt, -y), q, s.set(h, h, h)));
         trunk.setMatrixAt(i, m.compose(p.set(x, gy, -y), q, s.set(h * 0.3, h, h * 0.3)));   // stammen 0,2–0,4 m tjock
       });
+      crown.castShadow = trunk.castShadow = true;
       g.add(crown, trunk);
     };
     add(con, new THREE.ConeGeometry(0.17, 0.82, 7).translate(0, 0.41, 0), 0x234d2a, 0.18);
@@ -311,6 +438,7 @@ export class View3D {
       walls.setMatrixAt(i, m.compose(p.set(b.x, gy, -b.y), q, s.set(b.w, wall, b.l)));
       roofs.setMatrixAt(i, m.compose(p.set(b.x, gy + wall, -b.y), q, s.set(b.w * 1.05, Math.min(b.w, 12) * 0.7, b.l * 1.04)));
     });
+    walls.castShadow = roofs.castShadow = walls.receiveShadow = true;
     g.add(walls, roofs);
     const byFile = new Map();
     list.forEach((b, i) => { if (b.file) { if (!byFile.has(b.file)) byFile.set(b.file, []); byFile.get(b.file).push(i); } });
@@ -352,7 +480,10 @@ export class View3D {
     this.controls.update();
     const p = this.camera.position, ground = this.heightAt(p.x, -p.z) + 1.8;
     if (p.y < ground) p.y = ground;     // aldrig under marken
-    const t = this.controls.target;
+    const t = this.controls.target, sl = this.sunLight;
+    sl.target.position.copy(t); sl.position.copy(t).addScaledVector(this.sun, 800);    // skuggorna följer kameran
+    if (this.h && (!this.detailAt || Math.hypot(t.x - this.detailAt[0], -t.z - this.detailAt[1]) > DETAIL / 4)) this.updateDetail();
+    if (this.h && this.detailAt && (!this.grassAt || Math.hypot(t.x - this.grassAt[0], -t.z - this.grassAt[1]) > GRASS_R / 3)) this.updateGrass();
     if (this.h && (!this.treeCenter || Math.hypot(t.x - this.treeCenter[0], -t.z - this.treeCenter[1]) > MOVE_UPDATE)) this.updateTrees();
     this.renderer.render(this.scene, this.camera);
   }
