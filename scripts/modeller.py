@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+"""Spelets och moddarnas 3D-modeller som GLB-filer för byggeditorns 3D-vy.
+
+Läser en modell (.i3d med .i3d.shapes och texturer) ur en modd i data/mods eller ur spelets filer
+(exporterade med tools/spel_export.ps1 till data/spel/), och skriver en GLB-fil (glTF 2.0) som
+three.js kan visa: build/modeller/<nyckel>.glb. Bara det som syns i spelet kommer med: osynliga
+delar, kollisioner och lägre LOD-nivåer hoppas över. Texturerna blir högst TEX_MAX pixlar stora.
+
+Själva avkodningen av .i3d.shapes (GIANTS binära format) görs av tools/i3d_gpl/i3d_avkoda.py, ett
+eget program under GPL-3 som körs i en egen process. Se tools/i3d_gpl/README.md för hur avkodaren
+hämtas. Filerna stannar på servern och visas bara i byggeditorn på dina egna datorer.
+
+Modeller anges som i spelets XML-filer:
+    $moddir$FS25_Modd/placeable/lada.xml     en byggnad ur en modd (som i mod_katalog.py)
+    $moddir$FS25_Modd/modell/lada.i3d        en i3d-fil ur en modd
+    $data/maps/trees/oak/oak_stage04.i3d     spelets egna filer (data/spel/)
+
+Användning:
+    python scripts/modeller.py --katalog              alla byggnader i moddkatalogen
+    python scripts/modeller.py '$moddir$FS25_X/a.xml' en modell, med en rapport om vad som gick
+"""
+import argparse
+import hashlib
+import io
+import json
+import math
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path, PurePosixPath
+
+import numpy as np
+from PIL import Image
+
+from area import ROOT
+
+OUT = ROOT / "build" / "modeller"
+MODS = ROOT / "data" / "mods"
+GAME = ROOT / "data" / "spel"                    # spelets filer från spel_export.ps1
+DECODER = ROOT / "tools" / "i3d_gpl" / "i3d_avkoda.py"
+IMPORTER = ROOT / "data" / "verktyg" / "blender-i3d-importer"
+TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
+FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
+VERSION = 1                                      # höj när GLB-filerna ska byggas om
+
+
+class ModelError(Exception):
+    pass
+
+
+# --- Filer ur moddar och spelet -------------------------------------------------------------------
+class Source:
+    """Läser filer relativt en modell, ur en moddzip eller spelets exporterade filer."""
+
+    def __init__(self, ref):
+        self.ref = ref
+        self.zips = {}
+
+    def _zip(self, mod):
+        if mod not in self.zips:
+            path = MODS / f"{mod}.zip"
+            if not path.exists():
+                cand = [p for p in MODS.glob("*.zip") if p.stem.lower() == mod.lower()]
+                if not cand:
+                    raise ModelError(f"moddfilen {mod}.zip saknas i data/mods")
+                path = cand[0]
+            self.zips[mod] = zipfile.ZipFile(path)
+        return self.zips[mod]
+
+    def read(self, ref):
+        """Bytes för en fil: '$moddir$Modd/sökväg', '$data/sökväg' eller en vanlig sökväg."""
+        if ref.startswith("$moddir$"):
+            mod, _, rel = ref[len("$moddir$"):].partition("/")
+            z = self._zip(mod)
+            names = {n.lower(): n for n in z.namelist()}
+            name = names.get(rel.lower())
+            if name is None:
+                raise ModelError(f"{rel} saknas i {mod}.zip")
+            return z.read(name)
+        if ref.startswith("$data/") or ref.startswith("$dataS/"):
+            path = GAME / ref[1:]
+            alt = [path, path.with_suffix(".dds")]
+            for p in alt:
+                if p.exists():
+                    return p.read_bytes()
+            raise ModelError(f"spelets fil {ref} saknas i data/spel (kör tools/spel_export.ps1)")
+        p = Path(ref)
+        if not p.exists():
+            raise ModelError(f"{ref} saknas")
+        return p.read_bytes()
+
+    @staticmethod
+    def join(base, rel):
+        """Sökväg till rel sett från filen base (samma prefix som base)."""
+        if rel.startswith("$"):
+            return rel
+        parent = PurePosixPath(base).parent
+        parts = []
+        for part in (parent / rel).parts:
+            if part == "..":
+                if parts:
+                    parts.pop()
+            elif part != ".":
+                parts.append(part)
+        return "/".join(parts).replace("$moddir$/", "$moddir$")
+
+
+def i3d_of(src, ref):
+    """i3d-filen för en referens: en placeable-XML pekar ut den med <filename>."""
+    if ref.lower().endswith(".i3d"):
+        return ref
+    text = src.read(ref).decode("utf-8", "replace")
+    m = re.search(r"<filename>\s*([^<]+?\.i3d)\s*</filename>", text) or \
+        re.search(r'filename="([^"]+?\.i3d)"', text)
+    if not m:
+        raise ModelError(f"{ref} pekar inte ut någon i3d-fil")
+    rel = m.group(1).strip()
+    if rel.startswith("$moddir$") or rel.startswith("$data"):
+        return rel
+    mod = ref[len("$moddir$"):].split("/")[0] if ref.startswith("$moddir$") else None
+    # Placeable-XML:er anger i3d-filen relativt moddens rot, inte relativt XML-filen.
+    return f"$moddir${mod}/{rel}" if mod else Source.join(ref, rel)
+
+
+# --- Avkodning (eget program under GPL-3) ---------------------------------------------------------
+def decode_shapes(data):
+    """Formerna i en .i3d.shapes-fil, avkodade av tools/i3d_gpl/i3d_avkoda.py i en egen process."""
+    if not (IMPORTER / "blender_i3d_importer" / "i3d_shapes_reader.py").exists():
+        raise ModelError("avkodaren saknas: se tools/i3d_gpl/README.md (git clone till data/verktyg)")
+    with tempfile.TemporaryDirectory() as tmp:
+        src, dst = Path(tmp) / "a.i3d.shapes", Path(tmp) / "a.json"
+        src.write_bytes(data)
+        r = subprocess.run([sys.executable, str(DECODER), str(IMPORTER), str(src), str(dst)],
+                           capture_output=True, text=True, timeout=300)
+        if r.returncode != 0 or not dst.exists():
+            raise ModelError("avkodningen misslyckades: " + (r.stderr.strip().splitlines() or ["okänt fel"])[-1])
+        out = json.loads(dst.read_text(encoding="utf-8"))
+    import base64
+    shapes = {}
+    for s in out["shapes"]:
+        arr = lambda k, t: np.frombuffer(base64.b64decode(s[k]), dtype=t) if k in s else None   # noqa: E731
+        shapes[s["id"]] = {"name": s["namn"], "pos": arr("pos", "<f4").reshape(-1, 3),
+                           "nrm": None if "nrm" not in s else arr("nrm", "<f4").reshape(-1, 3),
+                           "uv": None if "uv" not in s else arr("uv", "<f4").reshape(-1, 2),
+                           "idx": arr("idx", "<u4"), "parts": s["delar"]}
+    return out["version"], shapes, out.get("fel", [])
+
+
+# --- Scenen i i3d-filen ---------------------------------------------------------------------------
+def _vec(text, default):
+    try:
+        v = [float(x) for x in (text or "").split()]
+        return v if len(v) == 3 else default
+    except ValueError:
+        return default
+
+
+def _matrix(node):
+    """Lokal 4×4-matris ur translation, rotation (grader, X först, sedan Y och Z) och scale."""
+    t = _vec(node.get("translation"), [0, 0, 0])
+    rx, ry, rz = (math.radians(a) for a in _vec(node.get("rotation"), [0, 0, 0]))
+    s = _vec(node.get("scale"), [1, 1, 1])
+    cx, sx, cy, sy, cz, sz = math.cos(rx), math.sin(rx), math.cos(ry), math.sin(ry), math.cos(rz), math.sin(rz)
+    Rx = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]])
+    Ry = np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]])
+    Rz = np.array([[cz, -sz, 0], [sz, cz, 0], [0, 0, 1]])
+    m = np.eye(4)
+    m[:3, :3] = Rz @ Ry @ Rx @ np.diag(s)
+    m[:3, 3] = t
+    return m
+
+
+def _hidden(node):
+    if node.get("visibility") == "false":
+        return True
+    return node.get("nonRenderable") == "true" and node.get("terrainDecal") != "true"
+
+
+def visible_shapes(scene):
+    """[(shapeId, [materialId], världsmatris)] för det som syns: LOD-grupper ger bara första barnet."""
+    out = []
+
+    def walk(node, parent):
+        if _hidden(node):
+            return
+        m = parent @ _matrix(node)
+        if node.tag == "Shape" and node.get("shapeId"):
+            mats = [int(x) for x in re.split(r"[ ,]+", node.get("materialIds", "").strip()) if x.isdigit()]
+            out.append((int(node.get("shapeId")), mats, m))
+        kids = [k for k in node if k.tag in ("TransformGroup", "Shape", "Light", "Camera")]
+        if node.get("lodDistance"):              # LOD-grupp: barn nummer två och framåt är sämre nivåer
+            kids = kids[:1]
+        for k in kids:
+            walk(k, m)
+    for top in scene:
+        walk(top, np.eye(4))
+    return out
+
+
+# --- Texturer --------------------------------------------------------------------------------------
+class Textures:
+    def __init__(self, src, i3d_ref, files):
+        self.src, self.base, self.files, self.cache, self.missing = src, i3d_ref, files, {}, set()
+
+    def get(self, file_id, kind):
+        """(png- eller jpeg-bytes, mime, har genomskinlighet) eller None."""
+        if file_id is None or file_id not in self.files:
+            return None
+        ref = Source.join(self.base, self.files[file_id])
+        if (ref, kind) in self.cache:
+            return self.cache[(ref, kind)]
+        res = None
+        for cand in (ref, re.sub(r"\.(png|tga|jpg)$", ".dds", ref, flags=re.I)):
+            try:
+                img = Image.open(io.BytesIO(self.src.read(cand)))
+                img.load()
+                break
+            except (ModelError, OSError, ValueError) as e:
+                img, err = None, e
+        if img is None:
+            self.missing.add(f"{ref} ({err})")
+        else:
+            if max(img.size) > TEX_MAX:
+                f = TEX_MAX / max(img.size)
+                img = img.resize((max(1, int(img.width * f)), max(1, int(img.height * f))), Image.LANCZOS)
+            alpha = img.mode in ("RGBA", "LA") and kind == "diffuse" and \
+                bool((np.array(img.getchannel("A")) < 128).mean() > 0.01)
+            buf = io.BytesIO()
+            if alpha or kind == "normal":
+                img.convert("RGBA" if alpha else "RGB").save(buf, "PNG", optimize=False, compress_level=6)
+                res = (buf.getvalue(), "image/png", alpha)
+            else:
+                img.convert("RGB").save(buf, "JPEG", quality=85)
+                res = (buf.getvalue(), "image/jpeg", False)
+        self.cache[(ref, kind)] = res
+        return res
+
+
+# --- GLB --------------------------------------------------------------------------------------------
+class GLB:
+    """En minimal glTF 2.0-skrivare: noder med matris, en mesh per form, material och bilder."""
+
+    def __init__(self):
+        self.bin = bytearray()
+        self.g = {"asset": {"version": "2.0", "generator": "FS_sweden_map modeller.py"}, "scene": 0,
+                  "scenes": [{"nodes": []}], "nodes": [], "meshes": [], "accessors": [], "bufferViews": [],
+                  "materials": [], "textures": [], "images": [], "samplers": [{"wrapS": 10497, "wrapT": 10497}]}
+        self.images = {}
+
+    def _view(self, data, target=None):
+        while len(self.bin) % 4:
+            self.bin.append(0)
+        view = {"buffer": 0, "byteOffset": len(self.bin), "byteLength": len(data)}
+        if target:
+            view["target"] = target
+        self.bin += data
+        self.g["bufferViews"].append(view)
+        return len(self.g["bufferViews"]) - 1
+
+    def accessor(self, arr, kind, target=34962):
+        arr = np.ascontiguousarray(arr)
+        comp = {np.dtype("float32"): 5126, np.dtype("uint32"): 5125}[arr.dtype]
+        acc = {"bufferView": self._view(arr.tobytes(), target), "componentType": comp, "count": int(arr.shape[0]),
+               "type": kind}
+        if kind == "VEC3" and arr.dtype == np.float32:
+            acc["min"], acc["max"] = arr.min(axis=0).tolist(), arr.max(axis=0).tolist()
+        self.g["accessors"].append(acc)
+        return len(self.g["accessors"]) - 1
+
+    def image(self, tex):
+        key = hashlib.sha1(tex[0]).hexdigest()
+        if key not in self.images:
+            self.g["images"].append({"bufferView": self._view(tex[0]), "mimeType": tex[1]})
+            self.g["textures"].append({"source": len(self.g["images"]) - 1, "sampler": 0})
+            self.images[key] = len(self.g["textures"]) - 1
+        return self.images[key]
+
+    def material(self, color, diffuse, normal):
+        m = {"pbrMetallicRoughness": {"baseColorFactor": color, "metallicFactor": 0.0, "roughnessFactor": 0.85}}
+        if diffuse:
+            m["pbrMetallicRoughness"]["baseColorTexture"] = {"index": self.image(diffuse)}
+            if diffuse[2]:
+                m["alphaMode"], m["alphaCutoff"], m["doubleSided"] = "MASK", 0.5, True
+        if normal:
+            m["normalTexture"] = {"index": self.image(normal)}
+        self.g["materials"].append(m)
+        return len(self.g["materials"]) - 1
+
+    def write(self, path):
+        self.g["buffers"] = [{"byteLength": len(self.bin)}]
+        js = json.dumps(self.g, separators=(",", ":")).encode()
+        js += b" " * (-len(js) % 4)
+        while len(self.bin) % 4:
+            self.bin.append(0)
+        total = 12 + 8 + len(js) + 8 + len(self.bin)
+        with open(path, "wb") as f:
+            f.write(struct.pack("<III", 0x46546C67, 2, total))
+            f.write(struct.pack("<II", len(js), 0x4E4F534A) + js)
+            f.write(struct.pack("<II", len(self.bin), 0x004E4942) + bytes(self.bin))
+
+
+def convert(ref, dst):
+    """Gör om modellen ref till GLB-filen dst. Returnerar en rapport (dict)."""
+    src = Source(ref)
+    i3d_ref = i3d_of(src, ref)
+    root = ET.fromstring(src.read(i3d_ref))
+    files = {int(f.get("fileId")): f.get("filename") for f in root.iter("File") if f.get("fileId")}
+    mats = {}
+    for m in root.iter("Material"):
+        tex = m.find("Texture")
+        nrm = m.find("Normalmap")
+        color = [float(x) for x in (m.get("diffuseColor") or "0.8 0.8 0.8 1").split()][:4]
+        mats[int(m.get("materialId"))] = {"color": (color + [1.0] * 4)[:4],
+                                         "tex": int(tex.get("fileId")) if tex is not None else None,
+                                         "nrm": int(nrm.get("fileId")) if nrm is not None else None}
+    shapes_el = root.find("Shapes")
+    ext = shapes_el.get("externalShapesFile") if shapes_el is not None else None
+    if not ext:
+        raise ModelError("i3d-filen har inga externa former (.i3d.shapes)")
+    version, shapes, decode_errors = decode_shapes(src.read(Source.join(i3d_ref, ext)))
+    scene = root.find("Scene")
+    if scene is None:
+        raise ModelError("i3d-filen saknar <Scene>")
+    tex = Textures(src, i3d_ref, files)
+    glb = GLB()
+    mat_index = {}
+    n_tris = 0
+    for sid, mat_ids, m in visible_shapes(scene):
+        s = shapes.get(sid)
+        if s is None:
+            continue
+        prims = []
+        parts = s["parts"] or [[0, len(s["idx"])]]
+        attrs = {"POSITION": glb.accessor(s["pos"].astype(np.float32), "VEC3")}
+        if s["nrm"] is not None and len(s["nrm"]) == len(s["pos"]):
+            attrs["NORMAL"] = glb.accessor(s["nrm"].astype(np.float32), "VEC3")
+        if s["uv"] is not None and len(s["uv"]) == len(s["pos"]):
+            uv = s["uv"].astype(np.float32).copy()
+            if FLIP_V:
+                uv[:, 1] = 1.0 - uv[:, 1]
+            attrs["TEXCOORD_0"] = glb.accessor(uv, "VEC2")
+        for k, (first, count) in enumerate(parts):
+            idx = s["idx"][first:first + count]
+            if not len(idx):
+                continue
+            mid = mat_ids[k] if k < len(mat_ids) else (mat_ids[-1] if mat_ids else None)
+            if mid not in mat_index:
+                info = mats.get(mid, {"color": [0.7, 0.7, 0.7, 1], "tex": None, "nrm": None})
+                mat_index[mid] = glb.material(info["color"] if info["tex"] is None else [1, 1, 1, 1],
+                                              tex.get(info["tex"], "diffuse"), tex.get(info["nrm"], "normal"))
+            prims.append({"attributes": attrs, "indices": glb.accessor(idx.astype(np.uint32), "SCALAR", 34963),
+                          "material": mat_index[mid]})
+            n_tris += len(idx) // 3
+        if not prims:
+            continue
+        glb.g["meshes"].append({"name": s["name"], "primitives": prims})
+        glb.g["nodes"].append({"name": s["name"], "mesh": len(glb.g["meshes"]) - 1,
+                               "matrix": m.T.flatten().tolist()})          # glTF: kolumnvis
+        glb.g["scenes"][0]["nodes"].append(len(glb.g["nodes"]) - 1)
+    if not glb.g["nodes"]:
+        raise ModelError("inga synliga former i modellen")
+    glb.write(dst)
+    return {"ok": True, "i3d": i3d_ref, "format": version, "former": len(glb.g["nodes"]), "trianglar": n_tris,
+            "texturer": len(glb.g["images"]), "saknade_texturer": sorted(tex.missing)[:10],
+            "avkodningsfel": decode_errors[:5], "kb": dst.stat().st_size // 1024}
+
+
+# --- Cache ----------------------------------------------------------------------------------------
+_lock = threading.Lock()
+
+
+def key_of(ref):
+    return hashlib.sha1(f"{VERSION}|{ref}".encode()).hexdigest()[:16]
+
+
+def index():
+    path = OUT / "index.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def ensure(ref):
+    """GLB-filen för ref (gör om den bara första gången). Returnerar rapporten med "fil"."""
+    OUT.mkdir(parents=True, exist_ok=True)
+    key = key_of(ref)
+    dst = OUT / f"{key}.glb"
+    with _lock:
+        idx = index()
+        if key in idx and (dst.exists() or not idx[key].get("ok")):
+            return idx[key]
+    try:
+        rep = convert(ref, dst)
+    except ModelError as e:
+        rep = {"ok": False, "fel": str(e)}
+    except Exception as e:                       # okänt i3d-innehåll: rapportera, krascha inte servern
+        rep = {"ok": False, "fel": f"{type(e).__name__}: {e}"}
+    rep.update(ref=ref, fil=f"{key}.glb")
+    with _lock:
+        idx = index()
+        idx[key] = rep
+        (OUT / "index.json").write_text(json.dumps(idx, indent=1, ensure_ascii=False), encoding="utf-8")
+    return rep
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("ref", nargs="*", help="modeller att göra om")
+    ap.add_argument("--katalog", action="store_true", help="alla byggnader i build/mod_katalog/katalog.json")
+    ap.add_argument("--om", action="store_true", help="gör om även de som redan finns")
+    args = ap.parse_args()
+    refs = list(args.ref)
+    if args.katalog:
+        cat = ROOT / "build" / "mod_katalog" / "katalog.json"
+        if not cat.exists():
+            sys.exit("Katalogen saknas: kör python scripts/mod_katalog.py data/mods")
+        refs += [c["path"] for c in json.loads(cat.read_text(encoding="utf-8"))]
+    if not refs:
+        ap.print_help()
+        return 1
+    if args.om:
+        idx = index()
+        for r in refs:
+            idx.pop(key_of(r), None)
+        OUT.mkdir(parents=True, exist_ok=True)
+        (OUT / "index.json").write_text(json.dumps(idx, indent=1, ensure_ascii=False), encoding="utf-8")
+    ok = 0
+    for r in refs:
+        rep = ensure(r)
+        ok += bool(rep.get("ok"))
+        if rep.get("ok"):
+            extra = f", {len(rep['saknade_texturer'])} texturer saknas" if rep["saknade_texturer"] else ""
+            print(f"OK   {r}: format {rep['format']}, {rep['former']} former, {rep['trianglar']} trianglar, "
+                  f"{rep['texturer']} texturer, {rep['kb']} kB{extra}")
+            for t in rep["saknade_texturer"][:3]:
+                print(f"       saknas: {t}")
+        else:
+            print(f"FEL  {r}: {rep['fel']}")
+    print(f"\n{ok} av {len(refs)} modeller klara i {OUT}")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

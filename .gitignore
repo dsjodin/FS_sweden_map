@@ -19,3 +19,6 @@ data/*/savegame*/
 data/mods/
 data/fordon/
 data/*/fastigheter.geojson
+
+# Externa verktyg (GPL-avkodaren för modellfiler, se tools/i3d_gpl/README.md)
+data/verktyg/
