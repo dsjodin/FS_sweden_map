@@ -33,6 +33,51 @@ pip install -r requirements.txt
 `rasterio` levereras med GDAL inbyggt, så inga GDAL-paket från apt behövs.
 Python 3.11 (Debian 12) och senare fungerar.
 
+### 2b. Med Docker i stället (valfritt)
+
+Containern har Python med paketen, avkodaren för spelets modellfiler och den byggda
+editorn. Ingen venv behövs, och samma miljö kör både byggeditorn och skripten. Kartdata,
+spelfiler och moddar ligger kvar i `data/`, `build/` och `maps/` på servern: de monteras
+in i containern och hamnar aldrig i avbildningen.
+
+Installera Docker Engine med Compose (version 2.24 eller senare) enligt
+[docs.docker.com/engine/install/debian](https://docs.docker.com/engine/install/debian/), och
+lägg till din användare i gruppen `docker` (logga ut och in efteråt):
+
+```bash
+sudo usermod -aG docker $USER
+```
+
+Skapa en `.env` i repot (checkas inte in) med det som ska gälla:
+
+```bash
+cat > .env <<'SLUT'
+KARTA=tysslinge
+UID=1000
+GID=1000
+ANTHROPIC_API_KEY=
+SLUT
+```
+
+`UID` och `GID` är din användares (`id -u` och `id -g`), så att filerna som containern skriver
+blir dina. Lämna `ANTHROPIC_API_KEY` tom om Claude inte ska användas. Bygg och starta:
+
+```bash
+docker compose build
+docker compose up -d                  # byggeditorn på http://ClaudeVM:8080
+docker compose logs -f                # vad servern skriver, Ctrl+C slutar titta
+```
+
+Skripten körs i samma container. Lantmäteriets inloggning skickas med från skalet:
+
+```bash
+docker compose run --rm editor python scripts/build_map.py --map tysslinge
+docker compose run --rm -e LM_USER -e LM_PASSWORD editor python scripts/pipeline.py --map tysslinge
+```
+
+Efter `git pull` bygger `docker compose build` om avbildningen med de nya skripten och den nya
+editorn. `docker compose down` stoppar byggeditorn.
+
 ### 3. Hämta data
 
 ```bash

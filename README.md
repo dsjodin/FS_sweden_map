@@ -294,6 +294,15 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+Eller med Docker, där byggeditorn, skripten och avkodaren för modellfilerna följer med
+(se `docs/installation.md`):
+
+```bash
+docker compose build
+docker compose up -d                                          # byggeditorn på port 8080
+docker compose run --rm editor python scripts/build_map.py --map tysslinge
+```
+
 ## Licenser för data
 
 - OpenStreetMap: © OpenStreetMap-bidragsgivare, ODbL.

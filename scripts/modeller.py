@@ -24,6 +24,7 @@ import hashlib
 import io
 import json
 import math
+import os
 import re
 import struct
 import subprocess
@@ -44,7 +45,7 @@ OUT = ROOT / "build" / "modeller"
 MODS = ROOT / "data" / "mods"
 GAME = ROOT / "data" / "spel"                    # spelets filer från spel_export.ps1
 DECODER = ROOT / "tools" / "i3d_gpl" / "i3d_avkoda.py"
-IMPORTER = ROOT / "data" / "verktyg" / "blender-i3d-importer"
+IMPORTER = Path(os.environ.get("I3D_IMPORTER") or ROOT / "data" / "verktyg" / "blender-i3d-importer")   # containern: /opt
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
 VERSION = 4                                      # höj när GLB-filerna ska byggas om

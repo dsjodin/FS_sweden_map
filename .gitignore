@@ -26,3 +26,6 @@ data/verktyg/
 
 # Byggeditorns källkod: beroenden (den byggda sidan i tools/editor_dist checkas in)
 editor/node_modules/
+
+# Hemligheter för containern (ANTHROPIC_API_KEY m.m.)
+.env
