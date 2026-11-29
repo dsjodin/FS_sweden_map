@@ -1,4 +1,4 @@
-# Exporterar spelets marktexturer till en zip-fil för byggeditorns 3D-vy (speltexturer.py på servern).
+﻿# Exporterar spelets marktexturer till en zip-fil för byggeditorns 3D-vy (speltexturer.py på servern).
 #
 # Tar med färg- och normaltexturerna för marklagren som kartorna använder (gräs, skog, gårdsplan,
 # åker, grus, asfalt), vattnets normaltextur och trädmodellerna för arterna i kartorna (i3d, shapes

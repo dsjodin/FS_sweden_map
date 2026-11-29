@@ -1,4 +1,4 @@
-# Exporterar spelets maskiner till en zip-fil för fordon_katalog.py på servern.
+﻿# Exporterar spelets maskiner till en zip-fil för fordon_katalog.py på servern.
 #
 # Tar bara med maskinernas XML-filer (namn, märke, kategori, pris, mått) och butiksbilderna
 # (store_*.dds), inga modeller eller texturer. Filerna stannar på dina egna datorer.
