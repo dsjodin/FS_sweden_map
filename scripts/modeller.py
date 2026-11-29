@@ -453,7 +453,10 @@ def needed():
     data/spel sedan dess."""
     path = OUT / NEED
     lines = path.read_text(encoding="utf-8").split() if path.exists() else []
-    return {n for n in lines if n.startswith("$data") and not (GAME / n[1:]).exists()}
+
+    def present(n):                              # spelet har .dds där i3d-filen skriver .png: en räcker
+        return any((GAME / v[1:]).exists() for v in (n, re.sub(r"\.(png|tga|jpg)$", ".dds", n, flags=re.I)))
+    return {n for n in lines if n.startswith("$data") and not present(n)}
 
 
 def main():

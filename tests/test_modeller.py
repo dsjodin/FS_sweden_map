@@ -116,6 +116,10 @@ def main(out=None):
     assert spel["pbrMetallicRoughness"]["baseColorFactor"] == [0.7, 0.7, 0.7, 1.0], spel   # saknad textur: inte vitt
     need = (modeller.OUT / modeller.NEED).read_text(encoding="utf-8").split()
     assert need == ["$data/shared/saknas_diffuse.dds", "$data/shared/saknas_diffuse.png"], need
+    modeller.GAME = tmp / "spel"                                # .dds-filen kommer: .png-raden räknas som klar
+    (modeller.GAME / "data/shared").mkdir(parents=True)
+    (modeller.GAME / "data/shared/saknas_diffuse.dds").write_bytes(b"x")
+    assert modeller.needed() == set(), modeller.needed()
     var = modeller.ensure("$moddir$FS25_TestLada/modell/varianter.i3d")    # bara dolda delar
     assert var["ok"] and var["varianter"] and var["former"] == 4, var        # alla dolda delar, men inte kollisionen
     rot = modeller.ensure("$moddir$FS25_TestLada/modell/kollisionsrot.i3d")  # synliga delar under en kollisionsrot
