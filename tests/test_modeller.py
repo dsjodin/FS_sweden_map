@@ -103,6 +103,11 @@ def main(out=None):
             .replace('<Material name="spel" materialId="13"><Texture fileId="4"/></Material>',
                      '<Material name="spel" materialId="13" materialTemplateName="fendtRod"/>'))
         z.writestr("modell/trasig.i3d", re.sub(r'shapeId="(\d)"', r'shapeId="9\1"', I3D))
+        z.writestr("modell/sno.i3d", I3D.replace(                  # snö på taket: bara på vintern i spelet
+            '<File fileId="4" filename="$data/shared/saknas_diffuse.png"/>',
+            '<File fileId="4" filename="$data/shared/saknas_diffuse.png"/><File fileId="9" filename="$data/shaders/snowHeapShader.xml"/>')
+            .replace('<Material name="lov" materialId="11"><Texture fileId="3"/></Material>',
+                     '<Material name="sno" materialId="11" customShaderId="9"><Texture fileId="3"/></Material>'))
         mask = Image.new("RGBA", (32, 32), (0, 128, 200, 255))      # som spelets träd: utskärningen i R
         mask.paste((255, 128, 200, 255), (0, 10, 32, 32))
         z.writestr("modell/textures/lov_mask.dds", tex(mask, "DDS"))
@@ -173,6 +178,10 @@ def main(out=None):
     edge.paste((40, 120, 30, 255), (0, 0, 4, 8))
     b = np.array(modeller.bleed(edge))
     assert tuple(b[3, 6]) == (40, 120, 30, 0), b[3, 6]
+    sno = modeller.ensure("$moddir$FS25_TestLada/modell/sno.i3d")           # snön på taket hoppas över
+    assert sno["ok"], sno
+    assert sno["former"] == 2 and len(glb_json(modeller.OUT / sno["fil"])["nodes"]) == 2, sno   # tre utan snön: kropp, löv, spel
+    assert "visas inte i 3D-vyn: snö" in modeller.describe_materials("$moddir$FS25_TestLada/modell/sno.i3d")
     lm = modeller.ensure("$moddir$FS25_TestLada/modell/mask.i3d")           # löv: alfa ur mMaskMap
     assert lm["ok"], lm
     assert [x.get("alphaMode") for x in glb_json(modeller.OUT / lm["fil"])["materials"]].count("MASK") == 1

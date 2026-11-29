@@ -49,7 +49,7 @@ IMPORTER = Path(os.environ.get("I3D_IMPORTER") or ROOT / "data" / "verktyg" / "b
 TEX_MAX = 512                                    # pixlar, största sidan på en textur i 3D-vyn
 TEX_MAX_LEAVES = 2048                            # lövträdens texturer: atlasen med alla löv behöver mer
 FLIP_V = True                                    # i3d har UV med origo nere till vänster, glTF uppe
-VERSION = 10                                      # höj när GLB-filerna ska byggas om
+VERSION = 11                                      # höj när GLB-filerna ska byggas om
 NEED = "saknas.txt"                              # spelets filer som modellerna behöver (spel_export.ps1 -Lista)
 
 
@@ -415,6 +415,11 @@ def season_stats(src, tex_ref, mask_ref):
     return out
 
 
+def is_winter(shader):
+    """Material som spelet bara visar på vintern: snölager på tak och snöhögar (snowHeapShader)."""
+    return "snowheap" in (shader or "").lower()
+
+
 def tree_ref(name):
     """En trädstorlek (t.ex. 'oak_stage04') blir spelets i3d-fil, en byggnads namn i moddkatalogen
     (t.ex. 'Machine Hall with workshop') dess sökväg, annars som den är."""
@@ -463,7 +468,11 @@ def describe_materials(ref):
                 lines.append(f"  {el.tag}: {dict(el.attrib)}")
         mask_el = next((c for c in m.findall("Custommap") if c.get("name") == "mMaskMap"), None)
         tex_el = m.find("Texture")
-        if mask_el is not None and tex_el is not None:
+        shader = files.get(m.get("customShaderId")) or ""
+        if is_winter(shader):
+            lines.append("  -> visas inte i 3D-vyn: snö, som spelet bara visar på vintern")
+            continue
+        if mask_el is not None and tex_el is not None and "treeBranchShader" in shader:
             lines += season_stats(src, Source.join(i3d_ref, files.get(tex_el.get("fileId"), "")),
                                   Source.join(i3d_ref, files.get(mask_el.get("fileId"), "")))
         tint = material_tint(m, templates)
@@ -655,7 +664,8 @@ def convert(ref, dst):
                                          "tex": int(tex.get("fileId")) if tex is not None else None,
                                          "nrm": int(nrm.get("fileId")) if nrm is not None else None,
                                          "mask": int(mask.get("fileId")) if mask is not None else None,
-                                         "tree": "treeBranchShader" in (files.get(int(m.get("customShaderId") or -1)) or "")}
+                                         "tree": "treeBranchShader" in (files.get(int(m.get("customShaderId") or -1)) or ""),
+                                         "winter": is_winter(files.get(int(m.get("customShaderId") or -1)))}
     shapes_el = root.find("Shapes")
     ext = shapes_el.get("externalShapesFile") if shapes_el is not None else None
     if not ext:
@@ -691,6 +701,8 @@ def convert(ref, dst):
             if not len(idx):
                 continue
             mid = mat_ids[k] if k < len(mat_ids) else (mat_ids[-1] if mat_ids else None)
+            if mats.get(mid, {}).get("winter"):              # snö på taket: spelet visar den bara på vintern
+                continue
             if mid not in mat_index:
                 info = mats.get(mid, {"color": [0.7, 0.7, 0.7, 1], "tex": None, "nrm": None})
                 diffuse = tex.get(info["tex"], "diffuse", info.get("mask"), info.get("tree", False))   # saknas: egen färg
