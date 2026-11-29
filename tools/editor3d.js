@@ -13,6 +13,7 @@ const CONIFERS = /^(spruce|pinus|lodgepole)/;
 const MAX_GRID = 1025;                       // högst så många höjdpunkter per sida i terrängnätet
 const NEAR_TREES = 350;                      // m från kameran där träden ritas med spelets modeller
 const MAX_NEAR = 6000;                       // högst så många träd med riktiga modeller
+const ZOOM_SPEED = 3;                        // cirka 15 % av avståndet per hack på hjulet (OrbitControls: 5 %)
 const MOVE_UPDATE = 80;                      // m kameran ska flytta sig innan träden närmast räknas om
 
 const DETAIL = 300;                          // m: sidan på rutan med spelets fulla höjdupplösning (2 m) runt kameran
@@ -95,7 +96,11 @@ export class View3D {
     // Styrning som i Fusion 360: vänster vrider runt punkten mitt i vyn, scrollhjulet nedtryckt ändrar
     // höjden (se setupEditing), höger flyttar längs marken, hjulet zoomar mot muspekaren.
     Object.assign(this.controls, {maxPolarAngle: Math.PI * 0.499, enableDamping: false, screenSpacePanning: false,
-                                  zoomToCursor: true, minDistance: 3, maxDistance: 6000, rotateSpeed: 0.8});
+                                  zoomToCursor: true, minDistance: 3, maxDistance: 6000, rotateSpeed: 0.8,
+                                  zoomSpeed: ZOOM_SPEED});
+    // Shift + hjul: fin zoom (lyssnaren före OrbitControls sätter hastigheten för just det hacket)
+    this.renderer.domElement.addEventListener('wheel', e => { this.controls.zoomSpeed = e.shiftKey ? ZOOM_SPEED / 5 : ZOOM_SPEED; },
+                                              {capture: true, passive: true});
     this.controls.mouseButtons = {LEFT: THREE.MOUSE.ROTATE, MIDDLE: null, RIGHT: THREE.MOUSE.PAN};
     this.sun = new THREE.Vector3(0.45, 0.7, 0.35).normalize();
     const dl = this.sunLight = new THREE.DirectionalLight(0xfff4e0, 2.4);
