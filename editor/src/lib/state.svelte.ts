@@ -1,9 +1,12 @@
 // Editorns gemensamma tillstånd: datan, ändringarna (byggnader, ritningar, start, maskiner),
 // läge och verktyg, det valda objektet, ångra och gör om, och sparandet till byggeditor.py.
-import { api } from './api';
-import type { BridgeSettings, Building, Data, Drawing, GenRoad, GenWater, GrassKind, Kanter, LandArea, Placed, Pt, Start, VehicleEdits } from './types';
+import { api, FILE_NAMES, onSaveProblems, setVersions } from './api';
+import type {
+  BridgeSettings, Building, Data, Drawing, Field, FieldEdits, GenRoad, GenWater, GrassKind, Kanter, LandArea, Placed, Pt,
+  RemovedPlacement, SavegamePlacement, Start, VehicleEdits,
+} from './types';
 
-export type Mode = 'bygg' | 'mala' | 'vag' | 'trad' | 'start' | 'fordon';
+export type Mode = 'bygg' | 'mala' | 'vag' | 'trad' | 'start' | 'fordon' | 'falt';
 export type View = '2d' | '3d';
 
 /** Det valda objektet. */
@@ -17,11 +20,17 @@ export type Selection =
   | { kind: 'bridge'; id: string }                  // en bro (korsning mellan väg och vatten)
   | { kind: 'vehicle'; id: string }
   | { kind: 'farm' }
+  | { kind: 'mill' }                                // spannmålsmottagningen (Start-läget)
+  | { kind: 'savegame'; p: SavegamePlacement }      // ett objekt från sparfilen (placeringar.json)
+  | { kind: 'field'; f: Field; at: Pt }             // ett fält i Fält-läget, med punkten man klickade i
+  | { kind: 'fieldedit'; what: 'dela' | 'sla_ihop'; i: number }   // en delning eller sammanslagning
   | null;
 
 export interface Note { id: number; text: string; kind: 'info' | 'fel' }
 
-type Part = 'placed' | 'drawings' | 'start' | 'vehicles' | 'doors' | 'kanter' | 'broar';
+type Part = 'placed' | 'drawings' | 'start' | 'vehicles' | 'doors' | 'kanter' | 'broar' | 'falt' | 'placeringar_bort';
+const PARTS: Part[] = ['placed', 'drawings', 'start', 'vehicles', 'doors', 'kanter', 'broar', 'falt', 'placeringar_bort'];
+export const NO_FIELD_EDITS = (): FieldEdits => ({ groda: [], dela: [], sla_ihop: [] });
 export const KANTER: Kanter = { akerkant: 0, vagkant: 0, vagren: 4, gras_mark: 'kort', gras_tomt: 'klippt', slaget: 1.5, akerren: 2 };
 const HISTORY_MAX = 200;
 
@@ -36,6 +45,11 @@ class Editor {
   doors = $state<Record<string, number>>({});
   kanter = $state<Kanter>({ ...KANTER });
   broar = $state<BridgeSettings[]>([]);
+  /** Fält-läget (faltandringar.json) och de borttagna objekten från sparfilen (placeringar_bort.json). */
+  FE = $state<FieldEdits>(NO_FIELD_EDITS());
+  plRemoved = $state<RemovedPlacement[]>([]);
+  /** Filen som ändrats någon annanstans (409 från servern): då sparas inget mer, och sidan ber om omladdning. */
+  conflict = $state<string | null>(null);
 
   mode = $state<Mode>('bygg');
   tool = $state<string>('valj');
@@ -50,8 +64,8 @@ class Editor {
 
   opts = $state({
     areaType: 'gräs', grassKind: 'högt' as GrassKind, brushRadius: 6, lassoMax: 6, roadProfile: 'grusväg', waterType: 'bäck', treeType: '',
-    catalogMod: '', catalogQuery: '', vehicleQuery: '', vehicleCategory: '', hideSmall: true, onlyOpen: false,
-    freeItem: null as null | { path: string; name: string; width: number; length: number; mod: string; thumb?: string | null },
+    catalogMod: '', catalogCategory: '', catalogQuery: '', vehicleQuery: '', vehicleCategory: '', hideSmall: true, onlyOpen: false,
+    freeItem: null as null | { path: string; name: string; width: number; length: number; mod: string | null; thumb?: string | null },
     newVehicle: null as null | { file: string; name: string; mod?: string },
   });
   notes = $state<Note[]>([]);
@@ -74,11 +88,17 @@ class Editor {
     this.doors = copy(d.doors || {});
     this.kanter = { ...KANTER, ...(d.kanter || {}) };
     this.broar = structuredClone(d.broar || []);
+    this.FE = { ...NO_FIELD_EDITS(), ...copy(d.fieldEdits || {}) };
+    this.plRemoved = copy(d.placementsRemoved || []);
+    setVersions(d.versions);
+    onSaveProblems(key => { this.conflict = FILE_NAMES[key]; },
+                   (key, msg) => this.note(`Kunde inte spara ${FILE_NAMES[key]}: ${msg}. Det sparas igen vid nästa ändring.`, 'fel'));
     this.VE = Object.assign({ flytt: {}, bort: [], nya: [], lankar: [], lossa: [] }, copy(d.vehicleEdits || {}));
     const s0 = copy(d.start || {});
     this.start = { gard: s0.gard || null, falt: s0.falt || [], bredd: s0.bredd || d.farmSize || 100,
                    langd: s0.langd || d.farmSize || 100, vridning: s0.vridning || 0,
-                   byggnader: s0.byggnader !== false, plana: s0.plana !== false };
+                   byggnader: s0.byggnader !== false, plana: s0.plana !== false,
+                   ...(s0.mottagning !== undefined && s0.mottagning !== null ? { mottagning: s0.mottagning } : {}) };
     if (!this.opts.treeType && d.treeTypes.length) this.opts.treeType = d.treeTypes[0].stage;
     if (!d.profiles[this.opts.roadProfile]) this.opts.roadProfile = Object.keys(d.profiles)[0] || 'grusväg';
     this.lastSnap = this.snapshot();
@@ -86,7 +106,8 @@ class Editor {
 
   // --- Ändringar, sparande och historik -------------------------------------------------------
   private snapshot(): string {
-    return JSON.stringify({ placed: this.placed, drawings: this.drawings, start: this.start, VE: this.VE, doors: this.doors, kanter: this.kanter, broar: this.broar });
+    return JSON.stringify({ placed: this.placed, drawings: this.drawings, start: this.start, VE: this.VE, doors: this.doors, kanter: this.kanter, broar: this.broar,
+                            FE: this.FE, plRemoved: this.plRemoved });
   }
 
   private describe(before: string, after: string): string {
@@ -102,6 +123,8 @@ class Editor {
     if (JSON.stringify(a.VE) !== JSON.stringify(b.VE)) return 'Maskiner ändrade';
     if (JSON.stringify(a.kanter) !== JSON.stringify(b.kanter)) return 'Kanter ändrade';
     if (JSON.stringify(a.broar) !== JSON.stringify(b.broar)) return 'Bro ändrad';
+    if (JSON.stringify(a.FE) !== JSON.stringify(b.FE)) return 'Fält ändrade';
+    if (JSON.stringify(a.plRemoved) !== JSON.stringify(b.plRemoved)) return 'Objekt från sparfilen ändrade';
     return 'Dörrsida ändrad';
   }
 
@@ -135,16 +158,22 @@ class Editor {
       else if (part === 'doors') api.saveDoors(snap(this.doors));
       else if (part === 'kanter') api.saveKanter(snap(this.kanter));
       else if (part === 'broar') api.saveBroar(snap(this.broar));
+      else if (part === 'falt') api.saveFields(snap(this.FE));
+      else if (part === 'placeringar_bort') api.savePlacementsRemoved(snap(this.plRemoved));
     }, 350);
   }
 
   private restore(s: string) {
-    const o = JSON.parse(s);
+    const o = JSON.parse(s), before = this.lastSnap || s;
     this.placed = o.placed; this.drawings = o.drawings; this.start = o.start; this.VE = o.VE; this.doors = o.doors;
     this.kanter = o.kanter || { ...KANTER };
     this.broar = o.broar || [];
+    this.FE = o.FE || NO_FIELD_EDITS(); this.plRemoved = o.plRemoved || [];
     this.sel = null; this.current = null; this.lastSnap = s; this.lastTime = 0;
-    for (const p of ['placed', 'drawings', 'start', 'vehicles', 'doors', 'kanter', 'broar'] as Part[]) this.save(p);
+    const was = JSON.parse(before);
+    const field: Record<Part, string> = { placed: 'placed', drawings: 'drawings', start: 'start', vehicles: 'VE', doors: 'doors',
+                                          kanter: 'kanter', broar: 'broar', falt: 'FE', placeringar_bort: 'plRemoved' };
+    for (const p of PARTS) if (JSON.stringify(was[field[p]]) !== JSON.stringify(o[field[p]])) this.save(p);   // bara det som ändrats
     this.onDrawingsChanged(); this.onChanged();
   }
 
@@ -158,7 +187,8 @@ class Editor {
   setTool(t: string) {
     this.tool = this.tool === t && t !== 'valj' ? 'valj' : t;
     this.current = null; this.stroke = null;
-    if (this.tool !== 'valj') this.sel = null;
+    // Slå ihop (Fält-läget) börjar med det valda fältet, så det valet står kvar.
+    if (this.tool !== 'valj' && !(this.tool === 'ihop' && this.sel?.kind === 'field')) this.sel = null;
   }
   deselect() { this.sel = null; }
 

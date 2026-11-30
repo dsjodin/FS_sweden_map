@@ -5,6 +5,7 @@
   import { inside } from '../../lib/geo';
   import { editor } from '../../lib/state.svelte';
   import Num from '../Num.svelte';
+  import { fruitSv, lastMill, millSize, millState, rotateMill, setMillState } from '../../lib/falt';
   import Section from '../Section.svelte';
 
   const D = $derived(editor.data!);
@@ -44,6 +45,32 @@
   {/if}
 </Section>
 
+<Section title="Spannmålsmottagning">
+  {@const ms = millState()}
+  <div class="row">
+    <button class="btn" class:on={editor.tool === 'mottagning'} onclick={() => editor.setTool('mottagning')}>
+      {ms === 'egen' ? 'Flytta den hit …' : 'Placera själv …'} (M)</button>
+    {#if ms !== 'bygget'}<button class="btn" onclick={() => setMillState('bygget')}>Låt bygget välja</button>{/if}
+    {#if ms !== 'ingen'}<button class="btn" onclick={() => setMillState('ingen')}>Ingen mottagning</button>{/if}
+  </div>
+  {#if ms === 'egen' && s.mottagning}
+    <div class="row"><span class="muted">Vridning {(s.mottagning.vridning || 0).toFixed(0)}°</span>
+      <button class="btn" onclick={() => { editor.sel = { kind: 'mill' }; rotateMill(-15); }}><RotateCcw size={14} />15°</button>
+      <button class="btn" onclick={() => { editor.sel = { kind: 'mill' }; rotateMill(-1); }}><RotateCcw size={14} />1°</button>
+      <button class="btn" onclick={() => { editor.sel = { kind: 'mill' }; rotateMill(1); }}><RotateCw size={14} />1°</button>
+      <button class="btn" onclick={() => { editor.sel = { kind: 'mill' }; rotateMill(15); }}><RotateCw size={14} />15°</button></div>
+  {/if}
+  <p class="muted small">
+    {#if editor.tool === 'mottagning'}Klicka i kartan där mottagningen ska stå (<kbd>Esc</kbd> avbryter).
+    {:else if ms === 'egen'}Den lila rutan är mottagningen, {millSize()} × {millSize()} m planad mark. Dra den för att flytta,
+      <kbd>Q</kbd>/<kbd>E</kbd> vrider den när den är vald.
+    {:else if ms === 'ingen'}Ingen mottagning. Sätt ut ett eget försäljningsställe under Byggnader (Spelet, kategorin sellingPoints),
+      annars finns ingenstans att sälja spannmålen.
+    {:else}Bygget väljer en ledig plats intill en länsväg, cirka 2 km från gården.
+      {lastMill() ? 'Den streckade lila rutan visar var den hamnade senast. Dra den för att välja platsen själv.' : 'Bygg kartan så syns den här.'}{/if}
+  </p>
+</Section>
+
 <Section title="Startfält">
   {#if !D.fields.length}
     <p>Bygg kartan en gång, så visas fälten här.</p>
@@ -51,7 +78,7 @@
     <p>{#if own}{chosen.length} fält valda, {ha.toFixed(1)} ha.{:else}Inga valda. Senaste bygget gav dig {chosen.length} fält
       ({ha.toFixed(1)} ha), streckade.{/if} Klicka på ett fält för att välja eller ta bort det.</p>
     {#if own}<button class="btn" onclick={() => { s.falt = []; save(); }}>Rensa valen (bygget väljer själv)</button>{/if}
-    <ul class="fields">{#each chosen as f (f.nr)}<li>Fält {f.nr}, {f.fruit}, {f.ha} ha</li>{/each}</ul>
+    <ul class="fields">{#each chosen as f (f.nr)}<li>Fält {f.nr}, {fruitSv(f.fruit)}, {f.ha} ha</li>{/each}</ul>
     <p class="muted small">Fälten och numren är från senaste bygget. Valen sparas som punkter i fälten, så de gäller även om numren ändras.</p>
   {/if}
 </Section>

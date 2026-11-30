@@ -7,6 +7,7 @@
   import { ui } from '../../lib/ui.svelte';
   import { members, vehInfo } from '../../lib/vehicles';
   import Section from '../Section.svelte';
+  import WarningList from '../WarningList.svelte';
 
   const D = $derived(editor.data!);
   const VE = $derived(editor.VE);
@@ -45,6 +46,8 @@
   {#if Object.keys(VE.flytt).length || VE.lankar.length || VE.lossa.length}
     <div class="row"><button class="btn" onclick={resetAll}>Återställ alla flyttar och kopplingar</button></div>{/if}
 </Section>
+
+<WarningList kind="fordon" />
 
 <style>
   .list { margin: 0 0 6px; padding-left: 18px; }

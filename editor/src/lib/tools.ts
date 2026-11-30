@@ -11,6 +11,7 @@ import type { CatalogItem, Pt } from './types';
 import { moveGroup, toggleLink } from './vehicles';
 import { base, settingsFor } from './bridges';
 import { TERRAIN_NEW } from './legend';
+import { adoptMill, mergeFields, placeMill } from './falt';
 
 export interface PointerEv { p: Pt; hit: Hit | null; shift: boolean; alt: boolean; button: number }
 
@@ -24,11 +25,16 @@ export const dragging = () => drag !== null;
 
 const round = (p: Pt): Pt => [Math.round(p[0] * 10) / 10, Math.round(p[1] * 10) / 10];
 
+/** Moddnamnet i katalogens filter: spelets egna byggnader (mod null, mod_katalog.py) heter GAME. */
+export const GAME = '(spelet)';
+export const modKey = (c: CatalogItem) => c.mod || GAME;
+
 /** Katalogen med samma filter som katalogfönstret, utan byggnader med gissade mått. */
 export function catalogMatches(): CatalogItem[] {
   const o = editor.opts, words = o.catalogQuery.toLowerCase().split(/\s+/).filter(Boolean);
-  return (editor.data?.catalog || []).filter(c => !c.guess && (!o.catalogMod || c.mod === o.catalogMod)
-    && words.every(w => `${c.name} ${c.mod} ${c.category} ${c.file}`.toLowerCase().includes(w)));
+  return (editor.data?.catalog || []).filter(c => !c.guess && (!o.catalogMod || modKey(c) === o.catalogMod)
+    && (!o.catalogCategory || (c.category || '?') === o.catalogCategory)
+    && words.every(w => `${c.name} ${c.mod || 'spelet'} ${c.category} ${c.file}`.toLowerCase().includes(w)));
 }
 
 /** Musknappen ned. Returnerar true om verktyget tog händelsen (en dragning eller ett frihandsdrag börjar). */
@@ -52,6 +58,13 @@ export function down(ev: PointerEv): boolean {
     return true;
   }
   if (editor.tool === 'tabort' && hit?.kind === 'gentree') { removeGenTree(hit.x, hit.y); return true; }
+  if (editor.tool === 'ihop' && ev.button === 0) {               // Fält-läget: första fältet, sedan grannen
+    const s = editor.sel;
+    if (hit?.kind !== 'field') return false;
+    if (s?.kind === 'field' && s.f.nr !== hit.f.nr) { mergeFields(s.at, round(p)); editor.tool = 'valj'; }
+    else editor.sel = { kind: 'field', f: hit.f, at: round(p) };
+    return true;
+  }
   if (editor.tool !== 'valj' || !hit) return false;
   if (ev.button === 2) {                                         // högerklick: ta bort en styrpunkt
     if (hit.kind === 'handle') { removePoint(hit.d, hit.i); return true; }
@@ -92,10 +105,18 @@ export function down(ev: PointerEv): boolean {
     }
     case 'foot': editor.sel = { kind: 'foot', b: hit.b }; return true;
     case 'drawing': {
+      const already = editor.sel?.kind === 'drawing' && editor.sel.d === hit.d;
       editor.sel = { kind: 'drawing', d: hit.d, pt: -1 };
       if (hit.d.kind === 'träd' && hit.d.points) {
         const d = hit.d;
         drag = { move: q => { d.points![0] = round(q); }, end: () => editor.commit('drawings') };
+      } else if (already && editor.mode === 'mala' && hit.d.kind === 'yta' && hit.d.points) {
+        // en vald yta flyttas hel när man drar i den (första klicket väljer bara)
+        const d = hit.d, p0 = d.points!.map(q => [...q] as Pt), h0 = d.halen?.map(h => h.map(q => [...q] as Pt));
+        const at = (q: Pt, [x, y]: Pt) => round([x + q[0] - start[0], y + q[1] - start[1]]);
+        let moved = false;
+        drag = { move: q => { moved = true; d.points = p0.map(v => at(q, v)); if (h0) d.halen = h0.map(h => h.map(v => at(q, v))); },
+                 end: () => { if (moved) editor.commit('drawings'); } };
       }
       return true;
     }
@@ -127,12 +148,24 @@ export function down(ev: PointerEv): boolean {
       return true;
     }
     case 'farm': {
+      editor.sel = { kind: 'farm' };
       const g0 = [...editor.start.gard!] as Pt;
       drag = { move: q => { editor.start.gard = [Math.round(g0[0] + q[0] - start[0]), Math.round(g0[1] + q[1] - start[1])]; },
                end: () => editor.commit('start') };
       return true;
     }
+    case 'mill': {                                               // spannmålsmottagningen: blir en egen plats när den dras
+      editor.sel = { kind: 'mill' };
+      let m: { x: number; y: number } | null = null, x0 = 0, y0 = 0;
+      drag = { move: q => { if (!m) { m = adoptMill(); x0 = m.x; y0 = m.y; }
+                            m.x = Math.round(x0 + q[0] - start[0]); m.y = Math.round(y0 + q[1] - start[1]); },
+               end: () => { if (m) editor.commit('start'); } };
+      return true;
+    }
+    case 'savegame': editor.sel = { kind: 'savegame', p: hit.p }; return true;
+    case 'fieldedit': editor.sel = { kind: 'fieldedit', what: hit.what, i: hit.i }; return true;
     case 'field': {
+      if (editor.mode === 'falt') { editor.sel = { kind: 'field', f: hit.f, at: round(p) }; return true; }
       const s = editor.start, own = s.falt.some(q => inside(q, hit.f.poly));
       s.falt = own ? s.falt.filter(q => !inside(q, hit.f.poly)) : [...s.falt, round(p)];
       editor.commit('start');
@@ -156,6 +189,12 @@ export function up() {
 export function click(ev: PointerEv) {
   if (!editor.data || Date.now() - dragEnded < 300 || ev.button !== 0) return;
   const t = editor.tool, p = round(ev.p);
+  if (t === 'dela') {                                            // Fält-läget: en delningslinje punkt för punkt
+    if (!editor.current) editor.current = { kind: 'delning', points: [] };
+    editor.current.points!.push(p);
+    return;
+  }
+  if (t === 'mottagning') { placeMill(p); editor.tool = 'valj'; return; }
   if (['yta', 'väg', 'vatten', 'trädrad', 'plantering'].includes(t)) {
     if (!editor.current) editor.current = t === 'yta' ? { kind: 'yta', type: editor.opts.areaType, points: [],
                                                           ...(editor.opts.areaType === 'gräshöjd' ? { grashojd: editor.opts.grassKind } : {}),

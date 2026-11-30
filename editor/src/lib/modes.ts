@@ -18,6 +18,10 @@ import TreeDeciduous from '@lucide/svelte/icons/tree-deciduous';
 import TreePine from '@lucide/svelte/icons/tree-pine';
 import Trees from '@lucide/svelte/icons/trees';
 import Waves from '@lucide/svelte/icons/waves';
+import Merge from '@lucide/svelte/icons/merge';
+import Scissors from '@lucide/svelte/icons/scissors';
+import Warehouse from '@lucide/svelte/icons/warehouse';
+import Wheat from '@lucide/svelte/icons/wheat';
 import type { Mode } from './state.svelte';
 
 export interface ToolDef { id: string; label: string; key: string; icon: Component<any>; help: string }
@@ -55,10 +59,19 @@ export const MODES: ModeDef[] = [
   { id: 'start', label: 'Start', key: '5', icon: Flag, tools: [
     select('Dra gårdsplanen för att flytta den, Q/E vrider. Klicka på fält för att välja startfält.'),
     { id: 'gard', label: 'Placera gården', key: 'G', icon: MapPin, help: 'Klicka i kartan där gårdsplanen ska ligga.' },
+    { id: 'mottagning', label: 'Spannmålsmottagning', key: 'M', icon: Warehouse,
+      help: 'Klicka i kartan där spannmålsmottagningen ska stå. Dra den lila rutan för att flytta den, Q/E vrider.' },
   ] },
   { id: 'fordon', label: 'Maskiner', key: '6', icon: Tractor, tools: [
     select('Dra en maskin för att flytta den med det som hör ihop med den. Shift+klick kopplar ihop eller isär.'),
     { id: 'nyfordon', label: 'Lägg till', key: 'N', icon: Plus, help: 'Välj en maskin i katalogen och klicka i kartan.' },
+  ] },
+  { id: 'falt', label: 'Fält', key: '7', icon: Wheat, tools: [
+    select('Klicka på ett fält för att välja det och byta gröda, eller på en delning eller sammanslagning för att ta bort den.'),
+    { id: 'dela', label: 'Dela fält', key: 'D', icon: Scissors,
+      help: 'Klicka punkt för punkt tvärs över fältet, dubbelklicka eller Enter avslutar. Längs linjen blir det en ren på 3 m.' },
+    { id: 'ihop', label: 'Slå ihop', key: 'H', icon: Merge,
+      help: 'Välj ett fält, klicka sedan på grannfältet. De måste ligga intill varandra, utan väg eller dike emellan.' },
   ] },
 ];
 

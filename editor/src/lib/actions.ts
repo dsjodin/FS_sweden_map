@@ -6,6 +6,8 @@ import { editor } from './state.svelte';
 import type { BaseField, Building, CatalogItem, Drawing, GenRoad, GenWater, LandArea, Pt } from './types';
 import { allVehicles, members, removeGroup, rotateGroup } from './vehicles';
 import { TERRAIN_NEW } from './legend';
+import { adoptMill, removeFieldEdit, rotateMill } from './falt';
+import { isRemoved, toggleRemoved } from './sparfil';
 
 export const isNet = (d: Drawing) => d.kind === 'väg' || d.kind === 'vatten';
 export const isWaterLine = (d: Drawing) => d.kind === 'vatten' && !!editor.data?.waterLines[d.type || ''];
@@ -40,6 +42,7 @@ export function rotateSelected(deg: number) {
   const s = editor.sel;
   if (s?.kind === 'placed') { s.p.rot = wrap180(s.p.rot + deg); editor.commit('placed'); }
   else if (s?.kind === 'vehicle') { rotateGroup(editor.data!, editor.VE, s.id, deg); editor.commit('vehicles'); }
+  else if (s?.kind === 'mill') rotateMill(deg);
   else if (editor.mode === 'start' && editor.start.gard) { editor.start.vridning = wrap180(editor.start.vridning + deg); editor.commit('start'); }
 }
 
@@ -54,6 +57,13 @@ export function nudge(dx: number, dy: number) {
     editor.commit('vehicles');
   } else if (s?.kind === 'drawing' && s.d.kind === 'träd' && s.d.points) {
     s.d.points[0] = [s.d.points[0][0] + dx, s.d.points[0][1] + dy]; editor.commit('drawings');
+  } else if (s?.kind === 'drawing' && s.d.kind === 'yta' && editor.mode === 'mala' && s.d.points) {   // hela ytan
+    const mv = ([x, y]: Pt): Pt => [Math.round((x + dx) * 10) / 10, Math.round((y + dy) * 10) / 10];
+    s.d.points = s.d.points.map(mv);
+    if (s.d.halen) s.d.halen = s.d.halen.map(h => h.map(mv));
+    editor.commit('drawings');
+  } else if (s?.kind === 'mill') {
+    const m = adoptMill(); m.x += dx; m.y += dy; editor.commit('start');
   }
 }
 
@@ -72,6 +82,8 @@ export function deleteSelected() {
   if (s?.kind === 'placed') { editor.placed = editor.placed.filter(p => p !== s.p); editor.sel = null; editor.commit('placed'); }
   else if (s?.kind === 'drawing') { editor.drawings = editor.drawings.filter(d => d !== s.d); editor.sel = null; editor.commit('drawings'); }
   else if (s?.kind === 'vehicle') { removeGroup(editor.data!, editor.VE, s.id); editor.sel = null; editor.commit('vehicles'); }
+  else if (s?.kind === 'fieldedit') removeFieldEdit(s.what, s.i);
+  else if (s?.kind === 'savegame' && !isRemoved(s.p)) toggleRemoved(s.p);   // tas bort vid nästa bygge
 }
 
 /** Lasso: bästa moddbyggnaden på varje kontur utan byggnad inne i slingan. */
@@ -113,7 +125,13 @@ export function finishCurrent() {
   const c = editor.current;
   if (!c) return;
   const pts = (c.points || []).filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) > 0.5);
-  if (pts.length >= (isArea(c) ? 3 : 2)) {
+  if (c.kind === 'delning') {                                    // Fält-läget: delningslinjen till faltandringar.json
+    if (pts.length >= 2) {
+      editor.FE.dela.push(pts);
+      editor.sel = { kind: 'fieldedit', what: 'dela', i: editor.FE.dela.length - 1 };
+      editor.commit('falt');
+    }
+  } else if (pts.length >= (isArea(c) ? 3 : 2)) {
     c.points = pts;
     editor.drawings.push(c);
     editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - 1], pt: -1 };

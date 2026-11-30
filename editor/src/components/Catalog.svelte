@@ -4,6 +4,7 @@
   import Search from '@lucide/svelte/icons/search';
   import X from '@lucide/svelte/icons/x';
   import { placeOn } from '../lib/actions';
+  import { GAME, modKey } from '../lib/tools';
   import { fit } from '../lib/geo';
   import { editor } from '../lib/state.svelte';
   import type { CatalogItem, VehicleCatalogItem } from '../lib/types';
@@ -18,16 +19,23 @@
 
   const mods = $derived.by(() => {
     const n: Record<string, number> = {};
-    for (const c of D.catalog) n[c.mod] = (n[c.mod] || 0) + 1;
+    for (const c of D.catalog) n[modKey(c)] = (n[modKey(c)] || 0) + 1;
+    return Object.entries(n).sort((a, b) => (a[0] === GAME ? -1 : b[0] === GAME ? 1 : a[0].localeCompare(b[0])));
+  });
+  // Byggnadernas kategorier i den valda modden (spelets: sellingPoints, productionPoints, silos …)
+  const buildingCategories = $derived.by(() => {
+    const n: Record<string, number> = {};
+    for (const c of D.catalog) if (!o.catalogMod || modKey(c) === o.catalogMod) n[c.category || '?'] = (n[c.category || '?'] || 0) + 1;
     return Object.entries(n).sort((a, b) => a[0].localeCompare(b[0]));
   });
+  $effect(() => { if (o.catalogCategory && !buildingCategories.some(([k]) => k === o.catalogCategory)) o.catalogCategory = ''; });
   const categories = $derived([...new Set(D.vehicleCatalog.map(c => c.category || ''))].filter(Boolean).sort());
   const words = (q: string) => q.toLowerCase().split(/\s+/).filter(Boolean);
 
   const buildings = $derived.by(() => {
     const w = words(o.catalogQuery);
-    return D.catalog.filter(c => (!o.catalogMod || c.mod === o.catalogMod)
-        && w.every(x => `${c.name} ${c.mod} ${c.category} ${c.file}`.toLowerCase().includes(x)))
+    return D.catalog.filter(c => (!o.catalogMod || modKey(c) === o.catalogMod) && (!o.catalogCategory || (c.category || '?') === o.catalogCategory)
+        && w.every(x => `${c.name} ${c.mod || 'spelet'} ${c.category} ${c.file}`.toLowerCase().includes(x)))
       .map(c => ({ c, s: foot ? fit(foot, c) + (c.guess ? 1000 : 0) : 0 }))
       .sort((a, z) => a.s - z.s || a.c.name.localeCompare(z.c.name));
   });
@@ -67,8 +75,10 @@
       {#if vehicles}
         <select bind:value={o.vehicleCategory}><option value="">Alla kategorier</option>{#each categories as k (k)}<option>{k}</option>{/each}</select>
       {:else}
-        <select bind:value={o.catalogMod}><option value="">Alla moddar ({D.catalog.length})</option>
-          {#each mods as [m, n] (m)}<option value={m}>{m} ({n})</option>{/each}</select>
+        <select bind:value={o.catalogMod}><option value="">Alla moddar och spelet ({D.catalog.length})</option>
+          {#each mods as [m, n] (m)}<option value={m}>{m === GAME ? 'Spelet' : m} ({n})</option>{/each}</select>
+        <select bind:value={o.catalogCategory}><option value="">Alla kategorier</option>
+          {#each buildingCategories as [k, n] (k)}<option value={k}>{k} ({n})</option>{/each}</select>
       {/if}
       <span class="muted">{vehicles ? machines.length : buildings.length} träffar{foot && !vehicles ? ', bäst passande först' : ''}</span>
     </div>
@@ -85,7 +95,7 @@
         {#each buildings.slice(0, LIMIT) as { c, s } (c.path)}
           <button class="card" class:good={foot && !c.guess && s < 3} onclick={() => pickBuilding(c)} title={c.file}>
             {#if c.thumb}<img src={c.thumb} alt="" loading="lazy" />{:else}<span class="ph"></span>{/if}
-            <b>{c.name}</b><span class="muted small">{c.mod}</span>
+            <b>{c.name}</b><span class="muted small">{c.mod || 'spelet'}{c.category ? ', ' + c.category : ''}</span>
             <span class="small">{c.guess ? 'mått saknas' : `${c.width} × ${c.length} m`}{foot && !c.guess ? `, ±${s.toFixed(1)} m` : ''}</span>
           </button>
         {:else}<p class="muted">Inga träffar. Kör mod_katalog.py om katalogen är tom.</p>{/each}

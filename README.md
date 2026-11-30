@@ -93,8 +93,8 @@ med XML-filer, butiksbilder och mapEU:s butikslista. I editorn ligger de under *
 kategorierna `sellingPoints` och `productionPoints`, och blir inga beroenden. Byggnader som hör till spelets andra
 kartor (mapUS med flera) tas bara med om de står i mapEU:s butik, eftersom kartan bara laddar den.
 
-Överst väljer du läge (Byggnader, Mark, Vägar och vatten, Träd, Start, Maskiner, eller
-<kbd>1</kbd>–<kbd>6</kbd>) och under det lägets verktyg, med kortkommandon (<kbd>?</kbd> visar alla).
+Överst väljer du läge (Byggnader, Mark, Vägar och vatten, Träd, Start, Maskiner, Fält, eller
+<kbd>1</kbd>–<kbd>7</kbd>) och under det lägets verktyg, med kortkommandon (<kbd>?</kbd> visar alla).
 Till vänster tänds och släcks lagren, till höger ändras det du valt. Statusraden visar
 koordinaterna, förhandsvisningen och bygget. Ljust och mörkt läge följer datorn eller
 väljs med solen/månen. Den gamla editorn finns kvar på `/gammal` ett tag.
@@ -106,6 +106,7 @@ kartan när `build_map.py` körs (knappen "Bygg kartan"). Moddarna blir beroende
 Läget **Mark** ritar ytor (gräs, åker, gårdsplan, asfaltyta, skog, tomt, sudda
 vägar, inga träd), punkt för punkt eller med **penseln**: måla med musen och vald
 radie, så slås draget ihop med ytor av samma typ. Med <kbd>Shift</kbd> suddar penseln.
+En vald yta flyttas hel när du drar i den (eller med piltangenterna).
 Fälten från senaste bygget (orange) och tomterna och gårdsplanerna från datan
 (streckade) går att **ta över**: klicka på dem, så blir de ritade ytor med hörn som går
 att dra. Ett övertaget fält behåller sin gröda och sitt block, och bygget använder din
@@ -159,15 +160,18 @@ kan ha hål. Diametern går att ändra (standard efter vattendragets bredd).
 Läget **Start** väljer var startgården står (en gul gårdsplan som går att dra, med valfri
 bredd, längd och vridning, med eller utan spelets gårdshus, maskinhall och silo) och vilka
 fält du äger från start (klicka på fälten från senaste bygget). Här väljer du också var
-spannmålsmottagningen står: bygget väljer en plats intill en länsväg (streckad lila ruta), du placerar och vrider
-den själv, eller så blir det ingen, till exempel om du sätter ut egna försäljningsställen. Valen sparas i
+spannmålsmottagningen står: bygget väljer en plats intill en länsväg (streckad lila ruta), du placerar den själv
+(verktyget **Spannmålsmottagning**, <kbd>M</kbd>, eller dra den streckade rutan) och vrider den med <kbd>Q</kbd>/<kbd>E</kbd>,
+eller så blir det ingen, till exempel om du sätter ut egna försäljningsställen. Valen sparas i
 `maps/<namn>/start.json`. Utan val väljer bygget själv.
 
-Läget **Fält** visar fälten från senaste bygget, färgade efter gröda, med markområdets storlek och pris. Välj
-gröda per fält (vete, korn, havre, raps, gräs eller plöjt), dela ett fält med en linje (det blir en ren på 3 m och
-varje del ett eget fält och markområde) eller slå ihop två fält som ligger intill varandra. Ändringarna sparas i
-`maps/<namn>/faltandringar.json` och görs av bygget (se `scripts/faltandringar.py`). Bakgrunden **Markområden**
-visar markområdena från senaste bygget. Under **Byggnader → Placera fritt**
+Läget **Fält** visar fälten från senaste bygget, färgade efter gröda, med markområdets storlek och pris. Klicka på
+ett fält och välj gröda (vete, korn, havre, raps, gräs eller plöjt). **Dela fält** (<kbd>D</kbd>) ritar en linje tvärs
+över fältet: det blir en ren på 3 m och varje del ett eget fält och markområde. **Slå ihop** (<kbd>H</kbd>) slår ihop
+det valda fältet med grannfältet du klickar på. Ligger en väg eller ett dike emellan skriver bygget en varning och
+låter dem vara. Ändringarna sparas i `maps/<namn>/faltandringar.json` och görs av bygget (se
+`scripts/faltandringar.py`), så de syns i förhandsvisningen och 3D-vyn först efter nästa bygge. Bakgrunden
+**Markområden** visar markområdena från senaste bygget. Under **Byggnader → Placera fritt**
 sätter du ut moddbyggnader var som helst, till exempel på gårdsplanen.
 
 Läget **Maskiner** visar startgårdens maskiner (från `import_savegame.py --fordon`). Dra en
@@ -176,6 +180,20 @@ den på marken där den hamnar. Nya maskiner väljs ur en katalog: kör `tools/f
 på Windows-datorn (spelets maskinfiler och butiksbilder i en zip), kopiera zip-filen till
 `data/fordon/` och kör `python scripts/fordon_katalog.py`. Moddarnas maskiner i `data/mods`
 kommer också med. Ändringarna sparas i `maps/<namn>/fordon_andringar.json`.
+
+Objekten från sparfilen (`placeringar.json`, se nedan) syns som grå rutor under **Byggnader**. De kan inte
+flyttas i editorn, men tas bort vid nästa bygge om du väljer dem och trycker **Ta bort vid nästa bygge** (eller
+<kbd>Delete</kbd>). Valen sparas i `maps/<namn>/placeringar_bort.json`.
+
+Editorn **varnar** för byggnader som står på vägar, vid diken, i vatten, utanför kartan eller ovanpå varandra, och
+för maskiner i vatten eller utanför kartan: röda streckade ringar i kartan och en lista under Byggnader och
+Maskiner. Vägarna och vattnet kommer från senaste bygget med dina ritade vägar och vatten, och före första bygget
+från kartdatan. Byggnader på en gårdsväg eller infart kan vara rätt, eftersom de vägarna ofta går fram till husen.
+
+<kbd>Delete</kbd> tar bort det valda, men inte <kbd>Backspace</kbd>, som är för lätt att trycka på av misstag. Har en
+fil ändrats i en annan flik eller på en annan dator sedan sidan laddades, sparas inget mer härifrån och editorn
+ber dig ladda om, så att ingenting skrivs över. Mottagningen, fältändringarna, objekten från sparfilen och
+varningarna syns bara i 2D-kartan, inte i 3D-vyn.
 
 **Förhandsvisning och 3D.** Bakgrunden "Förhandsvisning" räknar servern
 om marklagren, fälten, vägbankarna och vattnet med dina ritningar en halv sekund efter varje ändring,

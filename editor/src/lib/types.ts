@@ -6,12 +6,12 @@ export interface Building {          // Topografi 10:s byggnadskontur
   id: number; type: string; purpose: string; main: boolean; area: number;
   poly: Pt[]; cx: number; cy: number; length: number; width: number; angle: number;
 }
-export interface CatalogItem {       // moddbyggnad (mod_katalog.py)
-  path: string; mod: string; name: string; category?: string; file: string;
+export interface CatalogItem {       // moddbyggnad, eller spelets byggnad med mod null (mod_katalog.py)
+  path: string; mod: string | null; name: string; category?: string; file: string;
   width: number; length: number; guess?: boolean; thumb?: string | null;
 }
 export interface Placed {            // placerad moddbyggnad (byggnader.json)
-  ref: number | string; file: string; mod: string; name: string; thumb?: string | null;
+  ref: number | string; file: string; mod: string | null; name: string; thumb?: string | null;
   w: number; l: number; x: number; y: number; rot: number;
 }
 export interface Vagren { bredd: number; typ: string }
@@ -23,7 +23,8 @@ export type TerrainForm = 'lyft' | 'kulle' | 'plan';
 export interface Terrang { form: TerrainForm; meter: number; kant: number }
 
 export interface Drawing {           // ritningar.json (scripts/drawings.py)
-  kind: 'yta' | 'väg' | 'vatten' | 'träd' | 'trädrad' | 'plantering' | 'bort';
+  kind: 'yta' | 'väg' | 'vatten' | 'träd' | 'trädrad' | 'plantering' | 'bort'
+    | 'delning';                     // bara medan en delningslinje ritas i Fält-läget (sparas i faltandringar.json)
   type?: string; points?: Pt[];
   width?: number; profil?: string; kurva?: number; vagren?: Vagren; dike?: Dike; vagbank?: Vagbank;
   bredd?: number; djup?: number;
@@ -38,8 +39,21 @@ export interface Drawing {           // ritningar.json (scripts/drawings.py)
 export interface Start {             // start.json
   gard: Pt | null; falt: Pt[]; bredd: number; langd: number; vridning: number;
   byggnader: boolean; plana: boolean;
+  /** Spannmålsmottagningen: saknas = bygget väljer, false = ingen, annars egen plats (build_map.load_start). */
+  mottagning?: false | { x: number; y: number; vridning: number };
 }
-export interface Field { nr: number; fruit: string; ha: number; poly: Pt[]; start?: boolean }
+export interface Field { nr: number; fruit: string; ha: number; poly: Pt[]; start?: boolean; mark_ha?: number; pris?: number }
+/** Fält-läget (maps/<namn>/faltandringar.json, scripts/faltandringar.py): punkter inne i fälten och delningslinjer. */
+export interface FieldEdits { groda: { punkt: Pt; groda: string }[]; dela: Pt[][]; sla_ihop: Pt[][] }
+/** En plats från senaste bygget (build/<namn>/platser.json). */
+export interface Site { x: number; y: number; bredd: number; langd: number; vridning: number }
+export interface Sites { gard?: Site | null; mottagning?: Site | null; mottagning_vald?: 'bygget' | 'egen' | 'ingen' }
+/** Ett objekt från sparfilen (placeringar.json, import_savegame.py), i spelets koordinater (x österut, z söderut). */
+export interface SavegamePlacement { filename: string; position: [number, number, number]; rotation?: [number, number, number]; mod?: string | null }
+/** Ett borttaget objekt ur placeringar.json (placeringar_bort.json, build_map.load_placements). */
+export interface RemovedPlacement { filename: string; x: number; z: number }
+/** Vägar och vatten ur kartdatan för varningarna (byggeditor.land_shapes), också före första bygget. */
+export interface LandShapes { roads: { cls: string; w: number; pts: Pt[] }[]; water: Pt[][]; streams: Pt[][] }
 export interface Vehicle { id: string; file: string; group: string; x: number; y: number; h: number | null; rot: number; ny?: boolean }
 export interface VehicleEdits {      // fordon_andringar.json (scripts/fordon.py)
   flytt: Record<string, { a: number; tx: number; ty: number }>;
@@ -74,6 +88,10 @@ export interface Data {
   waterLines: Record<string, [number, number]>; waterAreas: Record<string, number>;
   roadStyle: Record<string, [string, number]>;
   fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter; broar?: BridgeSettings[];
+  fieldEdits?: Partial<FieldEdits>; sites?: Sites; millSize?: number; fruits?: string[];
+  placements?: SavegamePlacement[]; placementsRemoved?: RemovedPlacement[]; land?: LandShapes;
+  /** Sparfilernas versioner (byggeditor.file_version), som skickas med varje sparning. */
+  versions?: Record<string, string>;
 }
 
 /** Det du ändrat på en bro (maps/<namn>/broar.json): gäller korsningen närmast (x, y). */

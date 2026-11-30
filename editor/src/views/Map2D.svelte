@@ -17,6 +17,9 @@
   import type { Pt } from '../lib/types';
   import { ui } from '../lib/ui.svelte';
   import { allVehicles, pose, vehGroups, vehInfo } from '../lib/vehicles';
+  import { FRUIT_COLOR, cropOf, fruitOf, millCorners, shownMill } from '../lib/falt';
+  import { isRemoved, placements, sgInfo, sgPose } from '../lib/sparfil';
+  import { currentWarnings } from '../lib/warnings';
 
   let { visible = true }: { visible?: boolean } = $props();
   let el: HTMLDivElement;
@@ -105,7 +108,8 @@
     const d = editor.data!, v = ui.version;
     const bg = (part: string) => d.backgrounds.find(b => b.file.includes(part));
     const src = ui.base === 'preview' ? (ui.preview ? { file: 'prev/marklager.png', half: d.half } : bg('marklager'))
-      : ui.base === 'marklager' ? bg('marklager') : ui.base === 'overview' ? bg('overview') : ui.base === 'ortofoto' ? bg('ortofoto') : null;
+      : ui.base === 'marklager' ? bg('marklager') : ui.base === 'overview' ? bg('overview') : ui.base === 'ortofoto' ? bg('ortofoto')
+      : ui.base === 'markomraden' ? bg('markomraden') : null;
     baseLayer?.remove(); baseLayer = null;
     if (src) baseLayer = L.imageOverlay(`${src.file}?v=${v}`, [[-src.half, -src.half], [src.half, src.half]], { pane: 'bakgrund' }).addTo(map);
   });
@@ -143,6 +147,22 @@
       const tip: Pt = [p.x + Math.sin(r) * (p.l / 2 + 3), p.y - Math.cos(r) * (p.l / 2 + 3)];
       L.polyline([ll([p.x, p.y]), ll(tip)], { renderer: canvas, interactive: false, color: SEL, weight: 3 }).addTo(g);
       L.circleMarker(ll(tip), { renderer: canvas, interactive: false, radius: 4, color: SEL, fillOpacity: 1 }).addTo(g);
+    }
+  });
+
+  // --- Objekten från sparfilen (placeringar.json): grå, streckade när de tas bort vid nästa bygge ----------
+  $effect(() => {
+    if (!ready) return;
+    const g = group('sparfil'), canvas = rend('sparfil'); g.clearLayers();
+    if (!ui.layers.sparfil) return;
+    const sel = editor.sel, bygg = editor.mode === 'bygg';
+    void editor.plRemoved.length;
+    for (const sp of placements()) {
+      const gone = isRemoved(sp), isSel = sel?.kind === 'savegame' && sel.p.filename === sp.filename
+        && sel.p.position[0] === sp.position[0] && sel.p.position[2] === sp.position[2];
+      L.polygon(corners(sgPose(sp)).map(ll), { renderer: canvas, interactive: false, color: isSel ? SEL : gone ? '#9e9e9e' : '#5f6368',
+        weight: isSel ? 3 : 1.5, dashArray: gone || sgInfo(sp).guess ? '4 4' : undefined, fillColor: '#bdbdbd',
+        fillOpacity: gone ? 0.03 : bygg ? 0.45 : 0.25 }).addTo(g);
     }
   });
 
@@ -290,6 +310,41 @@
     }
     if (s.gard) L.polygon(farmCorners(s, ...s.gard).map(ll), { renderer: canvas, interactive: false, color: '#ffd400', weight: 3,
       fillColor: '#ffd400', fillOpacity: on ? 0.25 : 0.08 }).addTo(g);
+    void JSON.stringify(s.mottagning);
+    const m = shownMill();                  // spannmålsmottagningen: egen heldragen, byggets streckad
+    if (m) L.polygon(millCorners(m).map(ll), { renderer: canvas, interactive: false, color: editor.sel?.kind === 'mill' ? SEL : '#8e24aa',
+      weight: m.own ? 3 : 2, dashArray: m.own ? undefined : '6 5', fillColor: '#8e24aa', fillOpacity: on ? 0.2 : 0.05 }).addTo(g);
+  });
+
+  // --- Fält-läget: fälten efter gröda, delningar och sammanslagningar --------------------------------
+  $effect(() => {
+    if (!ready) return;
+    const g = group('falt'), canvas = rend('falt'); g.clearLayers();
+    if (!ui.layers.falt || editor.mode !== 'falt') return;
+    const sel = editor.sel, fe = editor.FE;
+    void JSON.stringify(fe);
+    for (const f of editor.data!.fields) {
+      const isSel = sel?.kind === 'field' && sel.f.nr === f.nr;
+      L.polygon(f.poly.map(ll), { renderer: canvas, interactive: false, color: isSel ? SEL : '#4a3018', weight: isSel ? 3 : 1,
+        fillColor: FRUIT_COLOR[fruitOf(f)] || '#9e9e9e', fillOpacity: cropOf(f) ? 0.75 : 0.55 }).addTo(g);
+    }
+    const isEdit = (what: string, i: number) => sel?.kind === 'fieldedit' && sel.what === what && sel.i === i;
+    fe.dela.forEach((line, i) => L.polyline(line.map(ll), { renderer: canvas, interactive: false, color: isEdit('dela', i) ? SEL : '#ff6d00',
+      weight: isEdit('dela', i) ? 5 : 4, dashArray: '8 6' }).addTo(g));
+    fe.sla_ihop.forEach((pts, i) => {
+      const c = isEdit('sla_ihop', i) ? SEL : '#7b1fa2';
+      L.polyline(pts.map(ll), { renderer: canvas, interactive: false, color: c, weight: 4, dashArray: '2 7' }).addTo(g);
+      for (const q of pts) L.circleMarker(ll(q), { renderer: canvas, interactive: false, radius: 5, color: c, fillColor: '#fff', fillOpacity: 1, weight: 2 }).addTo(g);
+    });
+  });
+
+  // --- Varningar: röda streckade ringar runt byggnader och maskiner ----------------------------------
+  $effect(() => {
+    if (!ready) return;
+    const g = group('warn'), canvas = rend('warn'); g.clearLayers();
+    if (!ui.layers.warn) return;
+    for (const w of currentWarnings())
+      L.polygon(w.ring.map(ll), { renderer: canvas, interactive: false, color: '#ff1744', weight: 2.5, dashArray: '3 5', fill: false }).addTo(g);
   });
   $effect(() => {
     if (!ready) return;

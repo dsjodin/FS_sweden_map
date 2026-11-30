@@ -2,6 +2,8 @@
 import type { Hit } from './hittest';
 import { editor } from './state.svelte';
 import { vehInfo } from './vehicles';
+import { fruitOf, fruitSv, money } from './falt';
+import { isRemoved, sgInfo } from './sparfil';
 
 const TREE = (stage: string) => editor.data?.treeTypes.find(t => t.stage === stage)?.label || stage;
 
@@ -11,7 +13,7 @@ export function describeHit(h: Hit | null): string | null {
     case 'handle': return `Punkt ${h.i + 1}: dra för att flytta, högerklicka för att ta bort`;
     case 'mid': case 'genmid': return 'Dra för att lägga till en punkt här';
     case 'genhandle': return `Punkt ${h.i + 1}: dra för att flytta (tar över det från datan)`;
-    case 'placed': return `${h.p.name} (${h.p.mod})`;
+    case 'placed': return `${h.p.name} (${h.p.mod || 'spelet'})`;
     case 'foot': return `${h.b.type || 'Byggnad'}, ${h.b.length} × ${h.b.width} m, ${h.b.area} m²`;
     case 'drawing': {
       const d = h.d;
@@ -30,6 +32,10 @@ export function describeHit(h: Hit | null): string | null {
     case 'genland': return `${h.a.klass === 'tomt' ? 'Tomt' : 'Gårdsplan'} från datan. Klicka för att ta över och ändra`;
     case 'bridge': return `${h.b.typ === 'bro' ? 'Bro' : h.b.typ === 'trumma' ? 'Trumma' : 'Vägbank'} över ${h.b.water}: dra för att flytta längs vägen`;
     case 'farm': return 'Gårdsplanen: dra för att flytta';
-    case 'field': return `Fält ${h.f.nr}: ${h.f.fruit}, ${h.f.ha} ha`;
+    case 'field': return `Fält ${h.f.nr}: ${fruitSv(editor.mode === 'falt' ? fruitOf(h.f) : h.f.fruit)}, ${h.f.ha} ha`
+      + (editor.mode === 'falt' && h.f.pris != null ? `, markområdet ${h.f.mark_ha} ha för ${money(h.f.pris)}` : '');
+    case 'mill': return 'Spannmålsmottagningen: dra för att flytta, Q/E vrider';
+    case 'savegame': return `${sgInfo(h.p).name} från sparfilen${isRemoved(h.p) ? ' (tas bort vid nästa bygge)' : ''}`;
+    case 'fieldedit': return h.what === 'dela' ? 'Delning: fältet delas här vid nästa bygge' : 'Sammanslagning: fälten blir ett vid nästa bygge';
   }
 }

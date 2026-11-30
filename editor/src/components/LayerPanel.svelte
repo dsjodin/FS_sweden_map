@@ -5,15 +5,18 @@
   import { editor } from '../lib/state.svelte';
   import { ui, type Base, type Layer } from '../lib/ui.svelte';
   import Section from './Section.svelte';
+  import { currentWarnings } from '../lib/warnings';
 
   const has = (part: string) => !!editor.data?.backgrounds.some(b => b.file.includes(part));
   const bases = $derived(([
     ['preview', 'Förhandsvisning', true], ['marklager', 'Marklagren (senaste bygget)', has('marklager')],
-    ['overview', 'Spelets karta', has('overview')], ['ortofoto', 'Ortofoto', has('ortofoto')], ['none', 'Ingen', true],
+    ['overview', 'Spelets karta', has('overview')], ['ortofoto', 'Ortofoto', has('ortofoto')],
+    ['markomraden', 'Markområden (senaste bygget)', has('markomraden')], ['none', 'Ingen', true],
   ] as [Base, string, boolean][]).filter(b => b[2]));
   const LAYERS: [Layer, string][] = [
     ['foot', 'Verkliga byggnader'], ['placed', 'Placerade byggnader'], ['areas', 'Ritade ytor'], ['land', 'Fält och tomter från bygget'], ['net', 'Vägar och vatten'],
     ['trees', 'Utsatta träd och rader'], ['genTrees', 'Träd från bygget'], ['start', 'Startgård och fält'], ['vehicles', 'Maskiner'],
+    ['sparfil', 'Objekt från sparfilen'], ['falt', 'Fältens grödor (Fält)'], ['warn', 'Varningar'],
   ];
   const n = $derived({
     foot: editor.data?.buildings.length ?? 0, placed: editor.placed.length,
@@ -22,6 +25,8 @@
     net: (editor.data?.roads.length ?? 0) + editor.drawings.filter(d => d.kind === 'väg' || d.kind === 'vatten').length,
     trees: editor.drawings.filter(d => d.kind === 'träd' || d.kind === 'trädrad' || d.kind === 'plantering').length,
     genTrees: editor.data?.genTrees.length ?? 0, start: editor.data?.fields.length ?? 0, vehicles: editor.data?.vehicles.length ?? 0,
+    sparfil: editor.data?.placements?.length ?? 0, falt: editor.FE.groda.length + editor.FE.dela.length + editor.FE.sla_ihop.length,
+    warn: currentWarnings().length,
   } as Record<string, number>);
   function toggle(l: Layer) { ui.layers[l] = !ui.layers[l]; ui.persist(); }
 </script>

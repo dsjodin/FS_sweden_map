@@ -9,6 +9,8 @@
   import { ui } from '../../lib/ui.svelte';
   import Num from '../Num.svelte';
   import Section from '../Section.svelte';
+  import WarningList from '../WarningList.svelte';
+  import { isRemoved, placements, sgInfo, toggleRemoved } from '../../lib/sparfil';
 
   const sel = $derived(editor.sel);
   const best = $derived(sel?.kind === 'foot'
@@ -22,7 +24,7 @@
   <Section title="Placerad byggnad">
     <div class="head">
       {#if p.thumb}<img src={p.thumb} alt="" />{/if}
-      <div><b>{p.name}</b><div class="muted small">{p.mod}</div></div>
+      <div><b>{p.name}</b><div class="muted small">{p.mod || 'spelet'}</div></div>
     </div>
     <div class="row"><Num label="Bredd" value={p.w} min={1} step={0.5} unit="m" onchange={v => { p.w = v; editor.commit('placed'); }} />
       <Num label="Längd" value={p.l} min={1} step={0.5} unit="m" onchange={v => { p.l = v; editor.commit('placed'); }} /></div>
@@ -43,6 +45,19 @@
       vrids då rätt, och modellen kommer ihåg det.</p>
     <div class="row"><button class="btn" onclick={() => fixDoor(180)}>Mitt emot</button>
       <button class="btn" onclick={() => fixDoor(90)}>90° vänster</button><button class="btn" onclick={() => fixDoor(-90)}>90° höger</button></div>
+  </Section>
+{:else if sel?.kind === 'savegame'}
+  {@const sp = sel.p}
+  {@const info = sgInfo(sp)}
+  {@const gone = isRemoved(sp)}
+  <Section title="Från sparfilen">
+    <div><b>{info.name}</b></div>
+    <div class="muted small">{sp.mod || 'spelet'}, {sp.filename}</div>
+    <p class="muted small">Importerat med import_savegame.py (placeringar.json). Det går inte att flytta här: flytta det i spelet och
+      importera sparfilen igen.{info.guess ? ' Måtten är okända, så rutan är 8 × 8 m.' : ''}</p>
+    <div class="row"><button class="btn" class:danger={!gone} onclick={() => toggleRemoved(sp)}>
+      {gone ? 'Behåll (ångra borttagningen)' : 'Ta bort vid nästa bygge'}</button></div>
+    <p class="muted small">Borttagna objekt ritas streckade och sparas i placeringar_bort.json. <kbd>Delete</kbd> tar också bort.</p>
   </Section>
 {:else if sel?.kind === 'foot'}
   {@const b = sel.b}
@@ -75,10 +90,16 @@
   <Section title="Byggnader">
     <p>Klicka på en <b class="red">röd</b> kontur för att välja byggnad till den. <b class="green">Gröna</b> har redan en.</p>
     <p class="muted">{open} av {editor.data?.buildings.length ?? 0} konturer saknar byggnad, {editor.placed.length} byggnader placerade.</p>
+    {#if placements().length}<p class="muted small">Grå rutor är {placements().length} objekt från sparfilen
+      ({editor.plRemoved.length} tas bort vid nästa bygge). Klicka på dem för att ta bort.</p>{/if}
+    <p class="muted small">Spelets försäljningsställen och produktioner finns i katalogen under Spelet, kategorierna sellingPoints och
+      productionPoints{editor.data?.catalog.some(c => !c.mod) ? '' : ' (kör tools/byggnader_export.ps1 och mod_katalog.py för att få med dem)'}.</p>
     <div class="row"><button class="btn" onclick={() => editor.setTool('lasso')}>Fyll område (L)</button>
       <button class="btn" onclick={() => (ui.catalogOpen = true)}>Placera fritt (P)</button></div>
   </Section>
 {/if}
+
+<WarningList kind="bygg" />
 
 <style>
   .head { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }

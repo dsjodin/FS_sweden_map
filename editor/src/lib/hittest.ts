@@ -5,7 +5,10 @@ import { genParts, insideArea, isArea, isNet, isWaterLine, openFields, openLand,
 import { corners, curve, distToLine, farmCorners, inside, nearestOnSegment, treeRadius, treesOf } from './geo';
 import { noTreeTest } from './plain.svelte';
 import { editor } from './state.svelte';
-import type { BaseField, Bridge, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt } from './types';
+import type { BaseField, Bridge, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt, SavegamePlacement } from './types';
+import { millCorners, shownMill } from './falt';
+import { placements, sgPose } from './sparfil';
+import { ui } from './ui.svelte';
 import { allBridges, rect } from './bridges';
 import { allVehicles, inRect, pose, vehInfo } from './vehicles';
 
@@ -24,7 +27,10 @@ export type Hit =
   | { kind: 'genland'; a: LandArea }
   | { kind: 'vehicle'; id: string }
   | { kind: 'farm' }
-  | { kind: 'field'; f: Field };
+  | { kind: 'field'; f: Field }
+  | { kind: 'mill' }
+  | { kind: 'savegame'; p: SavegamePlacement }
+  | { kind: 'fieldedit'; what: 'dela' | 'sla_ihop'; i: number };
 
 const near = (p: Pt, q: Pt, r: number) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= r;
 
@@ -73,6 +79,7 @@ export function hitTest(p: Pt, tol: number): Hit | null {
   switch (editor.mode) {
     case 'bygg': {
       for (let i = editor.placed.length - 1; i >= 0; i--) if (inside(p, corners(editor.placed[i]))) return { kind: 'placed', p: editor.placed[i] };
+      if (ui.layers.sparfil) for (const sp of placements()) if (inside(p, corners(sgPose(sp)))) return { kind: 'savegame', p: sp };
       const done = new Set(editor.placed.map(x => x.ref));
       for (const b of data.buildings) {
         if ((editor.opts.hideSmall && b.area < 30) || (editor.opts.onlyOpen && done.has(b.id))) continue;
@@ -133,10 +140,20 @@ export function hitTest(p: Pt, tol: number): Hit | null {
       }
       return null;
     }
-    case 'start':
+    case 'start': {
+      const m = shownMill();
+      if (m && inside(p, millCorners(m))) return { kind: 'mill' };
       if (editor.start.gard && inside(p, farmCorners(editor.start, ...editor.start.gard))) return { kind: 'farm' };
       for (const f of data.fields) if (inside(p, f.poly)) return { kind: 'field', f };
       return null;
+    }
+    case 'falt': {
+      const fe = editor.FE;
+      for (let i = fe.dela.length - 1; i >= 0; i--) if (distToLine(p, fe.dela[i]) <= Math.max(tol, 2)) return { kind: 'fieldedit', what: 'dela', i };
+      for (let i = fe.sla_ihop.length - 1; i >= 0; i--) if (distToLine(p, fe.sla_ihop[i]) <= Math.max(tol, 2)) return { kind: 'fieldedit', what: 'sla_ihop', i };
+      for (const f of data.fields) if (inside(p, f.poly)) return { kind: 'field', f };
+      return null;
+    }
     case 'fordon': {
       const vs = allVehicles(data, editor.VE);
       for (let i = vs.length - 1; i >= 0; i--) if (inRect(p[0], p[1], pose(vs[i], editor.VE), vehInfo(data, vs[i].file))) return { kind: 'vehicle', id: vs[i].id };

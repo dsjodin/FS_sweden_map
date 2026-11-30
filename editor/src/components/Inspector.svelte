@@ -7,6 +7,7 @@
   import StartPanel from './inspector/StartPanel.svelte';
   import TreePanel from './inspector/TreePanel.svelte';
   import VehiclePanel from './inspector/VehiclePanel.svelte';
+  import FieldPanel from './inspector/FieldPanel.svelte';
 </script>
 
 <aside class="panel">
@@ -16,6 +17,7 @@
     {:else if editor.mode === 'vag'}<NetPanel />
     {:else if editor.mode === 'trad'}<TreePanel />
     {:else if editor.mode === 'start'}<StartPanel />
+    {:else if editor.mode === 'falt'}<FieldPanel />
     {:else}<VehiclePanel />{/if}
   {/if}
 </aside>

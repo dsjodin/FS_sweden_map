@@ -61,7 +61,7 @@ export function onKey(e: KeyboardEvent) {
   else if (k === 'ArrowRight') nudge(step, 0);
   else if (k === 'ArrowUp') nudge(0, step);
   else if (k === 'ArrowDown') nudge(0, -step);
-  else if (k === 'Delete' || k === 'Backspace') deleteSelected();
+  else if (k === 'Delete') deleteSelected();          // inte Backspace: den är för lätt att trycka på av misstag
   else return;
   done();
 }
