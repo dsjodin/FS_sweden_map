@@ -41,6 +41,8 @@ export interface Start {             // start.json
   byggnader: boolean; plana: boolean;
   /** Spannmålsmottagningen: saknas = bygget väljer, false = ingen, annars egen plats (build_map.load_start). */
   mottagning?: false | { x: number; y: number; vridning: number };
+  /** Spannmålsmottagningens yta i meter (saknas = millSize från servern), för både byggets och egen plats. */
+  mottagning_bredd?: number; mottagning_langd?: number;
 }
 export interface Field { nr: number; fruit: string; ha: number; poly: Pt[]; start?: boolean; mark_ha?: number; pris?: number }
 /** Fält-läget (maps/<namn>/faltandringar.json, scripts/faltandringar.py): punkter inne i fälten och delningslinjer. */
@@ -88,7 +90,7 @@ export interface Data {
   waterLines: Record<string, [number, number]>; waterAreas: Record<string, number>;
   roadStyle: Record<string, [string, number]>;
   fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter; broar?: BridgeSettings[];
-  fieldEdits?: Partial<FieldEdits>; sites?: Sites; millSize?: number; fruits?: string[];
+  fieldEdits?: Partial<FieldEdits>; sites?: Sites; millSize?: number; millFile?: string; fruits?: string[];
   placements?: SavegamePlacement[]; placementsRemoved?: RemovedPlacement[]; land?: LandShapes;
   /** Sparfilernas versioner (byggeditor.file_version), som skickas med varje sparning. */
   versions?: Record<string, string>;

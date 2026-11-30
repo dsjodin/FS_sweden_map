@@ -17,7 +17,7 @@
   import type { Pt } from '../lib/types';
   import { ui } from '../lib/ui.svelte';
   import { allVehicles, pose, vehGroups, vehInfo } from '../lib/vehicles';
-  import { FRUIT_COLOR, cropOf, fruitOf, millCorners, shownMill } from '../lib/falt';
+  import { FRUIT_COLOR, cropOf, fruitOf, millCorners, millModelCorners, shownMill } from '../lib/falt';
   import { isRemoved, placements, sgInfo, sgPose } from '../lib/sparfil';
   import { currentWarnings } from '../lib/warnings';
 
@@ -310,10 +310,15 @@
     }
     if (s.gard) L.polygon(farmCorners(s, ...s.gard).map(ll), { renderer: canvas, interactive: false, color: '#ffd400', weight: 3,
       fillColor: '#ffd400', fillOpacity: on ? 0.25 : 0.08 }).addTo(g);
-    void JSON.stringify(s.mottagning);
+    void JSON.stringify([s.mottagning, s.mottagning_bredd, s.mottagning_langd]);
     const m = shownMill();                  // spannmålsmottagningen: egen heldragen, byggets streckad
-    if (m) L.polygon(millCorners(m).map(ll), { renderer: canvas, interactive: false, color: editor.sel?.kind === 'mill' ? SEL : '#8e24aa',
-      weight: m.own ? 3 : 2, dashArray: m.own ? undefined : '6 5', fillColor: '#8e24aa', fillOpacity: on ? 0.2 : 0.05 }).addTo(g);
+    if (m) {
+      L.polygon(millCorners(m).map(ll), { renderer: canvas, interactive: false, color: editor.sel?.kind === 'mill' ? SEL : '#8e24aa',
+        weight: m.own ? 3 : 2, dashArray: m.own ? undefined : '6 5', fillColor: '#8e24aa', fillOpacity: on ? 0.2 : 0.05 }).addTo(g);
+      const model = millModelCorners(m);    // spelets modell, när måtten finns i katalogen
+      if (model) L.polygon(model.map(ll), { renderer: canvas, interactive: false, color: '#4a148c', weight: 1.5, dashArray: '2 3',
+        fillColor: '#4a148c', fillOpacity: on ? 0.25 : 0.08 }).addTo(g);
+    }
   });
 
   // --- Fält-läget: fälten efter gröda, delningar och sammanslagningar --------------------------------

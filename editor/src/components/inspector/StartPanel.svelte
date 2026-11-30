@@ -5,7 +5,7 @@
   import { inside } from '../../lib/geo';
   import { editor } from '../../lib/state.svelte';
   import Num from '../Num.svelte';
-  import { fruitSv, lastMill, millSize, millState, rotateMill, setMillState } from '../../lib/falt';
+  import { fruitSv, lastMill, millDims, millModel, millState, rotateMill, setMillDims, setMillState } from '../../lib/falt';
   import Section from '../Section.svelte';
 
   const D = $derived(editor.data!);
@@ -53,6 +53,11 @@
     {#if ms !== 'bygget'}<button class="btn" onclick={() => setMillState('bygget')}>Låt bygget välja</button>{/if}
     {#if ms !== 'ingen'}<button class="btn" onclick={() => setMillState('ingen')}>Ingen mottagning</button>{/if}
   </div>
+  {#if ms !== 'ingen'}
+    {@const dims = millDims()}
+    <div class="row"><Num label="Bredd" value={dims.bredd} min={20} max={200} step={5} onchange={v => setMillDims(v, dims.langd)} />
+      <Num label="Längd" value={dims.langd} min={20} max={200} step={5} unit="m" onchange={v => setMillDims(dims.bredd, v)} /></div>
+  {/if}
   {#if ms === 'egen' && s.mottagning}
     <div class="row"><span class="muted">Vridning {(s.mottagning.vridning || 0).toFixed(0)}°</span>
       <button class="btn" onclick={() => { editor.sel = { kind: 'mill' }; rotateMill(-15); }}><RotateCcw size={14} />15°</button>
@@ -62,13 +67,25 @@
   {/if}
   <p class="muted small">
     {#if editor.tool === 'mottagning'}Klicka i kartan där mottagningen ska stå (<kbd>Esc</kbd> avbryter).
-    {:else if ms === 'egen'}Den lila rutan är mottagningen, {millSize()} × {millSize()} m planad mark. Dra den för att flytta,
-      <kbd>Q</kbd>/<kbd>E</kbd> vrider den när den är vald.
+    {:else if ms === 'egen'}Den lila rutan är mottagningens yta, {millDims().bredd} × {millDims().langd} m planad mark med grus.
+      Dra den för att flytta, <kbd>Q</kbd>/<kbd>E</kbd> vrider den när den är vald.
     {:else if ms === 'ingen'}Ingen mottagning. Sätt ut ett eget försäljningsställe under Byggnader (Spelet, kategorin sellingPoints),
       annars finns ingenstans att sälja spannmålen.
     {:else}Bygget väljer en ledig plats intill en länsväg, cirka 2 km från gården.
       {lastMill() ? 'Den streckade lila rutan visar var den hamnade senast. Dra den för att välja platsen själv.' : 'Bygg kartan så syns den här.'}{/if}
   </p>
+  {#if ms !== 'ingen'}
+    {@const mm = millModel()}
+    {@const dims = millDims()}
+    <p class="muted small">
+      {#if mm}Spelets mottagning är {mm.w} × {mm.l} m och ritas tunt i ytan. Den står vriden 90° mot ytan, så ytan behöver
+        vara minst {mm.l} m bred och {mm.w} m lång.
+        {#if dims.bredd < mm.l || dims.langd < mm.w}<b class="warn">Ytan är för liten för modellen.</b>{/if}
+        Konturen antar att modellen står mitt i ytan, vilket inte är kontrollerat i spelet.
+      {:else}Ytan är den mark som planas och blir grus runt mottagningen (standard 110 × 110 m). Modellens egna mått syns här när
+        spelets byggnader är exporterade (tools/byggnader_export.ps1 och mod_katalog.py).{/if}
+    </p>
+  {/if}
 </Section>
 
 <Section title="Startfält">
@@ -84,5 +101,6 @@
 </Section>
 
 <style>
+  .warn { color: var(--danger); }
   .fields { margin: 8px 0; padding-left: 18px; color: var(--muted); max-height: 200px; overflow: auto; }
 </style>

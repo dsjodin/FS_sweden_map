@@ -1,7 +1,7 @@
 // Fält-läget och spannmålsmottagningen. Fälten kommer från senaste bygget (build/<namn>/falt.json) och
 // ändringarna sparas i faltandringar.json, som bygget gör (scripts/faltandringar.py): delningslinjer,
 // sammanslagningar och grödor, med punkter inne i fälten så att valen håller när numren ändras.
-import { farmCorners, inside, wrap180 } from './geo';
+import { corners, farmCorners, inside, wrap180 } from './geo';
 import { editor } from './state.svelte';
 import type { Field, Pt, Site } from './types';
 
@@ -42,7 +42,29 @@ export function mergeFields(a: Pt, b: Pt) {
 export const ownMill = () => (editor.start.mottagning ? editor.start.mottagning : null);
 export const millState = (): 'bygget' | 'egen' | 'ingen' =>
   editor.start.mottagning === false ? 'ingen' : editor.start.mottagning ? 'egen' : 'bygget';
-export const millSize = () => editor.data?.millSize || 110;
+/** Ytans bredd och längd: vald i start.json, annars standarden från servern (fs25_objects.MILL_SIZE). */
+export function millDims(): { bredd: number; langd: number } {
+  const d = editor.data?.millSize || 110, s = editor.start;
+  return { bredd: s.mottagning_bredd || d, langd: s.mottagning_langd || d };
+}
+export function setMillDims(bredd: number, langd: number) {
+  const d = editor.data?.millSize || 110;
+  if (bredd === d && langd === d) { delete editor.start.mottagning_bredd; delete editor.start.mottagning_langd; }
+  else { editor.start.mottagning_bredd = bredd; editor.start.mottagning_langd = langd; }
+  editor.commit('start');
+}
+/** Spelets mottagning ur byggnadskatalogen (finns när spelets byggnader är exporterade): mått, eller null. */
+export function millModel(): { w: number; l: number } | null {
+  const f = (editor.data?.millFile || '').toLowerCase();
+  const c = f ? editor.data?.catalog.find(c => (c.path || '').toLowerCase() === f) : undefined;
+  return c && !c.guess && c.width && c.length ? { w: c.width, l: c.length } : null;
+}
+/** Modellens kontur mitt i ytan, vriden som i placeables.xml (−90° plus ytans vridning). Antar att modellens
+ *  origo ligger mitt i den, vilket inte är kontrollerat. */
+export function millModelCorners(m: { x: number; y: number; vridning: number }): Pt[] | null {
+  const mm = millModel();
+  return mm ? corners({ x: m.x, y: m.y, w: mm.w, l: mm.l, rot: wrap180(-90 + (m.vridning || 0)) }) : null;
+}
 /** Var bygget satte den senast (build/<namn>/platser.json). */
 export const lastMill = (): Site | null => editor.data?.sites?.mottagning || null;
 /** Rutan som visas: den egna, annars byggets så länge bygget väljer. */
@@ -53,8 +75,8 @@ export function shownMill(): { x: number; y: number; vridning: number; own: bool
   return millState() === 'bygget' && last ? { x: last.x, y: last.y, vridning: last.vridning, own: false } : null;
 }
 export function millCorners(m: { x: number; y: number; vridning: number }): Pt[] {
-  const s = millSize();
-  return farmCorners({ ...editor.start, bredd: s, langd: s, vridning: m.vridning }, m.x, m.y);
+  const { bredd, langd } = millDims();
+  return farmCorners({ ...editor.start, bredd, langd, vridning: m.vridning }, m.x, m.y);
 }
 /** Gör byggets plats till en egen, så att den kan flyttas och vridas. */
 export function adoptMill() {

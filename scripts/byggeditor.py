@@ -373,7 +373,7 @@ def main():
                                                   "roadStyle": {k: v for k, v in bm.ROAD_STYLE.items()},
                                                   "placements": pls, "placementsRemoved": gone,
                                                   "fieldEdits": fedits, "sites": build_sites(),
-                                                  "millSize": obj.MILL_SIZE, "fruits": obj.EDITOR_FRUITS,
+                                                  "millSize": obj.MILL_SIZE, "millFile": obj.GRAIN_MILL, "fruits": obj.EDITOR_FRUITS,
                                                   "versions": versions, "farmSize": obj.FARM_SIZE}).encode())
             if path == "/api/build":
                 return self.send(200, json.dumps(build).encode())
