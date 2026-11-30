@@ -110,6 +110,21 @@ på Windows-datorn (spelets maskinfiler och butiksbilder i en zip), kopiera zip-
 `data/fordon/` och kör `python scripts/fordon_katalog.py`. Moddarnas maskiner i `data/mods`
 kommer också med. Ändringarna sparas i `maps/<namn>/fordon_andringar.json`.
 
+<kbd>Ctrl</kbd>+<kbd>Z</kbd> ångrar och <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> gör om, i alla lägen (högst 100 steg).
+<kbd>Delete</kbd> tar bort det valda, men inte <kbd>Backspace</kbd>. Har en fil ändrats i en annan flik eller på en
+annan dator sedan sidan laddades, sparas inget mer härifrån och sidan ber dig ladda om, så att ingenting skrivs över.
+
+Editorn varnar för byggnader som står på vägar, vid diken, i vatten, utanför kartan eller ovanpå varandra,
+och för maskiner i vatten eller utanför kartan (röda streckade ringar och en lista i sidopanelen). Byggnader
+på en gårdsväg eller infart kan vara rätt, eftersom de vägarna ofta går fram till husen.
+
+En vald yta eller väg under **Måla mark** flyttas hel genom att dra i den eller med piltangenterna. De små
+punkterna mitt på kanterna blir nya hörn, och högerklick på ett hörn tar bort det.
+
+Objekten från sparfilen (`placeringar.json`, se nedan) syns som grå rutor under **Byggnader**. De kan inte
+flyttas i editorn, men tas bort vid nästa bygge om du väljer dem och trycker **Ta bort vid nästa bygge**.
+Valen sparas i `maps/<namn>/placeringar_bort.json`.
+
 ### Bygga i spelet i stället för i GIANTS Editor
 
 Placera byggnader och objekt i spelets byggläge, kopiera sparfilen till

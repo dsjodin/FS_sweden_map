@@ -934,9 +934,21 @@ def load_editor_buildings(project, world):
 
 
 def load_placements(project):
-    """Objekt från import_savegame.py: [{filename, position, rotation, mod}]."""
+    """Objekt från import_savegame.py: [{filename, position, rotation, mod}], utan dem som tagits
+    bort i byggeditorn (maps/<namn>/placeringar_bort.json: [{filename, x, z}] i spelets koordinater)."""
     path = project.dir / "placeringar.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    placements = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    removed_path = project.dir / "placeringar_bort.json"
+    removed = json.loads(removed_path.read_text(encoding="utf-8")) if removed_path.exists() else []
+
+    def gone(p):
+        x, _y, z = p["position"]
+        return any(r["filename"] == p["filename"] and abs(r["x"] - x) < 0.05 and abs(r["z"] - z) < 0.05
+                   for r in removed)
+    kept = [p for p in placements if not gone(p)]
+    if len(kept) < len(placements):
+        print(f"  Objekt från sparfilen: {len(placements) - len(kept)} borttagna i byggeditorn")
+    return kept
 
 
 def fruit_value(layer, state):
