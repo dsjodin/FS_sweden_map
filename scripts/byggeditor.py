@@ -374,6 +374,9 @@ def main():
                                                   "placements": pls, "placementsRemoved": gone,
                                                   "fieldEdits": fedits, "sites": build_sites(),
                                                   "millSize": obj.MILL_SIZE, "millFile": obj.GRAIN_MILL, "fruits": obj.EDITOR_FRUITS,
+                                                  # spelets gårdsbyggnader (obj.FARM) för 3D-vyn
+                                                  "farmBuildings": [{"file": b["file"], "dx": b["dx"], "dz": b["dz"],
+                                                                     "ry": float(b["rot"].split()[1])} for b in obj.FARM],
                                                   "versions": versions, "farmSize": obj.FARM_SIZE}).encode())
             if path == "/api/build":
                 return self.send(200, json.dumps(build).encode())

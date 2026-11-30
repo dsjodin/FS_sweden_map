@@ -1,6 +1,7 @@
 <script lang="ts">
   // 3D-vyn. Motorn (lib/scene3d.ts) ritar terrängen och objekten; härifrån får den objekten ur
   // editorns tillstånd, och dess mushändelser går till samma verktyg som 2D-kartan (tools.ts).
+  import { builtBuildings } from '../lib/falt';
   import House from '@lucide/svelte/icons/house';
   import { onMount } from 'svelte';
   import { isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
@@ -61,7 +62,8 @@
 
   // --- Objekten och det som ritas, ur tillståndet -----------------------------------------------
   function buildings() {
-    return editor.placed.map(p => ({ x: p.x, y: p.y, rot: p.rot, w: p.w, l: p.l, file: p.file }));
+    return editor.placed.map(p => ({ x: p.x, y: p.y, rot: p.rot, w: p.w, l: p.l, file: p.file }))
+      .concat(builtBuildings());                   // mottagningen och spelets gårdsbyggnader, som bygget sätter ut
   }
   function vehicles() {
     const d = editor.data!;
@@ -160,7 +162,7 @@
 
   // Varje del byggs om bara när det den visar har ändrats: att dra i ett fälts hörn ska inte bygga om träden.
   const TREES = new Set(['träd', 'trädrad', 'plantering']);
-  $effect(() => { if (ready && visible) { JSON.stringify(editor.placed); schedule('b'); } });
+  $effect(() => { if (ready && visible) { JSON.stringify([editor.placed, editor.start]); void editor.data?.sites; schedule('b'); } });
   $effect(() => {
     if (!ready || !visible) return;
     JSON.stringify(editor.drawings.filter(d => TREES.has(d.kind) || (d.kind === 'yta' && d.type === 'inga träd')));

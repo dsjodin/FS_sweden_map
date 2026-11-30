@@ -91,6 +91,8 @@ export interface Data {
   roadStyle: Record<string, [string, number]>;
   fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter; broar?: BridgeSettings[];
   fieldEdits?: Partial<FieldEdits>; sites?: Sites; millSize?: number; millFile?: string; fruits?: string[];
+  /** Spelets gårdshus, maskinhall och silo (fs25_objects.FARM): meter längs gårdens bredd (dx) och längd (dz), vridning. */
+  farmBuildings?: { file: string; dx: number; dz: number; ry: number }[];
   placements?: SavegamePlacement[]; placementsRemoved?: RemovedPlacement[]; land?: LandShapes;
   /** Sparfilernas versioner (byggeditor.file_version), som skickas med varje sparning. */
   versions?: Record<string, string>;

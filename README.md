@@ -195,8 +195,10 @@ från kartdatan. Byggnader på en gårdsväg eller infart kan vara rätt, efters
 
 <kbd>Delete</kbd> tar bort det valda, men inte <kbd>Backspace</kbd>, som är för lätt att trycka på av misstag. Har en
 fil ändrats i en annan flik eller på en annan dator sedan sidan laddades, sparas inget mer härifrån och editorn
-ber dig ladda om, så att ingenting skrivs över. Mottagningen, fältändringarna, objekten från sparfilen och
-varningarna syns bara i 2D-kartan, inte i 3D-vyn.
+ber dig ladda om, så att ingenting skrivs över. Spannmålsmottagningen och spelets gårdshus, maskinhall och silo
+syns i 3D-vyn där bygget sätter dem, som spelets egna modeller när spelets filer är exporterade
+(`spel_export.ps1`) och annars som lådor. Fältändringarna, objekten från sparfilen och varningarna syns bara i
+2D-kartan.
 
 **Förhandsvisning och 3D.** Bakgrunden "Förhandsvisning" räknar servern
 om marklagren, fälten, vägbankarna och vattnet med dina ritningar en halv sekund efter varje ändring,
