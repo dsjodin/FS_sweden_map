@@ -23,32 +23,11 @@ from pathlib import Path, PurePosixPath
 from PIL import Image
 
 from area import ROOT
-from mod_katalog import FolderMod, find_image, find_mods, first_tag, regex_text, translations, unwrap
+from mod_katalog import FolderMod, SlashZip, find_image, find_mods, first_tag, regex_text, translations, unwrap
 
 OUT = ROOT / "build" / "fordon_katalog"
 GAME_DIR = ROOT / "data" / "fordon"
 THUMB = 128
-
-
-class SlashZip:
-    """Zip-fil vars namn kan ha bakåtsnedstreck (Compress-Archive i Windows PowerShell 5)."""
-
-    def __init__(self, path):
-        self.z = zipfile.ZipFile(path)
-        self.names = {n.replace("\\", "/"): n for n in self.z.namelist()}
-
-    def namelist(self):
-        return list(self.names)
-
-    def read(self, name):
-        return self.z.read(self.names[name])
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        self.z.close()
-        return False
 
 
 def parse_vehicle(data):

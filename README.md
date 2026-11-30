@@ -83,9 +83,15 @@ tomter under 0,5 ha går till grannarna. Beteckningarna kommer inte med i modden
 ### Byggeditor: moddbyggnader på de verkliga byggnaderna
 
 ```bash
-python scripts/mod_katalog.py data/mods          # katalog över byggnaderna i dina moddar
+python scripts/mod_katalog.py                    # katalog över byggnaderna i data/mods och i spelet
 python scripts/byggeditor.py --map tysslinge     # öppna http://ClaudeVM:8080 i webbläsaren
 ```
+
+Spelets egna byggnader (försäljningsställen, produktioner, silor med mera) kommer med i katalogen om du kör
+`tools/byggnader_export.ps1` på Windows-datorn och kopierar zip-filen till `data/byggnader/`. Exporten tar bara
+med XML-filer, butiksbilder och mapEU:s butikslista. I editorn ligger de under **Spelet** i moddlistan, med
+kategorierna `sellingPoints` och `productionPoints`, och blir inga beroenden. Byggnader som hör till spelets andra
+kartor (mapUS med flera) tas bara med om de står i mapEU:s butik, eftersom kartan bara laddar den.
 
 Klicka på en verklig byggnad (Topografi 10), välj en moddbyggnad, dra och vrid
 den. Placeringarna sparas i `maps/<namn>/byggnader.json` och blir byggnader i
@@ -99,8 +105,16 @@ sätter ut träd av vald art och storlek. Ritningarna sparas i
 
 Läget **Start** väljer var startgården står (en gul gårdsplan som går att dra, med valfri
 bredd, längd och vridning, med eller utan spelets gårdshus, maskinhall och silo) och vilka
-fält du äger från start (klicka på fälten från senaste bygget). Valen sparas i
-`maps/<namn>/start.json`. Utan val väljer bygget själv. Under **Byggnader → Placera fritt**
+fält du äger från start (klicka på fälten från senaste bygget). Här väljer du också var
+spannmålsmottagningen står: bygget väljer en plats intill en länsväg (streckad lila ruta), du placerar och vrider
+den själv, eller så blir det ingen, till exempel om du sätter ut egna försäljningsställen. Valen sparas i
+`maps/<namn>/start.json`. Utan val väljer bygget själv.
+
+Läget **Fält** visar fälten från senaste bygget, färgade efter gröda, med markområdets storlek och pris. Välj
+gröda per fält (vete, korn, havre, raps, gräs eller plöjt), dela ett fält med en linje (det blir en ren på 3 m och
+varje del ett eget fält och markområde) eller slå ihop två fält som ligger intill varandra. Ändringarna sparas i
+`maps/<namn>/faltandringar.json` och görs av bygget (se `scripts/faltandringar.py`). Bakgrunden **Markområden**
+visar markområdena från senaste bygget. Under **Byggnader → Placera fritt**
 sätter du ut moddbyggnader var som helst, till exempel på gårdsplanen.
 
 Läget **Maskiner** visar startgårdens maskiner (från `import_savegame.py --fordon`). Dra en

@@ -68,6 +68,7 @@ import water  # noqa: E402
 import drawings as drawn  # noqa: E402
 import prefab_trees  # noqa: E402
 import fastigheter  # noqa: E402
+import faltandringar  # noqa: E402
 
 # Marklager (namn i spelets standarduppsättning) i prioritetsordning: senare vinner.
 GROUND = [
@@ -342,6 +343,7 @@ def build(project, args):
     if properties:
         fields = fastigheter.assign_fields(fields, properties, MIN_FIELD_HA)
         print(f"  Fastigheter: {len(properties)} inom kartan, {len(fields)} fält efter delning längs gränserna")
+    fields = faltandringar.apply(fields, faltandringar.load(project, world), cut, MIN_FIELD_HA)   # Fält-läget
     labels = ground_labels(osm, world, fields, cfg.weight_res, drawn.overrides(drawings))
 
     # Farmlands. FS25 tillåter bara ett fält per markområde ("There already exists field X on farmland Y",
@@ -395,7 +397,15 @@ def build(project, args):
         sys.exit("Hittade ingen ledig plats för startgården nära startpunkten.")
     mill_blocked = unary_union([field_union, cut, farm.box.buffer(200)]
                                + [g for c, g in areas if c in landcover.FORESTS + ("water", "residential")] + buildings)
-    mill = obj.mill_site(roads, farm, mill_blocked, inner)
+    if chosen["mottagning"] is False:                       # Start-läget: ingen mottagning
+        mill = None
+    elif isinstance(chosen["mottagning"], dict):            # Start-läget: egen plats
+        m = chosen["mottagning"]
+        mill = obj.Site("spannmålsmottagning", world.e0 + float(m["x"]), world.n0 + float(m["y"]), obj.MILL_SIZE,
+                        rot=float(m.get("vridning") or 0))
+    else:
+        mill = obj.mill_site(roads, farm, mill_blocked, inner)
+    save_sites_for_editor(project.build / "platser.json", farm, mill, chosen["mottagning"], world)
     sites = [farm] + ([mill] if mill else [])
     edited = load_editor_buildings(project, world)          # byggeditor.py: [(Site, placeable)]
     sites += [site for site, _ in edited]
@@ -538,10 +548,12 @@ def build(project, args):
         print(f"Markpris: {eur(price)}/ha för åker, skog och annan mark billigare. Markområdena kostar "
               f"{eur(costs[len(costs) // 2])} i mitten och {eur(costs[-1])} som mest")
     # Kontroll, bara på servern (inte i modden): bild med numren och lista nummer -> fastighet och pris.
-    names = {i: f"fält {i} ({(obj.CROP_FRUIT.get(c) or 'plöjt').lower()}), "
+    names = {i: f"fält {i} ({(obj.fruit_of(c) or 'plöjt').lower()}), "
                 + (k if k in properties else f"jordbruksblock {k}") for i, (_, k, c) in enumerate(fields, 1)}
     names.update({i: k for k, i in lone_id.items()})
     save_farmland_image(project.build / "markomraden.png", farm_arr)
+    save_fields_for_editor(project.build / "falt.json", fields, world, n_start,   # nu med markområdenas pris
+                           {i: (ha[i], ha[i] * price * scales.get(i, 1.0)) for i in range(1, len(fields) + 1)})
     (project.build / "markomraden.txt").write_text(
         "nr\tha\tpris €\tfastighet\n" + "".join(
             f"{i}\t{ha[i]:.1f}\t{ha[i] * price * scales.get(i, 1.0):.0f}\t"
@@ -576,7 +588,7 @@ def build(project, args):
     print(f"Vatten: {sum(m[0].startswith('water') for m in water_meshes)} vattenytor, "
           f"{sum(m[0].startswith('stream') for m in water_meshes)} diken och bäckar")
     print(f"Träd: {len(trees)}" + (f" (varav {len(loose)} utanför skogen)" if loose else "")
-          + f". Spannmålsmottagning: {'ja' if mill else 'ingen ledig plats hittades'}")
+          + f". Spannmålsmottagning: {'ja' if mill else 'nej (vald i byggeditorn)' if chosen['mottagning'] is False else 'ingen ledig plats hittades'}")
     if placements:
         print(f"Placerade byggnader och objekt (byggeditorn och spelet): {len(placements)}")
     print(f"Skrev {project.rel(zip_path)} ({zip_path.stat().st_size / 1e6:.1f} MB)")
@@ -777,17 +789,35 @@ def load_start(project, world):
     return {"gard": data.get("gard"), "bredd": float(data.get("bredd") or obj.FARM_SIZE),
             "langd": float(data.get("langd") or obj.FARM_SIZE), "vridning": float(data.get("vridning") or 0),
             "byggnader": data.get("byggnader", True), "plana": data.get("plana", True),
-            "falt": [Point(world.e0 + x, world.n0 + y) for x, y in data.get("falt", [])]}
+            "falt": [Point(world.e0 + x, world.n0 + y) for x, y in data.get("falt", [])],
+            # spannmålsmottagningen: None = bygget väljer, False = ingen, {"x", "y", "vridning"} = egen plats
+            "mottagning": data.get("mottagning")}
 
 
-def save_fields_for_editor(path, fields, world, n_start):
-    """Fälten från senaste bygget till byggeditorns Start-läge: nummer, gröda och kontur."""
+def save_fields_for_editor(path, fields, world, n_start, land=None):
+    """Fälten från senaste bygget till byggeditorns Start- och Fält-läge: nummer, gröda, kontur och, när
+    land ({fältnr: (ha, pris €)}) är med, markområdets storlek och pris (fält N ligger på markområde N)."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    land = land or {}
     path.write_text(json.dumps([
-        {"nr": i, "fruit": (obj.CROP_FRUIT.get(code) or "plöjt").lower(), "ha": round(geom.area / 10_000, 1),
+        {"nr": i, "fruit": (obj.fruit_of(code) or "plöjt").lower(), "ha": round(geom.area / 10_000, 1),
          "start": i <= n_start,
+         **({"mark_ha": round(float(land[i][0]), 1), "pris": round(float(land[i][1]))} if i in land else {}),
          "poly": [[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in geom.simplify(1).exterior.coords]}
         for i, (geom, _block, code) in enumerate(fields, 1)]), encoding="utf-8")
+
+
+def save_sites_for_editor(path, farm, mill, chosen_mill, world):
+    """Gårdens och spannmålsmottagningens plats efter bygget (build/<namn>/platser.json), i meter från
+    kartans mitt, så att byggeditorns Start-läge kan visa var bygget satte dem."""
+    def site(s_):
+        return None if s_ is None else {"x": round(s_.e - world.e0, 1), "y": round(s_.n - world.n0, 1),
+                                         "bredd": s_.width, "langd": s_.length, "vridning": s_.rot}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "gard": site(farm), "mottagning": site(mill),
+        "mottagning_vald": "ingen" if chosen_mill is False else "egen" if isinstance(chosen_mill, dict) else "bygget"},
+        indent=1), encoding="utf-8")
 
 
 EDITOR_COLORS = {   # tydliga färger för byggeditorns marklager-bakgrund
@@ -1047,7 +1077,7 @@ def paint_vegetation(path, fields, labels, lawns, roads, world, res, waterways=(
     img = Image.new("L", (res, res), 0)
     draw = ImageDraw.Draw(img)
     for geom, _block, code in fields:
-        fruit = obj.CROP_FRUIT.get(code)
+        fruit = obj.fruit_of(code)
         draw_polygon(draw, geom.buffer(-1), world, res, crops.index(fruit) + 1 if fruit in CROP_STATE else 255)
     codes = np.array(img)
     veg[codes > 0] = 0                                      # fält utan känd gröda: plöjda, ingen växtlighet

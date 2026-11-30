@@ -10,6 +10,8 @@ webbläsaren (http://ClaudeVM:8080). Där syns:
   passar i storlek för den kontur du klickat på
 - läget Start: var startgården står och vilka fält du äger från start
   (maps/<namn>/start.json, fälten från senaste bygget)
+- läget Fält: gröda, delning och sammanslagning av fälten (maps/<namn>/faltandringar.json, se
+  faltandringar.py), med markområdenas storlek och pris från senaste bygget
 - objekten från sparfilen (import_savegame.py, placeringar.json), som kan tas bort
   (maps/<namn>/placeringar_bort.json)
 - varningar för byggnader och maskiner på vägar, i vatten, utanför kartan eller ovanpå varandra
@@ -162,6 +164,8 @@ def prepare(project, world, out):
         backgrounds.append({"name": "Spelets kartbild", "file": "bg/overview.png", "half": world.size})
     if (project.build / "marklager.png").exists():              # build_map.py: marktyperna med tydliga kanter
         backgrounds.append({"name": "Marklager", "file": "bg/marklager.png", "half": world.half})
+    if (project.build / "markomraden.png").exists():            # build_map.py: markområdena i olika färger
+        backgrounds.append({"name": "Markområden", "file": "bg/markomraden.png", "half": world.half})
     catalog = json.loads((CATALOG / "katalog.json").read_text(encoding="utf-8")) if (CATALOG / "katalog.json").exists() else []
     for c in catalog:              # mått saknas i XML-filen: anta 10 × 10 m, kan ändras i editorn
         c["guess"] = not (c.get("width") and c.get("length"))
@@ -183,9 +187,11 @@ def main():
     out = project.build / "editor"
     print("Förbereder byggnader och bakgrunder ...")
     data, overview = prepare(project, world, out)
-    print(f"  {len(data['buildings'])} byggnader, {len(data['catalog'])} moddbyggnader i katalogen")
+    n_game = sum(1 for c in data["catalog"] if not c.get("mod"))
+    print(f"  {len(data['buildings'])} byggnader, {len(data['catalog']) - n_game} moddbyggnader och {n_game} av "
+          "spelets byggnader i katalogen")
     if not data["catalog"]:
-        print("  Katalogen saknas eller är tom: kör först python scripts/mod_katalog.py data/mods", file=sys.stderr)
+        print("  Katalogen saknas eller är tom: kör först python scripts/mod_katalog.py", file=sys.stderr)
     store = project.dir / "byggnader.json"
     drawings = project.dir / "ritningar.json"
     start = project.dir / "start.json"                    # Start-läget: gårdens plats och startfälten
@@ -193,13 +199,15 @@ def main():
     vehicle_catalog = ROOT / "build" / "fordon_katalog"   # fordon_katalog.py
     imported = project.dir / "placeringar.json"            # import_savegame.py, bara läses här
     removed = project.dir / "placeringar_bort.json"        # objekt ur placeringar.json som ska bort vid bygget
+    field_edits = project.dir / "faltandringar.json"       # Fält-läget (faltandringar.py)
     # Sparfilerna: adress -> (nyckel, fil, tomt värde, json.dumps-inställningar)
     stores = {"/api/save": ("byggnader", store, "[]", {"ensure_ascii": False}),
               "/api/drawings": ("ritningar", drawings, "[]", {"ensure_ascii": False}),
               "/api/vehicles": ("fordon", vehicle_edits, "{}", {"ensure_ascii": False}),
               "/api/start": ("start", start, "{}", {}),
               "/api/doors": ("doors", DOORS, "{}", {"ensure_ascii": False, "sort_keys": True}),
-              "/api/placements_removed": ("placeringar_bort", removed, "[]", {"ensure_ascii": False})}
+              "/api/placements_removed": ("placeringar_bort", removed, "[]", {"ensure_ascii": False}),
+              "/api/fields": ("falt", field_edits, "{}", {"ensure_ascii": False})}
     lock = threading.Lock()
     import fordon
 
@@ -216,6 +224,11 @@ def main():
         """Fälten från senaste bygget (build_map.py skriver build/<namn>/falt.json)."""
         path = project.build / "falt.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+    def build_sites():
+        """Gårdens och spannmålsmottagningens plats i senaste bygget (build_map.save_sites_for_editor)."""
+        path = project.build / "platser.json"
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
     def generated_trees():
         """Träden från senaste bygget (build_map.py), i meter från kartans mitt, med art och storlek
@@ -239,7 +252,8 @@ def main():
     files = {"/": (TEMPLATE, "text/html; charset=utf-8"),
              "/bg/ortofoto.jpg": (out / "ortofoto.jpg", "image/jpeg"),
              "/bg/overview.png": (overview, "image/png"),
-             "/bg/marklager.png": (project.build / "marklager.png", "image/png")}
+             "/bg/marklager.png": (project.build / "marklager.png", "image/png"),
+             "/bg/markomraden.png": (project.build / "markomraden.png", "image/png")}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -262,11 +276,14 @@ def main():
                 chosen = json.loads(start.read_text(encoding="utf-8")) if start.exists() else {}
                 pls = json.loads(imported.read_text(encoding="utf-8")) if imported.exists() else []
                 gone = json.loads(removed.read_text(encoding="utf-8")) if removed.exists() else []
+                fedits = json.loads(field_edits.read_text(encoding="utf-8")) if field_edits.exists() else {}
                 versions = {key: file_version(path) for key, path, _, _ in stores.values()}
                 return self.send(200, json.dumps({**data, "placed": placed, "doors": doors, "drawings": drawn,
                                                   "treeTypes": tree_types(), "genTrees": generated_trees(),
                                                   "start": chosen, "fields": build_fields(), **vehicles(),
                                                   "placements": pls, "placementsRemoved": gone,
+                                                  "fieldEdits": fedits, "sites": build_sites(),
+                                                  "millSize": obj.MILL_SIZE, "fruits": obj.EDITOR_FRUITS,
                                                   "versions": versions, "farmSize": obj.FARM_SIZE}).encode())
             if path == "/api/build":
                 return self.send(200, json.dumps(build).encode())

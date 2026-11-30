@@ -348,8 +348,9 @@ def write_placeables(path, farm, mill, world, placements=(), farm_buildings=True
             rows.append(f'    <placeable {attrs} boughtWithFarmlandOverwrite="true"/>')
     if mill is not None:
         x, z = world.xz(mill.e, mill.n)
+        ry = (-90 + mill.rot + 180) % 360 - 180        # som gårdens byggnader: följer platsens vridning
         rows.append(f'    <placeable filename="{GRAIN_MILL}" position="{x:.2f} {mill.height:.3f} {z:.2f}" '
-                    'rotation="0 -90 0"/>')
+                    f'rotation="0 {ry:g} 0"/>')
     for p in placements:   # från import_savegame.py, med spelets egna koordinater
         pos = " ".join(f"{v:.3f}" for v in p["position"])
         rot = " ".join(f"{v:g}" for v in p["rotation"])
@@ -362,13 +363,27 @@ def write_placeables(path, farm, mill, world, placements=(), farm_buildings=True
 # Grödkod (Jordbruksverket) -> FS25-gröda. 4, 1, 20 och 50 är antagna (se fetch_fields.py).
 CROP_FRUIT = {1: "BARLEY", 2: "BARLEY", 3: "OAT", 4: "WHEAT", 5: "WHEAT", 12: "BARLEY",
               20: "CANOLA", 21: "CANOLA", 49: "GRASS", 50: "GRASS"}
+# Grödor som kan väljas i byggeditorns Fält-läge (faltandringar.py): de vars tillstånd i växtlagren är
+# avlästa (build_map.CROP_STATE), och PLOWED för plöjt.
+EDITOR_FRUITS = ("WHEAT", "BARLEY", "OAT", "CANOLA", "GRASS")
+PLOWED = "PLOWED"
+
+
+def fruit_of(code):
+    """FS25-grödan för ett fält: Jordbruksverkets grödkod, eller ett grödnamn valt i byggeditorn.
+    None betyder plöjt (okänd gröda eller PLOWED)."""
+    if isinstance(code, str) and code in EDITOR_FRUITS:
+        return code
+    if code == PLOWED:
+        return None
+    return CROP_FRUIT.get(code)
 
 
 def write_fields_xml(path, fields):
     """Grödor vid nytt spel: verklig gröda skördeklar, övrigt plöjt."""
     rows = ['<?xml version="1.0" encoding="utf-8" standalone="no" ?>', "<map>", "    <fields>"]
     for i, (_geom, _block, code) in enumerate(fields, 1):
-        fruit = CROP_FRUIT.get(code)
+        fruit = fruit_of(code)
         rows.append(f'        <field fieldId="{i}" weedState="0">')
         if fruit is None:
             rows += ['            <fruit type="UNKNOWN" />', '            <ground type="PLOWED" angle="0" />']
