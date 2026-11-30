@@ -39,6 +39,7 @@ Användning:
 """
 import argparse
 import copy
+import io
 import json
 import sys
 import zipfile
@@ -65,6 +66,7 @@ from analyze_area import load_features  # noqa: E402
 import fs25_objects as obj  # noqa: E402
 import landcover  # noqa: E402
 import water  # noqa: E402
+import broar  # noqa: E402
 import drawings as drawn  # noqa: E402
 import prefab_trees  # noqa: E402
 import fastigheter  # noqa: E402
@@ -102,7 +104,8 @@ START_MAX_HA = 80.0          # ha: största fastighet som väljs som startgård 
 LAND_PRICE_SCALE = {"åker": 1.0, "skog": 0.6, "tomt": 1.5, "övrigt": 0.5}   # del av åkerpriset
 NO_BUILD_WATER = 2.5         # m på var sida om diken och bäckar där man inte får bygga
 GROUND_CULTIVATED = 2        # terrainDetail groundType 2 = kultiverad
-YARD_APRON = 4.0             # m grus runt byggnader från byggeditorn
+YARD_APRON = 1.0             # m grus runt byggnader från byggeditorn (droppkant), inget runt små föremål
+SMALL_SITE = 25.0            # m²: mindre föremål (flaggstång, skylt) får inget grus
 # Växtlighet målad i densityMap_fruits. Värdet är lagrets nummer i fruits-lagret (1 = decoFoliage, i
 # ordningen i base_foliage.json) plus tillståndet × 32; tillstånden räknas från 1 i foliage-filens
 # ordning. Avläst och bekräftat i GIANTS Editor (Foliage-panelen): gräs harvestReady = 6 + 4 × 32 = 134,
@@ -110,8 +113,6 @@ YARD_APRON = 4.0             # m grus runt byggnader från byggeditorn
 # avlästa i GIANTS Editor (kommentaren i barley.xml, "1 1 1 0 - harvest ready", stämmer inte: det är 8).
 CROP_STATE = {"WHEAT": ("wheat", 8), "BARLEY": ("barley", 8), "OAT": ("oat", 5), "CANOLA": ("canola", 9),
               "GRASS": ("grass", 4)}
-OPEN_GRASS = ("grass", 3)    # greenMiddle: gräs på öppen mark (marklagret grass01 utanför fälten)
-LAWN_GRASS = ("grass", 2)    # greenSmall: kortare gräs på en egen gårdsplan
 # Tillstånden i fruits-lagrets dekorationslager, i ordningen i GIANTS Editors lista (räknas från 1).
 DECO_STATES = {
     "forestPlants": ["dry branches", "clovers", "starflower", "bunchberry", "salmonBerryBush",
@@ -150,6 +151,18 @@ FIELD_SHRINK = 1.5           # m, ger renar mellan skiften
 FIELD_EDGE = 5               # m, fält hålls så här långt från kartkanten
 MIN_FIELD_HA = 0.5
 ROAD_MARGIN = 1.5            # m fri kant mellan vägkant och fält
+FIELD_GRASS = 0.0            # m gräskant innanför skiftets gräns (kanter.json, "akerkant")
+# Kanterna som byggeditorn ställer in för hela kartan (maps/<namn>/kanter.json). Standardvärdena ger
+# samma karta som utan filen.
+EDGE_DEFAULTS = {"akerkant": 0.0, "vagkant": 0.0, "vagren": 4.0,
+                 "gras_mark": "kort", "gras_tomt": "klippt", "slaget": 1.5, "akerren": 2.0}
+# Gräsets höjd i spelet (densityMap_fruits). "klippt" är bara marktexturen, "örter" högt gräs med
+# hundkex, vallmo och tistel (VERGE och VERGE_FLOWERS nedan).
+GRASS_KINDS = ("klippt", "kort", "mellan", "högt", "örter")
+GRASS_STATE = {"kort": ("grass", 2), "mellan": ("grass", 3), "högt": ("grass", 4)}
+GRASS_OPEN, GRASS_LAWN = "kort", "klippt"      # öppen mark och tomter (kanter.json)
+MOW_WIDTH = 1.5              # m slaget eller klippt närmast vägkanten, sedan örter ut till VERGE_WIDTH
+FIELD_HERBS = 2.0            # m högt gräs med örter längs åkerkanterna
 WATER_CUT = {"river": 8, "canal": 4, "stream": 3, "ditch": 1.5, "drain": 1.5,   # halv bredd inkl. kant, m
              "vattendrag": 2}   # Topografi 10: bäckar och större diken som linjer, breda åar är ytor
 OVERVIEW_COLORS = {
@@ -233,7 +246,7 @@ def height_sampler(game, world):
 def obstacles(roads, waterways, world, areas=()):
     """Vägar, vattendrag och vattenytor som buffrade ytor, att skära bort ur fälten."""
     sq = world.square(-50)
-    parts = [g.buffer(ROAD_MARGIN) for cls, g in areas if cls == "water" and g.intersects(sq)]
+    parts = [g.buffer(FIELD_SHRINK) for cls, g in areas if cls == "water" and g.intersects(sq)]
     for cls, line in roads:
         if line.intersects(sq):
             parts.append(line.buffer(ROAD_STYLE[cls][1] / 2 + ROAD_MARGIN, cap_style="flat"))
@@ -243,9 +256,57 @@ def obstacles(roads, waterways, world, areas=()):
     return unary_union(parts)
 
 
-def load_fields(project, world, cut):
-    """Skiften inom kartan som fält: (polygon i SWEREF, blockid, grödkod). Vägar och
-    vattendrag skärs bort, så ett skifte som korsas av en väg blir flera fält."""
+def clean_edges(data):
+    """Kanterna och gräset med rätt typer: tal i meter, gräshöjder som namn i GRASS_KINDS. Saknade eller
+    felaktiga värden blir standardvärdena."""
+    out = {}
+    for k, v in EDGE_DEFAULTS.items():
+        x = data.get(k, v)
+        if isinstance(v, str):
+            out[k] = x if x in GRASS_KINDS else v
+        else:
+            try:
+                out[k] = round(max(0.0, float(x)), 2)
+            except (TypeError, ValueError):
+                out[k] = v
+    return out
+
+
+def _png(path, arr):
+    """En bild till förhandsvisningens underlag, skriven i ett steg (se drawings.write_atomic)."""
+    buf = io.BytesIO()
+    Image.fromarray(arr.astype(np.uint8)).save(buf, "PNG")
+    drawn.write_atomic(path, buf.getvalue())
+
+
+def _npy(path, arr):
+    buf = io.BytesIO()
+    np.save(buf, arr.astype(np.float32))
+    drawn.write_atomic(path, buf.getvalue())
+
+
+def load_edges(project):
+    """Kanterna och gräset för kartan (maps/<namn>/kanter.json): gräskant runt åkrarna, gräs mellan väg
+    och åker, vägrenens bredd, gräsets höjd på öppen mark och tomter, slaget närmast vägen och örter
+    längs åkerkanterna."""
+    path = project.dir / "kanter.json"
+    return clean_edges(json.loads(path.read_text(encoding="utf-8")) if path.exists() else {})
+
+
+def apply_edges(edges):
+    """Sätt kanterna: gräskant innanför skiftena (akerkant), gräs mellan vägkant och åker (vagkant,
+    utöver den fria kanten), och vägrenens bredd med örter (vagren). Gäller resten av bygget."""
+    global FIELD_GRASS, ROAD_MARGIN, VERGE_WIDTH, GRASS_OPEN, GRASS_LAWN, MOW_WIDTH, FIELD_HERBS
+    FIELD_GRASS = max(0.0, edges["akerkant"])
+    ROAD_MARGIN = FIELD_SHRINK + max(0.0, edges["vagkant"])
+    VERGE_WIDTH = max(0.0, edges["vagren"])
+    GRASS_OPEN, GRASS_LAWN = edges["gras_mark"], edges["gras_tomt"]
+    MOW_WIDTH, FIELD_HERBS = edges["slaget"], edges["akerren"]
+
+
+def load_skiften(project, world, cut):
+    """Skiften inom kartan som fält: (polygon i SWEREF, blockid, grödkod, skiftets id). Vägar och
+    vattendrag skärs bort, så ett skifte som korsas av en väg blir flera fält med samma id."""
     path = project.raw / "jbv_skiften.geojson"
     if not path.exists():
         sys.exit(f"Hittar inte {project.rel(path)}. Kör fetch_fields.py först.")
@@ -255,7 +316,9 @@ def load_fields(project, world, cut):
         p = f["properties"]
         if p.get("grdkod_mar") in MEADOW_CODES | BUFFER_CODES:
             continue
-        geom = shape(f["geometry"]).buffer(0).buffer(-FIELD_SHRINK, join_style="mitre").intersection(inner)
+        raw = shape(f["geometry"]).buffer(0)
+        sid = drawn.skifte_id(raw)
+        geom = raw.buffer(-FIELD_SHRINK - FIELD_GRASS, join_style="mitre").intersection(inner)
         if geom.intersects(cut):
             geom = geom.difference(cut)          # skär bort vägar och vatten
         # Ta bort smala armar och remsor (kantzoner längs diken), även när de sitter ihop med ett
@@ -265,9 +328,24 @@ def load_fields(project, world, cut):
         parts = [geom] if geom.geom_type == "Polygon" else [g for g in getattr(geom, "geoms", []) if g.geom_type == "Polygon"]
         for part in parts:
             if part.area / 10_000 >= MIN_FIELD_HA and 2 * part.area / part.length >= MIN_FIELD_WIDTH:
-                fields.append((part, str(p.get("blockid")), p.get("grdkod_mar")))
+                fields.append((part, str(p.get("blockid")), p.get("grdkod_mar"), sid))
     fields.sort(key=lambda t: (-t[0].centroid.y, t[0].centroid.x))  # nummer från nordväst, rad för rad
     return fields
+
+
+def load_fields(project, world, cut, replaced=()):
+    """Som load_skiften, utan skiftena i replaced: (polygon i SWEREF, blockid, grödkod)."""
+    return [t[:3] for t in load_skiften(project, world, cut) if t[3] not in replaced]
+
+
+def save_base_fields(path, skiften, world):
+    """Fälten före byggeditorns ritningar (build/<namn>/falt_bas.json), med skiftets id, block och
+    gröda: byggeditorn visar dem och kan ta över dem, och förhandsvisningen målar dem."""
+    path.write_text(json.dumps([
+        {"id": sid, "block": block, "kod": code, "groda": (obj.CROP_FRUIT.get(code) or "plöjt").lower(),
+         "ha": round(geom.area / 10_000, 1),
+         "poly": [[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in geom.simplify(0.5).exterior.coords][:-1]}
+        for geom, block, code, sid in skiften], ensure_ascii=False), encoding="utf-8")
 
 
 def surrounding_fields(project, world):
@@ -288,7 +366,12 @@ def surrounding_fields(project, world):
 def ground_labels(osm, world, fields, res, overrides=()):
     """Etikettbild (index i GROUND) för marklagren, 1 pixel per meter. overrides = [(marklager, yta)]
     från byggeditorns ritningar målas över fält och skog, före vägarna."""
-    areas, roads = osm[0], osm[1]
+    return paint_over(ground_base(osm[0], world, fields, res, osm[4]), osm[1], world, overrides)
+
+
+def ground_base(areas, world, fields, res, buildings=()):
+    """Marklagren utan ritningar och vägar: gräs, skog, gårdsplaner, tomter (gräs med grus närmast
+    byggnaderna, se drawings.TOMT_GRUS) och fälten."""
     img = Image.new("L", (res, res), 0)
     d = ImageDraw.Draw(img)
     idx = {name: i for i, (name, _) in enumerate(GROUND)}
@@ -298,20 +381,57 @@ def ground_labels(osm, world, fields, res, overrides=()):
             continue
         if cls in landcover.FORESTS:
             draw_polygon(d, geom, world, res, idx["forestLeaves01"], idx["grass01"])
-        elif cls in ("farmyard", "residential"):
+        elif cls == "farmyard":
             draw_polygon(d, geom, world, res, idx["gravelSmall01"], idx["grass01"])
-    for geom, _, _ in fields:
+        elif cls == "residential":
+            draw_polygon(d, geom, world, res, idx["grass01"], idx["grass01"])
+            draw_polygon(d, drawn.tomt_gravel(geom, buildings), world, res, idx["gravelSmall01"], idx["grass01"])
+    for geom, *_ in fields:
         draw_polygon(d, geom.buffer(FIELD_SHRINK), world, res, idx["mudDark01"])
+    return np.array(img)
+
+
+def paint_over(base, roads, world, overrides=(), holes=()):
+    """Byggeditorns ytor (overrides) och sedan vägarna, grus först och asfalt överst, ovanpå
+    ground_base. Används av bygget och av byggeditorns förhandsvisning (forhandsvisning.py). holes =
+    brornas ytor: där målas ingen vägbana (vattnet och rännan syns under bron)."""
+    res = base.shape[0]
+    img = Image.fromarray(base.astype(np.uint8))
+    d = ImageDraw.Draw(img)
+    idx = {name: i for i, (name, _) in enumerate(GROUND)}
+    sq = world.square(-50)
     for layer, geom in overrides:
         draw_polygon(d, geom, world, res, idx[layer], idx[layer])
+    out = np.array(img)
+    before = out.copy()
+    # Spelet blandar marklagren mjukt mellan pixlarna, så en väg på N pixlar är rent grus bara på N - 1.
+    # Vägen målas därför en pixel bredare: det rena gruset blir lika brett som vägens bredd, och
+    # övergången till gräs ligger utanför.
+    px = world.size / res
     for layer in ("gravel01", "asphalt01"):  # grus först, asfalt överst
-        for cls, line in roads:
-            name, width = ROAD_STYLE[cls]
-            if name != layer or not line.intersects(sq):
-                continue
-            d.line([world.px(x, y, res) for x, y in line.coords], fill=idx[name],
-                   width=max(1, int(round(width * res / world.size))), joint="curve")
-    return np.array(img)
+        surfaces = [road_surface(line, ROAD_STYLE[cls][1] + px) for cls, line in roads
+                    if ROAD_STYLE[cls][0] == layer and line.intersects(sq)]
+        out[mask_of(surfaces, world, res)] = idx[layer]   # pixlar vars mitt ligger på vägbanan
+    if holes:
+        under = mask_of(list(holes), world, res)
+        out[under] = before[under]
+    return out
+
+
+_surfaces = {}
+
+
+def road_surface(line, width):
+    """Vägbanan som yta med exakt bredd. Pillows linjer med bredd blev upp till en pixel för smala (en
+    3 m väg blev 2 m med en pixel per meter). Ytorna sparas, så att förhandsvisningen inte buffrar om
+    datans vägar varje gång."""
+    key = (line.wkb, width)
+    g = _surfaces.get(key)
+    if g is None:
+        if len(_surfaces) > 20000:
+            _surfaces.clear()
+        g = _surfaces[key] = line.buffer(width / 2, quad_segs=4)
+    return g
 
 
 def build(project, args):
@@ -326,25 +446,43 @@ def build(project, args):
     data_dir = maps_dir / "data"
     data_dir.mkdir(parents=True, exist_ok=True)
 
+    edges = load_edges(project)
+    apply_edges(edges)
+    if edges != EDGE_DEFAULTS:
+        print(f"  Kanter från byggeditorn: åkerkant {edges['akerkant']:g} m, väg till åker {edges['vagkant']:g} m, "
+              f"vägren {edges['vagren']:g} m")
     print("Höjdkarta ...")
     game, base, real_max = make_dem(project, world, args.floor)
     print("Fält och marklager ...")
     osm, sources = load_land(project, world)
     osm = osm[:2] + (water.snap_lines(game, world, osm[2]),) + osm[3:]   # vattendragen till dikets botten
-    drawings = drawn.load(project, world)                   # byggeditorns "Måla mark"
+    drawn.save_for_editor(project.build, osm, world)        # vägar och vatten att ta över i byggeditorn
+    drawings = drawn.load(project, world)                   # byggeditorns ritningar
     if drawings:
         print(f"  Ritningar från byggeditorn: {sum(d['kind'] == 'yta' for d in drawings)} ytor, "
-              f"{sum(d['kind'] == 'väg' for d in drawings)} vägar")
-    osm = drawn.apply_land(osm, drawings, ROAD_STYLE)
+              f"{sum(d['kind'] == 'väg' for d in drawings)} vägar, {sum(d['kind'] == 'vatten' for d in drawings)} vatten")
+    osm = drawn.apply_land(osm, drawings, ROAD_STYLE, WATER_CUT)
+    # Broar där vägarna korsar vatten (broar.py): bara geometrin nu, höjderna efter planeringen.
+    crossings = broar.crossings([(ROAD_STYLE[c][1], ln) for c, ln in osm[1]], osm[2],
+                                [p for c, g in osm[0] if c == "water" for p in water._polys(g) if p.area > 50])
+    bridge_items = broar.resolve(crossings, broar.load(project), world)
+    bro = [b for b in bridge_items if b["typ"] == "bro"]
+    trummor = [b for b in bridge_items if b["typ"] == "trumma"]
+    if crossings:
+        print(f"  Korsningar mellan väg och vatten: {len(crossings)}, varav {len(bro)} broar och {len(trummor)} trummor")
     cut = obstacles(osm[1], osm[2], world, osm[0])
-    fields = drawn.apply_fields(load_fields(project, world, cut), drawings, cut, world.square(FIELD_EDGE),
-                                FIELD_SHRINK)
+    skiften = load_skiften(project, world, cut)
+    save_base_fields(project.build / "falt_bas.json", skiften, world)
+    replaced = {d["ersatter"] for d in drawings if d.get("ersatter")}    # fält som byggeditorn tagit över
+    fields = drawn.apply_fields([t[:3] for t in skiften if t[3] not in replaced], drawings, cut,
+                                world.square(FIELD_EDGE), FIELD_SHRINK)      # ritade åkrar: konturen är gränsen
     properties = fastigheter.load(project, world)          # verkliga fastighetsgränser, om de finns
     if properties:
         fields = fastigheter.assign_fields(fields, properties, MIN_FIELD_HA)
         print(f"  Fastigheter: {len(properties)} inom kartan, {len(fields)} fält efter delning längs gränserna")
     fields = faltandringar.apply(fields, faltandringar.load(project, world), cut, MIN_FIELD_HA)   # Fält-läget
-    labels = ground_labels(osm, world, fields, cfg.weight_res, drawn.overrides(drawings))
+    base_labels = ground_base(osm[0], world, fields, cfg.weight_res, osm[4])
+    labels = paint_over(base_labels, osm[1], world, drawn.overrides(drawings, osm[4]), [broar.footprint(b) for b in bro])
 
     # Farmlands. FS25 tillåter bara ett fält per markområde ("There already exists field X on farmland Y",
     # fält nummer två och framåt försvinner), så varje fält blir ett eget markområde, med fält nummer N på
@@ -415,10 +553,33 @@ def build(project, args):
     obj.flatten(game, world, [s_ for s_ in sites if not (keep_terrain and s_ is farm)])
     if keep_terrain:
         farm.height = float(height_sampler(game, world)(farm.e, farm.n))
+    preview_dir = project.build / "forhandsvisning"     # underlag för byggeditorns förhandsvisning
+    preview_dir.mkdir(exist_ok=True)
+    _npy(preview_dir / "hojd_bas.npy", game)
+    _png(preview_dir / "marklager_bas.png", base_labels)
+    # Förhandsvisningen målar fälten själv (falt_bas.json), så att övertagna fält och ändrade kanter syns.
+    _png(preview_dir / "marklager_utan_falt.png", ground_base(osm[0], world, [], cfg.weight_res, osm[4]))
+    drawn.write_atomic(preview_dir / "kanter.json", json.dumps(edges))
+    sq = world.square(-50)
+    drawn.write_atomic(preview_dir / "byggnader.json", json.dumps(
+        [[[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in b.exterior.coords]
+         for b in osm[4] if b.geom_type == "Polygon" and b.intersects(sq)]))
+    drawn.terrain(game, world, drawings)                    # höjd på ritade ytor (åkerholmar, kullar, planade ytor)
+    drawn.roadbed(game, world, drawings)                    # vägbank och diken för ritade vägar
+    broar.deck_heights(game, world, bro)                    # däcket i vägens höjd, över vattnet
+    broar.ramps(game, world, bro)
     water_meshes = water.build_water(game, world, areas, osm[2],   # sänker terrängen under vattnet
-                                     [(ROAD_STYLE[c][1], ln) for c, ln in roads])
+                                     [(ROAD_STYLE[c][1], ln) for c, ln in roads], drawn.lake_depths(drawings),
+                                     [broar.opening(b) for b in bro], [m for b in trummor for m in broar.mouths(b)],
+                                     broar.culvert_plan(game, world, trummor), [broar.body(b) for b in trummor])
+    broar.culvert_water(trummor, water_meshes, game, world)  # rören i vattnets yta
+    broar.culvert_road(game, world, trummor)                # vägen upp över rören där det behövs
+    bridge_meshes = [broar.mesh(b, lambda e, n: float(water._sample(game, world, e, n))) for b in bro + trummor]
+    (project.build / "broar.json").write_text(json.dumps(broar.for_editor(bridge_items, [[]] * len(bridge_items), world),
+                                                         ensure_ascii=False), encoding="utf-8")   # korsningarna
     if game.max() > gen_i3d.HEIGHT_SCALE or game.min() < 0:
         sys.exit("Höjderna hamnar utanför heightScale efter planering.")
+    _npy(preview_dir / "hojd.npy", game)
     dem = np.round(game / gen_i3d.HEIGHT_SCALE * 65535).astype(np.uint16)
     height_at = height_sampler(game, world)
     idx_yard = [name for name, _ in GROUND].index("gravelSmall01")
@@ -428,13 +589,16 @@ def build(project, args):
     # (Måla mark) går före inne på gårdsplanerna.
     own_yard = bool(chosen["gard"]) and not chosen["byggnader"]
     # Vägarna (grus och asfalt i marklagren) ligger kvar: gårdsplanerna målas bara runt dem.
+    before_yard = labels.copy()
     free = ~np.isin(labels, [GROUND_NAMES.index("gravel01"), GROUND_NAMES.index("asphalt01")])
     on_site = mask_of([s_.box for s_ in sites], world, labels.shape[0]) & free
     labels[mask_of([farm.box] if own_yard else [], world, labels.shape[0]) & free] = GROUND_NAMES.index("grass01")
-    labels[mask_of([s_.box.buffer(YARD_APRON) if s_.name.startswith("byggnad") else s_.box for s_ in sites
-                    if not (own_yard and s_ is farm)], world, labels.shape[0]) & free] = idx_yard
-    for layer, geom in drawn.overrides(drawings):
+    labels[mask_of([s_.box.buffer(YARD_APRON, join_style="mitre") if s_.name.startswith("byggnad") else s_.box for s_ in sites
+                    if not (own_yard and s_ is farm) and not (s_.name.startswith("byggnad") and s_.width * s_.length < SMALL_SITE)],
+                   world, labels.shape[0]) & free] = idx_yard
+    for layer, geom in drawn.overrides(drawings, osm[4]):
         labels[mask_of([geom], world, labels.shape[0]) & on_site] = GROUND_NAMES.index(layer)
+    _png(preview_dir / "gardsplaner.png", np.where(labels != before_yard, labels, 255))
     spawn_pt = Point(*farm.at(-15, min(38, farm.length / 2 - 2)))   # framför gårdshuset
     keep_clear = ([Point(p).buffer(VEHICLE_CLEAR) for p in vehicle_points(project, world)]
                   + [spawn_pt.buffer(5), Point(*farm.at(min(38, farm.width / 2 - 6), 0)).buffer(25)])
@@ -452,7 +616,7 @@ def build(project, args):
         before = len(trees)
         trees = obj.has_canopy(trees, chm_path)
         print(f"  Laserdata: {before - len(trees)} skogsträd borttagna där det inte står träd")
-    trees += drawn.trees(drawings, obj.tree_file)         # träd utsatta i byggeditorn
+    trees += drawn.trees(drawings, obj.tree_file, world)  # träd, trädrader och planteringar från byggeditorn
     loose_path = project.lm / "trad.json"
     loose = []
     if loose_path.exists():   # åkerholmar, trädrader och gårdsträd: [[e, n], ...] under "points"
@@ -500,7 +664,7 @@ def build(project, args):
     gen_i3d.emit_layer_block = emit_layer_block
     i3d_path = maps_dir / cfg.i3d
     local_files = gen_i3d.build(cfg, str(i3d_path))
-    add_fields_to_i3d(i3d_path, fields, world, height_at, spawn_pt, trees, farm, water_meshes)
+    add_fields_to_i3d(i3d_path, fields, world, height_at, spawn_pt, trees, farm, water_meshes, (bro + trummor, bridge_meshes))
 
     # Data: fs25-empty-map skriver tomma lager, sedan ersätter vi med våra.
     gen_data.build(cfg, str(data_dir))
@@ -519,8 +683,9 @@ def build(project, args):
     ground_arr = np.array(ground, dtype=np.uint16)
     ground_arr[on_road] = 0
     binfmt.paint_gdm(str(data_dir / "densityMap_ground.gdm"), N, ground_arr, 11, 1, 0)
-    paint_vegetation(data_dir / "densityMap_fruits.gdm", fields, labels, [farm.box] if own_yard else [], roads,
-                     world, N, osm[2], [g for c, g in areas if c == "water"], on_road)
+    lawns = ([farm.box] if own_yard else []) + [g for c, g in areas if c == "residential"]     # tomterna
+    paint_vegetation(data_dir / "densityMap_fruits.gdm", fields, labels, lawns, roads,
+                     world, N, osm[2], [g for c, g in areas if c == "water"], on_road, drawn.grass_areas(drawings))
     paint_bushes(data_dir / "densityMap_groundFoliage.gdm", areas, world, N, on_road)
     no_build = no_build_mask(osm, world, cfg.il_res["placementCollision"])
     farm_arr = paint_farmlands(fields, properties, lone_id, farm.box, world, cfg.il_res["farmland"])
@@ -560,7 +725,7 @@ def build(project, args):
             f"{names.get(i, 'övrig mark')}{' (startgård)' if i <= n_start else ''}\n"
             for i in range(1, n_named + n_other + 1) if ha[i] > 0), encoding="utf-8")
     placements = load_placements(project) + [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]])
-                                             for site, pl in edited]
+                                             for site, pl in edited] + broar.placements(bro, world)
     obj.write_placeables(maps_dir / "placeables.xml", farm, mill, world, placements, chosen["byggnader"])
     obj.write_fields_xml(maps_dir / "fields.xml", fields)
     obj.patch_map_xml(maps_dir / "map.xml")
@@ -636,7 +801,7 @@ def load_land(project, world):
     return (areas, roads, waterways, rail, buildings, places), sources
 
 
-def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm, water_meshes=()):
+def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm, water_meshes=(), bridges=((), ())):
     import xml.etree.ElementTree as ET
     tree = ET.parse(i3d_path)
     root = tree.getroot()
@@ -673,6 +838,7 @@ def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm,
     obj.add_store_spawn(root, farm, world, nid, height_at)
     files_cache = {}
     water.add_to_i3d(root, water_meshes, world, nid, lambda f: obj.add_file(root, f, files_cache))
+    broar.add_to_i3d(root, bridges[0], bridges[1], world, nid, lambda f: obj.add_file(root, f, files_cache))
     ET.indent(root, space="  ")
     tree.write(i3d_path, encoding="iso-8859-1", xml_declaration=True)
 
@@ -825,7 +991,7 @@ EDITOR_COLORS = {   # tydliga färger för byggeditorns marklager-bakgrund
     "mudDark01": (150, 105, 60), "gravel01": (215, 210, 190), "asphalt01": (60, 62, 68)}
 
 
-def save_ground_image(path, labels, water, world):
+def save_ground_image(path, labels, water, world, compress_level=6):
     """Marklagren som tydlig bild för byggeditorn (build/<namn>/marklager.png, 1 pixel per meter):
     en klar färg per marktyp, vatten blått och mörka kanter mellan olika marktyper."""
     palette = np.array([EDITOR_COLORS[name] for name in GROUND_NAMES], np.uint8)
@@ -837,7 +1003,7 @@ def save_ground_image(path, labels, water, world):
     edge[1:, :] |= lab[1:, :] != lab[:-1, :]
     edge[:, 1:] |= lab[:, 1:] != lab[:, :-1]
     img[edge] = (img[edge] * 0.45).astype(np.uint8)
-    Image.fromarray(img).save(path)
+    Image.fromarray(img).save(path, compress_level=compress_level)
 
 
 def save_farmland_image(path, farm):
@@ -956,7 +1122,7 @@ def load_editor_buildings(project, world):
         return []
     out = []
     for i, b in enumerate(json.loads(path.read_text(encoding="utf-8"))):
-        site = obj.Site(f"byggnad{i}", world.e0 + b["x"], world.n0 + b["y"], max(b["w"], b["l"]) + 2)
+        site = obj.Site(f"byggnad{i}", world.e0 + b["x"], world.n0 + b["y"], b["w"] + 0.5, b["l"] + 0.5, b["rot"])
         out.append((site, {"filename": b["file"], "position": [b["x"], 0.0, -b["y"]],
                            "rotation": [0.0, b["rot"], 0.0], "mod": b.get("mod")}))
     print(f"  Byggnader från byggeditorn: {len(out)}")
@@ -1049,30 +1215,44 @@ def paint_bushes(path, areas, world, res, on_road=None):
     binfmt.paint_gdm(str(path), res, bush, 4, 1, 0)
 
 
-def paint_vegetation(path, fields, labels, lawns, roads, world, res, waterways=(), water=(), on_road=None):
+def paint_vegetation(path, fields, labels, lawns, roads, world, res, waterways=(), water=(), on_road=None,
+                     grass_areas=()):
     """Växtligheten i densityMap_fruits: grödor på fälten (skördeklara, som fields.xml), gräs på öppen
-    mark, örter och blommor på vägrenarna, kaveldun längs vattnet, skogsväxter och ris i skogen och
-    kortare gräs på gårdsplanens gräsytor."""
+    mark (GRASS_OPEN), slaget gräs närmast vägen och örter och blommor ut till vägrenens kant, örter
+    längs åkerkanterna, kaveldun längs vattnet, skogsväxter och ris i skogen, tomterna (GRASS_LAWN)
+    och sist byggeditorns gräsytor (grass_areas: [(yta, höjd)])."""
     veg = np.zeros((res, res), np.uint16)
     f = res // labels.shape[0]
 
     def ground(name):
         return np.repeat(np.repeat(labels == GROUND_NAMES.index(name), f, axis=0), f, axis=1)
-    grass = ground("grass01")
-    veg[grass] = fruit_value(*OPEN_GRASS)
-    sq = world.square(-50)
-    verge = grass & mask_of([line.buffer(ROAD_STYLE[cls][1] / 2 + VERGE_WIDTH) for cls, line in roads
-                             if line.intersects(sq)], world, res)
-    veg[verge] = patches(veg.shape, res, world, VERGE, "decoFoliage", 21)[verge]
+    herbs = patches(veg.shape, res, world, VERGE, "decoFoliage", 21)
     flowers = patches(veg.shape, res, world, VERGE_FLOWERS, "decoFoliage", 24, FLOWER_PATCH, FLOWER_SPARSE)
-    veg[verge & (flowers > 0)] = flowers[verge & (flowers > 0)]
+    herbs[flowers > 0] = flowers[flowers > 0]
+
+    def put(mask, kind):                                    # gräsets höjd i masken
+        if kind == "örter":
+            veg[mask] = herbs[mask]
+        else:
+            veg[mask] = fruit_value(*GRASS_STATE[kind]) if kind in GRASS_STATE else 0
+    grass = ground("grass01")
+    put(grass, GRASS_OPEN)
+    sq = world.square(-50)
+    if FIELD_HERBS > 0:                                     # åkerkanterna: högt gräs med örter
+        put(grass & mask_of([g.buffer(FIELD_SHRINK + FIELD_HERBS) for g, *_ in fields if g.intersects(sq)], world, res), "örter")
+    near = [(ROAD_STYLE[cls][1] / 2, line) for cls, line in roads if line.intersects(sq)]
+    put(grass & mask_of([line.buffer(w + VERGE_WIDTH) for w, line in near], world, res), "örter")    # vägrenen
+    if MOW_WIDTH > 0:                                       # närmast vägen: slaget eller klippt
+        put(grass & mask_of([line.buffer(w + MOW_WIDTH) for w, line in near], world, res), "kort")
     forest = ground("forestLeaves01")
     veg[forest] = patches(veg.shape, res, world, FOREST_FLOOR, "forestPlants", 22)[forest]
     shore = [ln.buffer(REED_WIDTH) for _, ln in waterways if ln.intersects(sq)]
     shore += [g.boundary.buffer(REED_WIDTH) for g in water if g.intersects(sq)]
     reeds = (grass | forest) & mask_of(shore, world, res)
     veg[reeds] = patches(veg.shape, res, world, REEDS, "waterPlants", 23)[reeds]
-    veg[grass & mask_of(lawns, world, res)] = fruit_value(*LAWN_GRASS)
+    put(grass & mask_of(lawns, world, res), GRASS_LAWN)
+    for geom, kind in grass_areas:                          # byggeditorns gräsytor, i ritordning
+        put(grass & mask_of([geom], world, res), kind)
     crops = [c for c in CROP_STATE]
     img = Image.new("L", (res, res), 0)
     draw = ImageDraw.Draw(img)

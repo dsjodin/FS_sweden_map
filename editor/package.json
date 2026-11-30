@@ -1,0 +1,29 @@
+{
+  "name": "fs-sweden-byggeditor",
+  "private": true,
+  "version": "2.0.0",
+  "type": "module",
+  "description": "Byggeditorn för FS25 Sverigekartor (Svelte + TypeScript). Bygger till ../tools/editor_dist.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@lucide/svelte": "1.70.0",
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "@tsconfig/svelte": "5.0.8",
+    "@types/leaflet": "1.9.23",
+    "@types/three": "0.160.0",
+    "svelte": "5.57.3",
+    "svelte-check": "4.7.8",
+    "typescript": "5.9.3",
+    "vite": "8.3.6",
+    "vitest": "5.1.0"
+  },
+  "dependencies": {
+    "leaflet": "1.9.4",
+    "three": "0.160.0"
+  }
+}

@@ -1,4 +1,4 @@
-# Exporterar spelets byggnader (placeables) till en zip-fil för mod_katalog.py på servern.
+﻿# Exporterar spelets byggnader (placeables) till en zip-fil för mod_katalog.py på servern.
 #
 # Tar bara med byggnadernas XML-filer (namn, kategori, pris, mått), butiksbilderna (store*.dds och
 # store*.png) och mapEU:s butikslista (storeItems.xml), inga modeller eller texturer. Då kan spelets

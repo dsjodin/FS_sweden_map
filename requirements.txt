@@ -6,3 +6,4 @@ pillow>=10.0
 pyogrio>=0.7
 laspy[lazrs]
 requests
+anthropic>=2.14
