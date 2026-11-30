@@ -18,8 +18,9 @@
   .row { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; align-items: center; }
   button { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
   button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button:disabled { opacity: 0.45; cursor: default; }
   button.on { outline: 2px solid var(--sel); }
-  .tabs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin-bottom: 8px; }
+  .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 8px; }
   .tabs button.on { background: var(--accent); color: #fff; outline: none; }
   select, input[type=number] { padding: 5px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
   input[type=search] { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
@@ -33,6 +34,11 @@
   .opbox { background: var(--panel); color: var(--fg); padding: 4px 8px; border-radius: 6px; font-size: 12px; }
   .opbox input { vertical-align: middle; width: 120px; }
   kbd { border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; font-size: 11px; }
+  .banner { background: #fdecea; color: #7f1d1d; border: 1px solid #f5b5ae; border-radius: 6px; padding: 8px 10px; margin-bottom: 8px; }
+  .banner button { margin-top: 6px; }
+  .warnitem { font-size: 12px; padding: 4px 6px; margin: 3px 0; border-left: 3px solid #ff1744; cursor: pointer; }
+  .warnitem:hover { background: var(--bg); }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .banner { background: #3a1d1b; color: #ffd7d2; border-color: #7f3b33; } }
 </style></head>
 <body><div id="app"><div id="map"></div><div id="side"></div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -43,10 +49,16 @@ let selFoot = null, selPlace = null, query = '', hideSmall = true, onlyOpen = fa
 let tool = null, current = null, selDraw = null;            // Måla mark: verktyg, pågående ritning, vald ritning
 let areaType = 'gräs', roadType = 'grusväg', roadWidth = 4, treeType = null;
 let start = {gard: null, falt: []};   // Start-läget: gårdens mitt, bredd, längd, vridning, byggnader och en punkt per startfält
-let freeItem = null;
-let dragEnded = 0;
-let VE = {flytt: {}, bort: [], nya: [], lankar: [], lossa: []}, selVeh = null, newVeh = null, vehQuery = '', vehCatFilter = '';   // Maskiner-läget                    // klicket som följer när man släpper efter en dragning ska inte avmarkera
-let overviewLayer = null, groundLayer = null;   // spelets kartbild och marklagren, laddas om efter varje bygge                  // Byggnader: modell som väntar på ett klick i kartan (fri placering)
+let freeItem = null;                  // Byggnader: modell som väntar på ett klick i kartan (fri placering)
+let dragEnded = 0;                    // klicket som följer när man släpper efter en dragning ska inte avmarkera
+let VE = {flytt: {}, bort: [], nya: [], lankar: [], lossa: []}, selVeh = null, newVeh = null, vehQuery = '', vehCatFilter = '';   // Maskiner-läget
+let placements = [], plRemoved = [], selPl = null;   // objekten från sparfilen (placeringar.json) och de som ska bort
+let warnings = [];                    // byggnader och maskiner på väg, i vatten, utanför kartan eller ovanpå varandra
+let FE = {groda: [], dela: [], sla_ihop: []};   // Fält-läget: faltandringar.json (punkter i fälten, delningslinjer)
+let selField = null, selFieldPt = null, selEdit = null;   // valt fält, punkten man klickade i det, vald delning/sammanslagning
+let startSel = 'gard';                // Start-läget: det som Q/E vrider, gården eller spannmålsmottagningen
+let catFilter = '';                   // Byggnader: kategori i katalogen
+let overviewLayer = null, groundLayer = null, farmlandLayer = null;   // spelets kartbild och marklagren, laddas om efter varje bygge
 try { modFilter = localStorage.getItem('byggeditor.mod') || ''; } catch (e) {}
 const AREA_TYPES = {'gräs': '#7cc46a', 'åker': '#b98a4e', 'gårdsplan': '#cdbb8e', 'asfaltyta': '#4d5358',
                     'skog': '#2e7d32', 'sudda vägar': '#e53935', 'inga träd': '#ff9800'};
@@ -55,41 +67,104 @@ const AREA_HELP = {'gräs': 'gräs, inga fält eller träd', 'åker': 'nytt fäl
                    'skog': 'skogsmark och träd', 'sudda vägar': 'tar bort vägar, blir gräs',
                    'inga träd': 'tar bort de automatiska träden, marken ändras inte'};
 const ROAD_TYPES = {'grusväg': '#e6d3a1', 'asfaltväg': '#30353a'};
+const FRUIT_SV = {wheat: 'vete', barley: 'korn', oat: 'havre', canola: 'raps', grass: 'gräs', plowed: 'plöjt', 'plöjt': 'plöjt'};
+const FRUIT_COLOR = {wheat: '#e2b54a', barley: '#f0dc8c', oat: '#c9b98a', canola: '#f2df1c', grass: '#69b34c',
+                     plowed: '#8a5a35', 'plöjt': '#8a5a35'};
+const fruitSv = f => FRUIT_SV[(f || '').toLowerCase()] || f;
+const money = v => Math.round(v).toLocaleString('sv-SE') + ' €';
+const GAME = '(spelet)';              // moddnamnet för spelets egna byggnader (mod null i katalogen)
+const modOf = c => c.mod || GAME;
 
 const map = L.map('map', {crs: L.CRS.Simple, minZoom: -4, maxZoom: 4, zoomSnap: 0.25});
 const genLayer = L.layerGroup().addTo(map), footLayer = L.layerGroup().addTo(map), drawLayer = L.layerGroup().addTo(map);
-const placeLayer = L.layerGroup().addTo(map), treeLayer = L.layerGroup().addTo(map), editLayer = L.layerGroup().addTo(map);
-const startLayer = L.layerGroup().addTo(map), vehLayer = L.layerGroup().addTo(map);
+const plLayer = L.layerGroup().addTo(map), placeLayer = L.layerGroup().addTo(map), treeLayer = L.layerGroup().addTo(map);
+const editLayer = L.layerGroup().addTo(map), startLayer = L.layerGroup().addTo(map), vehLayer = L.layerGroup().addTo(map);
+const warnLayer = L.layerGroup().addTo(map), fieldLayer = L.layerGroup().addTo(map);
+// Ett gemensamt canvas för de verkliga byggnaderna och träden från bygget, som är tusentals former. Två canvas
+// ovanpå varandra går inte: det översta tar alla klick. SVG-formerna ovanpå (placerade byggnader m.m.) går bra.
 const canvas = L.canvas({padding: 0.5});
 const side = document.getElementById('side');
 const ll = (x, y) => [y, x];   // meter österut/norrut -> Leaflet
 const xy = latlng => [Math.round(latlng.lng * 10) / 10, Math.round(latlng.lat * 10) / 10];
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 
-// --- Spara --------------------------------------------------------------------------------------
-let saveTimer, drawTimer;
-function save() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => fetch('api/save', {method: 'POST', body: JSON.stringify(placed)}), 400);
-  drawStats();
+// --- Spara och ångra -----------------------------------------------------------------------------
+// Varje fil sparas för sig, en stund efter senaste ändringen. Servern kontrollerar att filen inte har
+// ändrats någon annanstans (en annan flik eller dator) sedan vi läste den. Har den det sparas inget
+// mer härifrån, och sidan ber om en omladdning, så att ingenting skrivs över.
+const STORES = {byggnader: ['api/save', () => placed], ritningar: ['api/drawings', () => drawings],
+                start: ['api/start', () => start], fordon: ['api/vehicles', () => VE],
+                doors: ['api/doors', () => D.doors], placeringar_bort: ['api/placements_removed', () => plRemoved],
+                falt: ['api/fields', () => FE]};
+const FILE_NAMES = {byggnader: 'byggnader.json', ritningar: 'ritningar.json', start: 'start.json',
+                    fordon: 'fordon_andringar.json', doors: 'modellriktning.json', placeringar_bort: 'placeringar_bort.json',
+                    falt: 'faltandringar.json'};
+let ver = {}, conflict = null, saveError = null;
+const timers = {}, queues = {}, pending = new Set();
+function persist(key, delay = 400) {
+  clearTimeout(timers[key]); pending.add(key);
+  timers[key] = setTimeout(() => flush(key), delay);
 }
-let startTimer;
-function saveStart() {
-  clearTimeout(startTimer);
-  startTimer = setTimeout(() => fetch('api/start', {method: 'POST', body: JSON.stringify(start)}), 300);
+function flush(key) {             // spara nu, efter en eventuell pågående sparning av samma fil
+  clearTimeout(timers[key]); pending.delete(key);
+  return queues[key] = (queues[key] || Promise.resolve()).then(() => send(key));
 }
-function saveDrawings() {
-  clearTimeout(drawTimer);
-  drawTimer = setTimeout(() => fetch('api/drawings', {method: 'POST', body: JSON.stringify(drawings)}), 400);
-  drawStats();
+async function send(key) {
+  if (conflict) return false;
+  const [url, get] = STORES[key];
+  try {
+    const r = await fetch(url, {method: 'POST', headers: {'X-Version': ver[key] || ''}, body: JSON.stringify(get())});
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 409 && j.conflict) { conflict = key; panel(); return false; }
+    if (!r.ok) throw new Error('servern svarade ' + r.status);
+    ver[key] = j.version;
+    if (saveError) { saveError = null; panel(); }
+    return true;
+  } catch (e) {
+    saveError = `${FILE_NAMES[key]}: ${e.message || e}`; panel(); return false;
+  }
 }
 
+// Ångra och gör om: en ögonblicksbild av allt som sparas, tagen efter varje ändring.
+const UNDO_MAX = 100;
+const SNAP_KEYS = [['byggnader', 'placed'], ['ritningar', 'drawings'], ['start', 'start'], ['fordon', 'VE'],
+                   ['doors', 'doors'], ['placeringar_bort', 'plRemoved'], ['falt', 'FE']];
+let undoStack = [], redoStack = [], lastSnap = null;
+function snapshot() { return JSON.stringify({placed, drawings, start, VE, doors: D.doors, plRemoved, FE}); }
+function commit() {               // ett nytt steg i historiken, om något har ändrats sedan förra steget
+  const s = snapshot();
+  if (s === lastSnap) return;
+  if (lastSnap !== null) { undoStack.push(lastSnap); if (undoStack.length > UNDO_MAX) undoStack.shift(); redoStack = []; }
+  lastSnap = s; undoButtons();
+}
+function restore(s) {
+  const o = JSON.parse(s), old = JSON.parse(lastSnap);
+  placed = o.placed; drawings = o.drawings; start = o.start; VE = o.VE; D.doors = o.doors; plRemoved = o.plRemoved; FE = o.FE;
+  lastSnap = s;
+  for (const [key, field] of SNAP_KEYS) if (JSON.stringify(o[field]) !== JSON.stringify(old[field])) persist(key, 0);
+  selFoot = selPlace = selDraw = selVeh = selPl = newVeh = freeItem = selField = selEdit = null; current = null; tool = null;
+  draw(); drawGenerated(); drawVehicles(); panel();
+}
+function undo() { if (!undoStack.length) return; redoStack.push(lastSnap); restore(undoStack.pop()); }
+function redo() { if (!redoStack.length) return; undoStack.push(lastSnap); restore(redoStack.pop()); }
+function undoButtons() {
+  const u = document.getElementById('undo'), r = document.getElementById('redo');
+  if (u) u.disabled = !undoStack.length;
+  if (r) r.disabled = !redoStack.length;
+}
+function changed(key, delay) { commit(); persist(key, delay); drawStats(); }
+function save() { changed('byggnader'); }
+function saveStart() { changed('start', 300); }
+function saveDrawings() { changed('ritningar'); }
+function saveFields() { changed('falt'); }
+
 // --- Byggnader ----------------------------------------------------------------------------------
-function corners(p) {           // rot = spelets y-rotation: lokal x (bredd) pekar rot grader moturs från öster
+function cornersXY(p) {         // rot = spelets y-rotation: lokal x (bredd) pekar rot grader moturs från öster
   const r = p.rot * Math.PI / 180, ux = [Math.cos(r), Math.sin(r)], uz = [Math.sin(r), -Math.cos(r)];
   return [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([a, b]) =>
-    ll(p.x + ux[0] * a * p.w / 2 + uz[0] * b * p.l / 2, p.y + ux[1] * a * p.w / 2 + uz[1] * b * p.l / 2));
+    [p.x + ux[0] * a * p.w / 2 + uz[0] * b * p.l / 2, p.y + ux[1] * a * p.w / 2 + uz[1] * b * p.l / 2]);
 }
+function corners(p) { return cornersXY(p).map(([x, y]) => ll(x, y)); }
 function fit(b, c) {            // lägre = bättre: jämför långsida och kortsida
   const a1 = Math.max(c.width, c.length), a2 = Math.min(c.width, c.length);
   return Math.abs(a1 - b.length) + Math.abs(a2 - b.width);
@@ -103,8 +178,7 @@ function fixDoor(delta) {     // dörren sitter delta grader moturs från pilen:
   const file = selPlace.file;
   D.doors[file] = ((doorOf(file) + delta) % 360 + 360) % 360;
   for (const p of placed) if (p.file === file) p.rot = ((p.rot - delta + 540) % 360) - 180;
-  fetch('api/doors', {method: 'POST', body: JSON.stringify(D.doors)});
-  save(); draw(); panel();
+  persist('doors', 0); save(); draw(); panel();
 }
 function placeOn(b, c) {
   placed = placed.filter(p => p.ref !== b.id);
@@ -117,8 +191,46 @@ function nudge(dx, dy) {
   if (mode === 'bygg' && selPlace) { selPlace.x += dx; selPlace.y += dy; save(); draw(); }
   if (mode === 'fordon' && selVeh) { moveGroup(selVeh, dx, dy); saveVehicles(); drawVehicles(); }
   if (mode === 'trad' && selDraw && selDraw.kind === 'träd') { selDraw.points[0][0] += dx; selDraw.points[0][1] += dy; saveDrawings(); draw(); }
+  if (mode === 'mala' && selDraw && selDraw.kind !== 'träd') {
+    selDraw.points = selDraw.points.map(([x, y]) => [Math.round((x + dx) * 10) / 10, Math.round((y + dy) * 10) / 10]);
+    saveDrawings(); draw(); drawGenerated();
+  }
 }
 function removePlace() { if (!selPlace) return; placed = placed.filter(p => p !== selPlace); selPlace = null; save(); draw(); panel(); }
+
+// --- Objekt från sparfilen ----------------------------------------------------------------------
+// placeringar.json (import_savegame.py) i spelets koordinater: x österut, z söderut, vridning i grader.
+// De kan inte flyttas här, bara tas bort: placeringar_bort.json, som build_map.load_placements läser.
+function plInfo(p) {            // namn och mått ur byggnadskatalogen, annars filnamnet och 8 × 8 m
+  const f = (p.filename || '').toLowerCase(), base = f.split('/').pop();
+  const c = D.catByPath[f] || D.catByFile[base];
+  return c ? {name: c.name, w: c.width, l: c.length, guess: c.guess}
+           : {name: base.replace(/\.xml$/, ''), w: 8, l: 8, guess: true};
+}
+function plPose(p) {
+  const info = plInfo(p);
+  return {x: p.position[0], y: -p.position[2], rot: (p.rotation || [0, 0, 0])[1], w: info.w, l: info.l};
+}
+const sameSpot = (r, p) => r.filename === p.filename && Math.abs(r.x - p.position[0]) < 0.05 && Math.abs(r.z - p.position[2]) < 0.05;
+function isRemoved(p) { return plRemoved.some(r => sameSpot(r, p)); }
+function toggleRemoved(p) {
+  if (!p) return;
+  if (isRemoved(p)) plRemoved = plRemoved.filter(r => !sameSpot(r, p));
+  else plRemoved.push({filename: p.filename, x: p.position[0], z: p.position[2]});
+  changed('placeringar_bort'); draw(); panel();
+}
+function drawPlacements() {
+  plLayer.clearLayers();
+  for (const p of placements) {
+    const gone = isRemoved(p), isSel = p === selPl, info = plInfo(p);
+    const poly = L.polygon(corners(plPose(p)), {color: isSel ? '#1d6fd6' : gone ? '#9e9e9e' : '#5f6368',
+      weight: isSel ? 3 : 1.5, dashArray: gone || info.guess ? '4 4' : null, fillColor: '#bdbdbd',
+      fillOpacity: gone ? 0.05 : 0.45, interactive: mode === 'bygg'})
+      .bindTooltip(info.name + (gone ? ' (från sparfilen, tas bort vid nästa bygge)' : ' (från sparfilen)'), {sticky: true})
+      .addTo(plLayer);
+    poly.on('click', e => { L.DomEvent.stop(e); selPl = p; selFoot = selPlace = null; draw(); panel(); });
+  }
+}
 
 // --- Ritningar och träd -------------------------------------------------------------------------
 function colorOf(d) { return d.kind === 'väg' ? ROAD_TYPES[d.type] : AREA_TYPES[d.type] || '#fff'; }
@@ -126,7 +238,9 @@ function startTool(t) { tool = t; current = null; selDraw = null; draw(); panel(
 function finishDrawing() {
   if (!current) return;
   const pts = current.points.filter((p, i, a) => i === 0 || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) > 0.5);
-  if ((current.kind === 'yta' && pts.length >= 3) || (current.kind === 'väg' && pts.length >= 2)) {
+  if (current.kind === 'delning' && pts.length >= 2) {
+    FE.dela.push(pts); selEdit = {kind: 'dela', i: FE.dela.length - 1}; saveFields();
+  } else if ((current.kind === 'yta' && pts.length >= 3) || (current.kind === 'väg' && pts.length >= 2)) {
     current.points = pts; drawings.push(current); selDraw = current; saveDrawings();
   }
   current = null; draw(); panel();
@@ -148,11 +262,7 @@ function treeLabel(type) { const t = D.treeTypes.find(t => t.stage === type); re
 // Startgårdens maskiner (fordon.xml) och nya maskiner, med flytt per maskin i VE.flytt (se
 // scripts/fordon.py). Grupper (påkopplade redskap, maskiner lastade på en vagn, egna kopplingar)
 // flyttas och vrids tillsammans; Shift+klick kopplar ihop eller isär.
-let vehTimer;
-function saveVehicles() {
-  clearTimeout(vehTimer);
-  vehTimer = setTimeout(() => fetch('api/vehicles', {method: 'POST', body: JSON.stringify(VE)}), 300);
-}
+function saveVehicles() { changed('fordon', 300); }
 function vehInfo(file) {        // namn och mått ur katalogen, annars filnamnet och 3 × 6 m
   const c = D.vehCat[(file || '').toLowerCase()];
   return c ? {name: c.name + (c.brand ? ' (' + c.brand + ')' : ''), w: c.width || 3, l: c.length || 6, guess: !c.width, thumb: c.thumb}
@@ -253,6 +363,7 @@ function drawVehicles() {
       drawVehicles(); panel();
     });
   }
+  drawWarnings();
 }
 function vehCatalogList() {
   const words = vehQuery.toLowerCase().split(/\s+/).filter(Boolean);
@@ -310,12 +421,23 @@ function toggleField(f, latlng) {
   else start.falt.push(xy(latlng));
   saveStart(); draw(); panel();
 }
-function farmCorners(x, y) {     // bredden längs vridningen (grader moturs från öster), som i build_map.Site
-  const r = start.vridning * Math.PI / 180, w = start.bredd / 2, l = start.langd / 2;
+function siteCorners(x, y, bredd, langd, vridning) {   // bredden längs vridningen (grader moturs från öster), som obj.Site
+  const r = vridning * Math.PI / 180, w = bredd / 2, l = langd / 2;
   return [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([a, b]) =>
     ll(x + a * w * Math.cos(r) - b * l * Math.sin(r), y + a * w * Math.sin(r) + b * l * Math.cos(r)));
 }
-function rotateFarm(d) { if (!start.gard) return; start.vridning = ((start.vridning + d + 540) % 360) - 180; saveStart(); draw(); panel(); }
+function farmCorners(x, y) { return siteCorners(x, y, start.bredd, start.langd, start.vridning); }
+// Spannmålsmottagningen: start.mottagning saknas = bygget väljer, false = ingen, {x, y, vridning} = egen plats.
+const ownMill = () => start.mottagning && typeof start.mottagning === 'object' ? start.mottagning : null;
+const millState = () => start.mottagning === false ? 'ingen' : ownMill() ? 'egen' : 'bygget';
+function millCorners(m) { return siteCorners(m.x, m.y, D.millSize, D.millSize, m.vridning || 0); }
+const turn = (v, d) => ((v + d + 540) % 360) - 180;
+function rotateFarm(d) {         // Q/E och knapparna: det som valdes senast, gården eller mottagningen
+  if (startSel === 'mottagning' && ownMill()) start.mottagning.vridning = turn(start.mottagning.vridning || 0, d);
+  else if (start.gard) start.vridning = turn(start.vridning, d);
+  else return;
+  saveStart(); draw(); panel();
+}
 function drawStart() {
   startLayer.clearLayers();
   const own = start.falt.length > 0;
@@ -323,8 +445,25 @@ function drawStart() {
     const sel = own ? isStart(f) : f.start;
     const poly = L.polygon(f.poly.map(p => ll(...p)), {color: sel ? '#e53935' : '#ffb347', weight: sel ? 2.5 : 1,
       dashArray: sel && !own ? '5 4' : null, fillColor: '#e53935', fillOpacity: sel ? 0.35 : 0.04,
-      interactive: mode === 'start'}).bindTooltip(`Fält ${f.nr}: ${f.fruit}, ${f.ha} ha`, {sticky: true}).addTo(startLayer);
-    poly.on('click', e => { L.DomEvent.stop(e); if (tool === 'gard') map.fire('click', {latlng: e.latlng}); else toggleField(f, e.latlng); });
+      interactive: mode === 'start'}).bindTooltip(`Fält ${f.nr}: ${fruitSv(f.fruit)}, ${f.ha} ha`, {sticky: true}).addTo(startLayer);
+    poly.on('click', e => { L.DomEvent.stop(e); if (tool === 'gard' || tool === 'mottagning') map.fire('click', {latlng: e.latlng}); else toggleField(f, e.latlng); });
+  }
+  const mine = ownMill(), last = D.sites && D.sites.mottagning, m = mine || (millState() === 'bygget' ? last : null);
+  if (m) {                       // egen plats heldragen, bygget val streckat
+    const sq = L.polygon(millCorners(m), {color: '#8e24aa', weight: mine ? 3 : 2, dashArray: mine ? null : '6 5',
+      fillColor: '#8e24aa', fillOpacity: mode === 'start' ? 0.2 : 0.05, interactive: mode === 'start'})
+      .bindTooltip(mine ? 'Spannmålsmottagningen (dra för att flytta)'
+                       : 'Spannmålsmottagningen där bygget satte den senast (dra för att välja platsen själv)', {sticky: true})
+      .addTo(startLayer);
+    sq.on('click', L.DomEvent.stop);
+    sq.on('mousedown', e => {
+      L.DomEvent.stop(e); startSel = 'mottagning';
+      const s0 = e.latlng, m0 = {x: m.x, y: m.y, vridning: m.vridning || 0};
+      dragHandle(s0, ln => {
+        start.mottagning = {...m0, x: Math.round(m0.x + ln.lng - s0.lng), y: Math.round(m0.y + ln.lat - s0.lat)};
+        sq.setLatLngs(millCorners(start.mottagning));
+      }, () => { saveStart(); draw(); panel(); });
+    });
   }
   if (start.gard) {
     const sq = L.polygon(farmCorners(...start.gard), {color: '#ffd400', weight: 3, fillColor: '#ffd400',
@@ -332,7 +471,7 @@ function drawStart() {
       .bindTooltip('Startgårdens gårdsplan (dra för att flytta)', {sticky: true}).addTo(startLayer);
     sq.on('click', L.DomEvent.stop);
     sq.on('mousedown', e => {
-      L.DomEvent.stop(e);
+      L.DomEvent.stop(e); startSel = 'gard';
       const s0 = e.latlng, g0 = [...start.gard];
       dragHandle(s0, ln => { start.gard = [Math.round(g0[0] + ln.lng - s0.lng), Math.round(g0[1] + ln.lat - s0.lat)];
                              sq.setLatLngs(farmCorners(...start.gard)); }, () => { saveStart(); panel(); });
@@ -340,16 +479,67 @@ function drawStart() {
   }
 }
 
+// --- Fält ----------------------------------------------------------------------------------------
+// Fälten från senaste bygget (build/<namn>/falt.json) och ändringarna i faltandringar.json, som bygget
+// gör (faltandringar.py): delningslinjer, sammanslagningar och grödor, med punkter inne i fälten.
+function cropOf(f) { return FE.groda.find(g => inside(g.punkt, f.poly)); }
+function fieldAt(pt) { return D.fields.find(f => inside(pt, f.poly)); }
+function setCrop(f, fruit) {
+  FE.groda = FE.groda.filter(g => !inside(g.punkt, f.poly));
+  if (fruit) FE.groda.push({punkt: selFieldPt && inside(selFieldPt, f.poly) ? selFieldPt : f.poly[0], groda: fruit});
+  saveFields(); draw(); panel();
+}
+function removeFieldEdit() {
+  if (!selEdit) return;
+  FE[selEdit.kind] = FE[selEdit.kind].filter((_, i) => i !== selEdit.i);
+  selEdit = null; saveFields(); draw(); panel();
+}
+function fieldClick(f, latlng) {
+  if (tool === 'dela') { map.fire('click', {latlng}); return; }
+  if (tool === 'ihop' && selField && f !== selField) {
+    FE.sla_ihop.push([selFieldPt, xy(latlng)]); selEdit = {kind: 'sla_ihop', i: FE.sla_ihop.length - 1};
+    tool = null; saveFields(); draw(); panel(); return;
+  }
+  selField = f; selFieldPt = xy(latlng); selEdit = null; tool = null; draw(); panel();
+}
+function drawFields() {
+  fieldLayer.clearLayers();
+  if (mode !== 'falt') return;
+  for (const f of D.fields) {
+    const o = cropOf(f), fruit = o ? o.groda.toLowerCase() : f.fruit, sel = f === selField;
+    L.polygon(f.poly.map(p => ll(...p)), {color: sel ? '#1d6fd6' : '#4a3018', weight: sel ? 3 : 1,
+      fillColor: FRUIT_COLOR[fruit] || '#9e9e9e', fillOpacity: 0.6})
+      .bindTooltip(`Fält ${f.nr}: ${fruitSv(fruit)}${o ? ' (vald)' : ''}, ${f.ha} ha`, {sticky: true}).addTo(fieldLayer)
+      .on('click', e => { L.DomEvent.stop(e); fieldClick(f, e.latlng); });
+  }
+  const isSel = (kind, i) => selEdit && selEdit.kind === kind && selEdit.i === i;
+  FE.dela.forEach((line, i) => {
+    L.polyline(line.map(p => ll(...p)), {color: isSel('dela', i) ? '#1d6fd6' : '#ff6d00', weight: isSel('dela', i) ? 5 : 4,
+      dashArray: '8 6'}).bindTooltip('Delning (fälten delas här vid nästa bygge)', {sticky: true}).addTo(fieldLayer)
+      .on('click', e => { L.DomEvent.stop(e); if (tool === 'dela') { map.fire('click', {latlng: e.latlng}); return; }
+                          selEdit = {kind: 'dela', i}; selField = null; draw(); panel(); });
+  });
+  FE.sla_ihop.forEach((pts, i) => {
+    const c = isSel('sla_ihop', i) ? '#1d6fd6' : '#7b1fa2';
+    L.polyline(pts.map(p => ll(...p)), {color: c, weight: 4, dashArray: '2 7'})
+      .bindTooltip('Sammanslagning (fälten blir ett vid nästa bygge)', {sticky: true}).addTo(fieldLayer)
+      .on('click', e => { L.DomEvent.stop(e); selEdit = {kind: 'sla_ihop', i}; selField = null; draw(); panel(); });
+    pts.forEach(p => L.circleMarker(ll(...p), {radius: 5, color: c, fillColor: '#fff', fillOpacity: 1, weight: 2,
+      interactive: false}).addTo(fieldLayer));
+  });
+}
+
 // --- Rita kartan --------------------------------------------------------------------------------
 function draw() {
-  drawStart();
+  drawStart(); drawFields();
   footLayer.clearLayers(); placeLayer.clearLayers(); drawLayer.clearLayers(); treeLayer.clearLayers(); editLayer.clearLayers();
   const done = new Set(placed.map(p => p.ref));
   for (const b of D.buildings) {
     if (hideSmall && b.area < 30) continue;
     if (onlyOpen && done.has(b.id)) continue;
     const isSel = selFoot && selFoot.id === b.id;
-    const poly = L.polygon(b.poly.map(([x, y]) => ll(x, y)), {color: isSel ? '#ffd400' : done.has(b.id) ? '#3fd16b' : '#ff4b4b',
+    const poly = L.polygon(b.poly.map(([x, y]) => ll(x, y)), {renderer: canvas,
+      color: isSel ? '#ffd400' : done.has(b.id) ? '#3fd16b' : '#ff4b4b',
       weight: isSel ? 3 : 1.5, fillOpacity: 0.08, interactive: mode === 'bygg'}).addTo(footLayer);
     poly.on('click', e => { L.DomEvent.stop(e); selFoot = b; selPlace = placed.find(p => p.ref === b.id) || null; draw(); panel(); });
   }
@@ -366,13 +556,43 @@ function draw() {
       if (tool) { map.fire('click', {latlng: e.latlng}); return; }   // ritar man vidare ovanpå en annan yta
       selDraw = d; draw(); panel();
     });
-  }
-  if (selDraw && selDraw.kind !== 'träd' && mode === 'mala') {     // flyttbara hörn
-    selDraw.points.forEach((p, i) => {
-      L.circleMarker(ll(...p), {radius: 6, color: '#1d6fd6', fillColor: '#fff', fillOpacity: 1, weight: 2}).addTo(editLayer)
-        .on('mousedown', e => { L.DomEvent.stop(e); dragHandle(e.latlng, ln => { selDraw.points[i] = xy(ln); draw(); }, () => { saveDrawings(); }); })
-        .on('click', L.DomEvent.stop);
+    shape.on('mousedown', e => {   // den valda ytan eller vägen flyttas hel när man drar i den
+      if (tool || d !== selDraw) return;
+      L.DomEvent.stop(e); editLayer.clearLayers();
+      const s0 = e.latlng, p0 = d.points.map(p => [...p]);
+      dragHandle(s0, ln => {
+        const dx = ln.lng - s0.lng, dy = ln.lat - s0.lat;
+        d.points = p0.map(([x, y]) => [Math.round((x + dx) * 10) / 10, Math.round((y + dy) * 10) / 10]);
+        shape.setLatLngs(d.points.map(p => ll(...p)));
+      }, () => { saveDrawings(); draw(); drawGenerated(); panel(); });
     });
+  }
+  if (selDraw && selDraw.kind !== 'träd' && mode === 'mala') {     // flyttbara hörn, och punkter mitt på kanterna
+    const pts = selDraw.points, closed = selDraw.kind === 'yta', fewest = closed ? 3 : 2;
+    pts.forEach((p, i) => {
+      L.circleMarker(ll(...p), {radius: 6, color: '#1d6fd6', fillColor: '#fff', fillOpacity: 1, weight: 2}).addTo(editLayer)
+        .on('mousedown', e => {
+          if (e.originalEvent.button !== 0) return;
+          L.DomEvent.stop(e);
+          dragHandle(e.latlng, ln => { selDraw.points[i] = xy(ln); draw(); }, () => { saveDrawings(); drawGenerated(); });
+        })
+        .on('click', L.DomEvent.stop)
+        .on('contextmenu', e => {           // högerklick tar bort hörnet
+          L.DomEvent.stop(e); e.originalEvent.preventDefault();
+          if (selDraw.points.length > fewest) { selDraw.points.splice(i, 1); saveDrawings(); draw(); drawGenerated(); }
+        });
+    });
+    for (let i = 0; i < pts.length - (closed ? 0 : 1); i++) {      // dra i en punkt mitt på en kant: nytt hörn
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      L.circleMarker(ll((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), {radius: 4, color: '#1d6fd6', weight: 1,
+        fillColor: '#1d6fd6', fillOpacity: 0.45}).addTo(editLayer)
+        .on('mousedown', e => {
+          if (e.originalEvent.button !== 0) return;
+          L.DomEvent.stop(e); selDraw.points.splice(i + 1, 0, xy(e.latlng));
+          dragHandle(e.latlng, ln => { selDraw.points[i + 1] = xy(ln); draw(); }, () => { saveDrawings(); drawGenerated(); });
+        })
+        .on('click', L.DomEvent.stop);
+    }
   }
   if (current) {
     const pts = current.points.map(p => ll(...p));
@@ -393,6 +613,7 @@ function draw() {
       dragHandle(e.latlng, ln => { d.points[0] = xy(ln); m.setLatLng(ln); }, () => { saveDrawings(); draw(); panel(); });
     });
   }
+  drawPlacements();
   for (const p of placed) {
     const isSel = p === selPlace;
     const poly = L.polygon(corners(p), {color: isSel ? '#1d6fd6' : '#3a8dde', weight: isSel ? 3 : 1.5, fillOpacity: 0.35,
@@ -411,6 +632,7 @@ function draw() {
     L.circleMarker(ll(...tip), {radius: 4, color: '#ffd400', fillOpacity: 1, interactive: false}).addTo(placeLayer);
   }
   document.getElementById('map').classList.toggle('drawing', !!tool);
+  drawWarnings();
 }
 const CONIFERS = /^(spruce|pinus|lodgepole)/;
 function genRadius(stage) { const m = /stage0*(\d+)/.exec(stage || ''); return 1.5 + (m ? +m[1] : 3) * 0.9; }   // meter
@@ -447,32 +669,157 @@ function drawGenerated() {     // träden från senaste bygget: barrträd mörkg
     });
   }
 }
+// --- Varningar ----------------------------------------------------------------------------------
+// Byggnader på vägar, vid diken, i vatten, utanför kartan eller ovanpå varandra, och maskiner i
+// vatten eller utanför kartan. Vägarna och vattnet kommer från samma data som bygget, med byggeditorns
+// ritade vägar tillagda och vägarna under ytor som tar bort vägar borttagna.
+const CLEARS_ROADS = new Set(['gräs', 'åker', 'skog', 'sudda vägar']);   // som drawings.CLEARS_ROADS
+const NO_BUILD_WATER = 2.5;     // m på var sida om diken och bäckar (build_map.NO_BUILD_WATER)
+function bbox(pts, pad = 0) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+}
+const meet = (a, b) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+function segDist(p, a, b) {     // avstånd från punkten p till sträckan ab
+  const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
+  return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+function crosses(a, b, c, d) {  // sträckorna ab och cd korsar varandra
+  const o = (p, q, r) => Math.sign((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]));
+  return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b);
+}
+function edges(poly) { return poly.map((p, i) => [p, poly[(i + 1) % poly.length]]); }
+function segNearPoly(a, b, poly, r) {   // sträckan ab inne i polygonen eller närmare än r meter
+  if (inside(a, poly) || inside(b, poly)) return true;
+  return edges(poly).some(([c, d]) => crosses(a, b, c, d)
+    || Math.min(segDist(a, c, d), segDist(b, c, d), segDist(c, a, b), segDist(d, a, b)) < r);
+}
+function polysMeet(p, q) {
+  return p.some(v => inside(v, q)) || q.some(v => inside(v, p))
+    || edges(p).some(([a, b]) => edges(q).some(([c, d]) => crosses(a, b, c, d)));
+}
+let segCache = {key: null, segs: []};
+function obstacleSegments() {   // vägar, diken och bäckar som korta sträckor med halv bredd och namn
+  const key = JSON.stringify(drawings.filter(d => d.kind !== 'träd'));
+  if (segCache.key === key) return segCache.segs;
+  const clear = drawings.filter(d => d.kind === 'yta' && CLEARS_ROADS.has(d.type)).map(d => d.points);
+  const segs = [];
+  const add = (pts, r, what, skipCleared) => {
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (skipCleared && clear.some(c => inside([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], c))) continue;
+      segs.push({a, b, r, what, box: bbox([a, b], r)});
+    }
+  };
+  for (const r of D.land.roads) add(r.pts, r.w / 2, `på väg (${r.cls})`, true);
+  for (const s of D.land.streams) add(s, NO_BUILD_WATER, 'vid dike eller bäck', false);
+  for (const d of drawings) if (d.kind === 'väg') add(d.points, (d.width || 4) / 2, `på ritad ${d.type}`, false);
+  segCache = {key, segs};
+  return segs;
+}
+function problems(poly, {roads = true, others = []} = {}) {
+  const why = [], box = bbox(poly), H = D.half;
+  if (poly.some(([x, y]) => Math.abs(x) > H || Math.abs(y) > H)) why.push('utanför kartan');
+  if (roads) {
+    const hits = new Set();
+    for (const s of obstacleSegments()) if (!hits.has(s.what) && meet(box, s.box) && segNearPoly(s.a, s.b, poly, s.r)) hits.add(s.what);
+    why.push(...hits);
+  }
+  if (D.land.water.some(w => meet(box, w.box) && polysMeet(poly, w.p))) why.push('i vatten');
+  const o = others.find(o => meet(box, o.box) && polysMeet(poly, o.poly));
+  if (o) why.push('ovanpå ' + o.name);
+  return why;
+}
+let buildingWarn = {key: null, list: []};
+function checkWarnings() {
+  obstacleSegments();               // först, så att nyckeln nedan har med vägarna som de är nu
+  const key = JSON.stringify([placed, plRemoved]) + segCache.key;
+  if (buildingWarn.key !== key) {
+    const shrunk = (p, name, obj) => {   // 0,3 m mindre åt alla håll, så att byggnader vägg i vägg går bra
+      const poly = cornersXY({...p, w: Math.max(p.w - 0.6, 0.2), l: Math.max(p.l - 0.6, 0.2)});
+      return {poly, box: bbox(poly), name, obj};
+    };
+    const mine = placed.map(p => shrunk(p, p.name, p));
+    const kept = placements.filter(p => !isRemoved(p)).map(p => shrunk(plPose(p), plInfo(p).name + ' (från sparfilen)', p));
+    const list = [];
+    for (const p of placed) {
+      const why = problems(cornersXY(p), {others: mine.filter(o => o.obj !== p).concat(kept)});
+      if (why.length) list.push({kind: 'bygg', obj: p, name: p.name, why, ring: cornersXY({...p, w: p.w + 3, l: p.l + 3})});
+    }
+    buildingWarn = {key, list};
+  }
+  const out = [...buildingWarn.list];
+  for (const v of allVehicles()) {
+    const info = vehInfo(v.file), ps = pose(v), rect = {x: ps.x, y: ps.y, w: info.w, l: info.l, rot: ps.rot};
+    const why = problems(cornersXY(rect), {roads: false});
+    if (why.length) out.push({kind: 'fordon', obj: v, name: info.name, why, ring: cornersXY({...rect, w: info.w + 3, l: info.l + 3})});
+  }
+  return out;
+}
+function warnHtml() {
+  const list = warnings.filter(w => w.kind === (mode === 'fordon' ? 'fordon' : mode === 'bygg' ? 'bygg' : ''));
+  if (!list.length) return '';
+  return `<h2>Varningar (${list.length})</h2><p class="muted">Röda streckade ringar i kartan. Klicka på en rad för att visa den.
+    ${mode === 'bygg' ? 'Byggnader på en gårdsväg eller infart kan vara rätt, eftersom de vägarna ofta går fram till husen.' : ''}</p>`
+    + list.map(w => `<div class="warnitem" data-w="${warnings.indexOf(w)}"><b>${esc(w.name)}</b>: ${esc(w.why.join(', '))}</div>`).join('');
+}
+function bindWarn() {
+  side.querySelectorAll('[data-w]').forEach(el => el.onclick = () => {
+    const w = warnings[+el.dataset.w];
+    if (!w) return;
+    if (w.kind === 'bygg') { selPlace = w.obj; selFoot = D.buildings.find(b => b.id === w.obj.ref) || null; selPl = null; }
+    else selVeh = w.obj.id;
+    const [x0, y0, x1, y1] = bbox(w.ring);
+    map.panTo(ll((x0 + x1) / 2, (y0 + y1) / 2));
+    draw(); drawVehicles(); panel();
+  });
+}
+function drawWarnings() {
+  if (!D || !D.land) return;
+  warnings = checkWarnings();
+  warnLayer.clearLayers();
+  for (const w of warnings)
+    L.polygon(w.ring.map(p => ll(...p)), {color: '#ff1744', weight: 2.5, dashArray: '3 5', fill: false, interactive: false})
+      .addTo(warnLayer);
+  const el = document.getElementById('warn');
+  if (el) { el.innerHTML = warnHtml(); bindWarn(); }
+}
 function drawStats() {
   const el = document.getElementById('stats');
   if (!el) return;
-  const nt = drawings.filter(d => d.kind === 'träd').length;
-  el.textContent = `${placed.length} byggnader, ${drawings.length - nt} ritade ytor och vägar, ${nt} utsatta träd`;
+  const nt = drawings.filter(d => d.kind === 'träd').length, gone = placements.filter(isRemoved).length;
+  el.textContent = `${placed.length} byggnader, ${drawings.length - nt} ritade ytor och vägar, ${nt} utsatta träd`
+    + (placements.length ? `, ${placements.length - gone} objekt från sparfilen${gone ? ` (${gone} tas bort)` : ''}` : '');
 }
 
 // --- Sidopanelen --------------------------------------------------------------------------------
 function modOptions() {
   const counts = {};
-  for (const c of D.catalog) counts[c.mod] = (counts[c.mod] || 0) + 1;
+  for (const c of D.catalog) counts[modOf(c)] = (counts[modOf(c)] || 0) + 1;
   if (modFilter && !counts[modFilter]) modFilter = '';
-  return `<option value="">Alla moddar (${D.catalog.length})</option>` + Object.keys(counts).sort()
-    .map(m => `<option value="${esc(m)}" ${m === modFilter ? 'selected' : ''}>${esc(m)} (${counts[m]})</option>`).join('');
+  return `<option value="">Alla moddar och spelet (${D.catalog.length})</option>` + Object.keys(counts).sort()
+    .map(m => `<option value="${esc(m)}" ${m === modFilter ? 'selected' : ''}>${m === GAME ? 'Spelet' : esc(m)} (${counts[m]})</option>`).join('');
+}
+function catOptions() {         // kategorierna i den valda modden (spelets: sellingPoints, productionPoints, silos …)
+  const counts = {};
+  for (const c of D.catalog) if (!modFilter || modOf(c) === modFilter) counts[c.category || '?'] = (counts[c.category || '?'] || 0) + 1;
+  if (catFilter && !counts[catFilter]) catFilter = '';
+  return `<option value="">Alla kategorier</option>` + Object.keys(counts).sort()
+    .map(k => `<option value="${esc(k)}" ${k === catFilter ? 'selected' : ''}>${esc(k)} (${counts[k]})</option>`).join('');
 }
 function catalogList(b) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const list = D.catalog.filter(c => (!modFilter || c.mod === modFilter)
-      && words.every(w => (c.name + ' ' + c.mod + ' ' + c.category + ' ' + c.file).toLowerCase().includes(w)))
+  const list = D.catalog.filter(c => (!modFilter || modOf(c) === modFilter) && (!catFilter || (c.category || '?') === catFilter)
+      && words.every(w => (c.name + ' ' + (c.mod || 'spelet') + ' ' + c.category + ' ' + c.file).toLowerCase().includes(w)))
     .map(c => ({c, s: b ? fit(b, c) + (c.guess ? 1000 : 0) : 0}))   // utan mått sist
-    .sort((a, z) => a.s - z.s || a.c.name.localeCompare(z.c.name)).slice(0, modFilter ? 1000 : 60);
+    .sort((a, z) => a.s - z.s || a.c.name.localeCompare(z.c.name)).slice(0, modFilter || catFilter ? 1000 : 60);
   return list.map(({c, s}) => `<div class="item" data-i="${D.catalog.indexOf(c)}">
       ${c.thumb ? `<img src="${c.thumb}" loading="lazy" alt="">` : '<div class="ph"></div>'}
       <div><b>${esc(c.name)}</b><br><span class="fit">${c.guess ? 'mått saknas (10 × 10 m antaget)' : c.width + ' × ' + c.length + ' m'}</span>
       ${b && !c.guess ? `<span class="muted"> · avvikelse ${s.toFixed(1)} m</span>` : ''}<br>
-      <span class="muted">${esc(c.mod)}</span></div></div>`).join('') || '<p class="muted">Inga träffar. Kör mod_katalog.py om katalogen är tom.</p>';
+      <span class="muted">${c.mod ? esc(c.mod) : 'spelet'}${c.category ? ' · ' + esc(c.category) : ''}</span></div></div>`).join('') || '<p class="muted">Inga träffar. Kör mod_katalog.py om katalogen är tom.</p>';
 }
 function treeOptions(sel) {
   return D.treeTypes.map(t => `<option value="${t.stage}" ${t.stage === sel ? 'selected' : ''}>${esc(t.label)}</option>`).join('');
@@ -480,6 +827,14 @@ function treeOptions(sel) {
 function panelBygg() {
   let h = `<div class="row"><label><input type="checkbox" id="hs" ${hideSmall ? 'checked' : ''}> dölj under 30 m²</label>
     <label><input type="checkbox" id="oo" ${onlyOpen ? 'checked' : ''}> bara utan byggnad</label></div>`;
+  if (selPl) {
+    const info = plInfo(selPl), gone = isRemoved(selPl);
+    h += `<h2>${esc(info.name)}</h2><div class="muted">Från sparfilen (placeringar.json)${selPl.mod ? ', modden ' + esc(selPl.mod) : ''}.
+      Det går inte att flytta här: flytta det i spelet och importera sparfilen igen.
+      ${info.guess ? 'Måtten är okända, så rutan är 8 × 8 m.' : ''}</div>
+      <div class="row"><button id="plrm">${gone ? 'Behåll (ångra borttagningen)' : 'Ta bort vid nästa bygge'}</button></div>
+      <p class="muted">Borttagna objekt ritas streckade och sparas i placeringar_bort.json. <kbd>Delete</kbd> gör samma sak.</p>`;
+  }
   if (selPlace) {
     h += `<h2>${esc(selPlace.name)}</h2><div class="muted">vridning ${selPlace.rot.toFixed(0)}°</div>
       <div class="row">bredd <input type="number" id="pw" step="0.5" min="1" value="${selPlace.w}" style="width:70px">
@@ -502,15 +857,19 @@ function panelBygg() {
       <div class="muted">${selFoot.length} × ${selFoot.width} m, ${selFoot.area} m²</div>
       <h2>${selPlace ? 'Byt till' : 'Välj byggnad'}</h2>
       <select id="mod" style="width:100%;margin-bottom:6px">${modOptions()}</select>
+      <select id="cat" style="width:100%;margin-bottom:6px">${catOptions()}</select>
       <input type="search" id="q" placeholder="Sök i katalogen …" value="${esc(query)}">
       <div id="list">${catalogList(selFoot)}</div>`;
-  } else if (!selPlace) {
+  } else if (!selPlace && !selPl) {
     h += `<p>Klicka på en <b style="color:#ff4b4b">röd</b> kontur för att välja en byggnad till den.
-      <b style="color:#3fd16b">Gröna</b> har redan en byggnad.</p>
+      <b style="color:#3fd16b">Gröna</b> har redan en byggnad.${placements.length ? ' Grå rutor är objekt från sparfilen.' : ''}</p>
       <h2>Placera fritt</h2>
       <p class="muted">${tool === 'fri' && freeItem ? `Klicka i kartan där <b>${esc(freeItem.name)}</b> ska stå
-        (<kbd>Esc</kbd> avbryter).` : 'Välj en byggnad och klicka sedan i kartan, till exempel på gårdsplanen. Den vrids som gårdsplanen.'}</p>
+        (<kbd>Esc</kbd> avbryter).` : `Välj en byggnad och klicka sedan i kartan, till exempel på gårdsplanen. Den vrids som gårdsplanen.
+        Spelets försäljningsställen och produktioner finns under Spelet, kategorierna sellingPoints och productionPoints${
+        D.catalog.some(c => !c.mod) ? '' : ' (kör tools/byggnader_export.ps1 och mod_katalog.py för att få med dem)'}.`}</p>
       <select id="mod" style="width:100%;margin-bottom:6px">${modOptions()}</select>
+      <select id="cat" style="width:100%;margin-bottom:6px">${catOptions()}</select>
       <input type="search" id="q" placeholder="Sök i katalogen …" value="${esc(query)}">
       <div id="list">${catalogList(null)}</div>`;
   }
@@ -536,7 +895,9 @@ function panelMala() {
       h += `<select id="st">${Object.keys(ROAD_TYPES).map(t => `<option ${t === selDraw.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
         bredd <input type="number" id="sw" min="2" max="15" step="0.5" value="${selDraw.width}" style="width:60px"> m`;
     }
-    h += `<button id="dd">Ta bort</button></div><p class="muted">Dra i de blå hörnen för att ändra formen.</p>`;
+    h += `<button id="dd">Ta bort</button></div><p class="muted">Dra i den valda ${selDraw.kind === 'yta' ? 'ytan' : 'vägen'}
+      för att flytta hela, eller flytta med piltangenterna. Dra i de vita hörnen för att ändra formen, och i de små
+      punkterna mitt på kanterna för att lägga till ett hörn. Högerklick på ett hörn tar bort det.</p>`;
   }
   return h;
 }
@@ -580,37 +941,88 @@ function panelStart() {
   } else {
     h += '<p class="muted">Ingen plats vald: bygget väljer en ledig plats nära startpunkten, utanför fält, vägar och skog. Klicka på knappen och sedan i kartan.</p>';
   }
+  const ms = millState(), last = D.sites && D.sites.mottagning;
+  h += `<h2>Spannmålsmottagning</h2><div class="row">
+    <button id="mp" class="${tool === 'mottagning' ? 'on' : ''}">${ms === 'egen' ? 'Flytta den hit …' : 'Placera själv …'}</button>
+    ${ms !== 'bygget' ? '<button id="ma">Låt bygget välja</button>' : ''}${ms !== 'ingen' ? '<button id="mn">Ingen mottagning</button>' : ''}</div>`;
+  if (ms === 'egen') h += `<div class="row">vridning ${(start.mottagning.vridning || 0).toFixed(0)}°
+      <button data-mr="-15">↺ 15°</button><button data-mr="-1">↺ 1°</button><button data-mr="1">↻ 1°</button>
+      <button data-mr="15">↻ 15°</button></div>`;
+  h += `<p class="muted">${tool === 'mottagning' ? 'Klicka i kartan där mottagningen ska stå (<kbd>Esc</kbd> avbryter).'
+    : ms === 'egen' ? `Den lila rutan är mottagningen, ${D.millSize} × ${D.millSize} m planad mark. Dra den för att flytta.
+       <kbd>Q</kbd>/<kbd>E</kbd> vrider det du drog i senast, gården eller mottagningen.`
+    : ms === 'ingen' ? 'Ingen mottagning. Sätt ut ett eget försäljningsställe under Byggnader → Placera fritt, annars finns ingenstans att sälja spannmålen.'
+    : `Bygget väljer en ledig plats intill en länsväg, cirka 2 km från gården. ${last
+       ? 'Den streckade lila rutan visar var den hamnade senast. Dra den för att välja platsen själv.' : 'Bygg kartan så syns den här.'}`}</p>`;
   h += '<h2>Startfält</h2>';
   if (!D.fields.length) return h + '<p>Bygg kartan en gång, så visas fälten här.</p>';
   h += `<p>${own ? `${sel.length} fält valda, ${ha.toFixed(1)} ha.` : `Inga valda. Senaste bygget gav dig ${sel.length} fält (${ha.toFixed(1)} ha), streckade.`}
     Klicka på ett fält för att välja eller ta bort det. Du äger de valda fälten från start, med den mark runt dem
     som hör till samma markområde.</p>
     ${own ? '<div class="row"><button id="cf">Rensa valen (bygget väljer själv)</button></div>' : ''}
-    <div class="muted">${sel.map(f => `Fält ${f.nr} · ${f.fruit} · ${f.ha} ha`).join('<br>')}</div>
+    <div class="muted">${sel.map(f => `Fält ${f.nr} · ${fruitSv(f.fruit)} · ${f.ha} ha`).join('<br>')}</div>
     <p class="muted">Fälten och numren är från senaste bygget. Valen sparas som punkter i fälten, så de gäller även om
     numren ändras. Tryck Bygg kartan när du är klar.</p>`;
+  return h;
+}
+function panelFalt() {
+  if (!D.fields.length) return '<p>Bygg kartan en gång, så visas fälten här.</p>';
+  const opts = D.fruits.map(f => `<option value="${f}">${fruitSv(f)}</option>`).join('') + '<option value="PLOWED">plöjt</option>';
+  let h = `<p class="muted">Fälten från senaste bygget, färgade efter gröda:
+    ${Object.entries({wheat: 'vete', barley: 'korn', oat: 'havre', canola: 'raps', grass: 'gräs', plowed: 'plöjt'})
+      .map(([k, n]) => `<span class="sw" style="background:${FRUIT_COLOR[k]}"></span>${n}`).join(' ')}.
+    Klicka på ett fält för att välja det. Ändringarna görs vid nästa bygge, och numren kan då ändras.</p>
+    <div class="row"><button id="fd" class="${tool === 'dela' ? 'on' : ''}">Dela fält med en linje …</button></div>`;
+  if (tool === 'dela') h += `<p class="muted">Klicka punkt för punkt tvärs över fältet. <kbd>Enter</kbd> eller dubbelklick
+    avslutar, <kbd>Esc</kbd> avbryter. Längs linjen blir det en ren på 3 m, och varje del blir ett eget fält med eget markområde.</p>`;
+  if (selField) {
+    const o = cropOf(selField);
+    h += `<h2>Fält ${selField.nr}</h2><div>${selField.ha} ha åker${selField.mark_ha != null
+        ? `. Markområdet är ${selField.mark_ha} ha och kostar ${money(selField.pris)}.` : '.'}</div>
+      <div class="row">gröda <select id="fg"><option value="">som i datan</option>${opts}</select></div>
+      <div class="row"><button id="fi" class="${tool === 'ihop' ? 'on' : ''}">Slå ihop med …</button></div>
+      <p class="muted">${tool === 'ihop' ? 'Klicka på fältet som ska bli en del av det här. Det måste ligga intill, utan väg eller dike emellan.'
+        : `Grödan blir skördeklar vid nytt spel, eller plöjd. ${o ? `Vald: ${fruitSv(o.groda)}.` : `Nu: ${fruitSv(selField.fruit)} enligt senaste bygget.`}`}</p>`;
+  }
+  if (selEdit) h += `<h2>Vald ${selEdit.kind === 'dela' ? 'delning' : 'sammanslagning'}</h2>
+    <div class="row"><button id="fx">Ta bort</button></div><p class="muted"><kbd>Delete</kbd> gör samma sak.</p>`;
+  h += `<h2>Ändringar</h2><p class="muted">${FE.groda.length} valda grödor, ${FE.dela.length} delningar och
+    ${FE.sla_ihop.length} sammanslagningar. Orange streckade linjer delar fält, lila prickade slår ihop dem.
+    Klicka på en linje för att välja den.${D.fields.some(f => f.pris != null) ? '' : ' Markområdenas pris syns efter nästa bygge.'}</p>`;
   return h;
 }
 function panel() {
   let h = `<div class="tabs"><button data-m="bygg" class="${mode === 'bygg' ? 'on' : ''}">Byggnader</button>
     <button data-m="mala" class="${mode === 'mala' ? 'on' : ''}">Måla mark</button>
     <button data-m="trad" class="${mode === 'trad' ? 'on' : ''}">Träd</button>
+    <button data-m="falt" class="${mode === 'falt' ? 'on' : ''}">Fält</button>
     <button data-m="start" class="${mode === 'start' ? 'on' : ''}">Start</button>
     <button data-m="fordon" class="${mode === 'fordon' ? 'on' : ''}">Maskiner</button></div>
-    <div id="stats" class="stats"></div>`;
-  h += mode === 'bygg' ? panelBygg() : mode === 'mala' ? panelMala() : mode === 'trad' ? panelTrad() : mode === 'start' ? panelStart() : panelFordon();
+    <div class="row"><span id="stats" class="stats" style="flex:1"></span>
+    <button id="undo" title="Ångra (Ctrl+Z)">↶ Ångra</button><button id="redo" title="Gör om (Ctrl+Shift+Z)">↷</button></div>
+    <div id="warn">${warnHtml()}</div>`;
+  if (saveError) h = `<div class="banner">Kunde inte spara ${esc(saveError)}. Det sparas igen vid nästa ändring.</div>` + h;
+  if (conflict) h = `<div class="banner"><b>${FILE_NAMES[conflict]} har ändrats någon annanstans</b>, troligen i en annan
+    flik eller på en annan dator. Det du ändrar här sparas inte längre, så att ingenting skrivs över.
+    <br><button id="reload">Ladda om sidan</button></div>` + h;
+  h += mode === 'bygg' ? panelBygg() : mode === 'mala' ? panelMala() : mode === 'trad' ? panelTrad() : mode === 'start' ? panelStart() : mode === 'falt' ? panelFalt() : panelFordon();
   h += `<h2>Bygg</h2><div class="row"><button class="primary" id="build" ${building ? 'disabled' : ''}>
       ${building ? 'Bygger …' : 'Bygg kartan'}</button></div><pre id="log" ${buildLog ? '' : 'hidden'}>${esc(buildLog)}</pre>`;
-  side.innerHTML = h; drawStats();
+  side.innerHTML = h; drawStats(); undoButtons(); bindWarn();
   const on = (id, ev, fn) => { const el = document.getElementById(id); if (el) el[ev] = fn; };
   side.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
     mode = b.dataset.m; tool = null; current = null; selDraw = null; selFoot = null; selPlace = null;
+    selPl = null; freeItem = null; newVeh = null; selField = null; selEdit = null;
     map.doubleClickZoom.enable(); draw(); drawGenerated(); drawVehicles(); panel();
   });
   // Byggnader
   side.querySelectorAll('[data-r]').forEach(b => b.onclick = () => rotate(+b.dataset.r));
   side.querySelectorAll('[data-d]').forEach(b => b.onclick = () => fixDoor(+b.dataset.d));
   on('del', 'onclick', removePlace);
+  on('plrm', 'onclick', () => toggleRemoved(selPl));
+  on('undo', 'onclick', undo);
+  on('redo', 'onclick', redo);
+  on('reload', 'onclick', () => location.reload());
   for (const [id, key] of [['pw', 'w'], ['pl', 'l']])
     on(id, 'onchange', e => { const v = parseFloat(e.target.value); if (v > 0) { selPlace[key] = v; save(); draw(); } });
   on('hs', 'onchange', e => { hideSmall = e.target.checked; draw(); });
@@ -618,9 +1030,10 @@ function panel() {
   on('mod', 'onchange', e => {
     modFilter = e.target.value;
     try { localStorage.setItem('byggeditor.mod', modFilter); } catch (err) {}
-    document.getElementById('list').innerHTML = catalogList(selFoot); bindList();
+    catFilter = ''; panel();
   });
   on('q', 'oninput', e => { query = e.target.value; document.getElementById('list').innerHTML = catalogList(selFoot); bindList(); });
+  on('cat', 'onchange', e => { catFilter = e.target.value; document.getElementById('list').innerHTML = catalogList(selFoot); bindList(); });
   bindList();
   // Måla mark
   on('at', 'onchange', e => { areaType = e.target.value; panel(); });
@@ -655,12 +1068,23 @@ function panel() {
   // Start
   on('pg', 'onclick', () => startTool(tool === 'gard' ? null : 'gard'));
   on('rg', 'onclick', () => { start.gard = null; saveStart(); draw(); panel(); });
-  side.querySelectorAll('[data-g]').forEach(b => b.onclick = () => rotateFarm(+b.dataset.g));
   for (const [id, key] of [['gw', 'bredd'], ['gl', 'langd']])
     on(id, 'onchange', e => { const v = parseFloat(e.target.value); if (v >= 10) { start[key] = v; saveStart(); draw(); } });
   on('gb', 'onchange', e => { start.byggnader = e.target.checked; saveStart(); panel(); });
   on('gp', 'onchange', e => { start.plana = e.target.checked; saveStart(); panel(); });
   on('cf', 'onclick', () => { start.falt = []; saveStart(); draw(); panel(); });
+  on('mp', 'onclick', () => startTool(tool === 'mottagning' ? null : 'mottagning'));
+  on('ma', 'onclick', () => { delete start.mottagning; saveStart(); draw(); panel(); });
+  on('mn', 'onclick', () => { start.mottagning = false; saveStart(); draw(); panel(); });
+  side.querySelectorAll('[data-mr]').forEach(b => b.onclick = () => { startSel = 'mottagning'; rotateFarm(+b.dataset.mr); });
+  side.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { startSel = 'gard'; rotateFarm(+b.dataset.g); });
+  // Fält
+  on('fd', 'onclick', () => { map.doubleClickZoom.disable(); startTool(tool === 'dela' ? null : 'dela'); });
+  on('fi', 'onclick', () => { tool = tool === 'ihop' ? null : 'ihop'; panel(); });
+  on('fx', 'onclick', removeFieldEdit);
+  on('fg', 'onchange', e => setCrop(selField, e.target.value));
+  const fg = document.getElementById('fg');
+  if (fg && selField) { const o = cropOf(selField); fg.value = o ? o.groda : ''; }
   document.getElementById('build').onclick = startBuild;
 }
 function bindList() {
@@ -681,10 +1105,11 @@ function showBuild() {
 async function startBuild() {
   building = true; buildLog = 'Sparar och startar bygget. Det tar en till två minuter …\n'; showBuild();
   try {
-    await fetch('api/save', {method: 'POST', body: JSON.stringify(placed)});
-    await fetch('api/drawings', {method: 'POST', body: JSON.stringify(drawings)});
-    await fetch('api/start', {method: 'POST', body: JSON.stringify(start)});
-    await fetch('api/vehicles', {method: 'POST', body: JSON.stringify(VE)});
+    await Promise.all([...pending].map(flush).concat(Object.values(queues)));
+    if (conflict || saveError) {
+      building = false; buildLog += 'Allt kunde inte sparas, så bygget startade inte. Se meddelandet överst.\n';
+      showBuild(); return;
+    }
     const r = await fetch('api/build', {method: 'POST'});
     if (!r.ok) buildLog += 'Ett bygge pågår redan, visar dess logg.\n';
   } catch (e) {
@@ -698,7 +1123,8 @@ async function startBuild() {
     showBuild();
     if (building) setTimeout(poll, 1500);
     else fetch('api/data').then(r => r.json()).then(d => {
-      D.genTrees = d.genTrees; D.fields = d.fields || []; drawGenerated(); draw(); panel();
+      D.genTrees = d.genTrees; D.fields = d.fields || []; D.sites = d.sites || {}; drawGenerated(); draw(); panel();
+      if (farmlandLayer) farmlandLayer.setUrl('bg/markomraden.png?v=' + Date.now());
       if (overviewLayer) overviewLayer.setUrl('bg/overview.png?v=' + Date.now());   // nya kartbilden
       if (groundLayer) groundLayer.setUrl('bg/marklager.png?v=' + Date.now());
     });
@@ -722,7 +1148,16 @@ map.on('click', e => {
     selVeh = id; tool = null; newVeh = null; saveVehicles(); drawVehicles(); panel(); return;
   }
   if (mode === 'start' && tool === 'gard') {
-    start.gard = xy(e.latlng).map(Math.round); tool = null; saveStart(); draw(); panel(); return;
+    start.gard = xy(e.latlng).map(Math.round); tool = null; startSel = 'gard'; saveStart(); draw(); panel(); return;
+  }
+  if (mode === 'start' && tool === 'mottagning') {
+    const [x, y] = xy(e.latlng).map(Math.round), old = ownMill();
+    start.mottagning = {x, y, vridning: old ? old.vridning || 0 : 0}; tool = null; startSel = 'mottagning';
+    saveStart(); draw(); panel(); return;
+  }
+  if (mode === 'falt' && tool === 'dela') {
+    if (!current) current = {kind: 'delning', points: []};
+    current.points.push(xy(e.latlng)); draw(); return;
   }
   if (mode === 'mala' && (tool === 'yta' || tool === 'väg')) {
     if (!current) current = tool === 'yta' ? {kind: 'yta', type: areaType, points: []}
@@ -734,7 +1169,8 @@ map.on('click', e => {
     const d = {kind: 'träd', type: t.stage, art: t.art, points: [xy(e.latlng)]};
     drawings.push(d); selDraw = d; saveDrawings(); draw(); panel(); return;
   }
-  selFoot = selPlace = selDraw = null;
+  selFoot = selPlace = selDraw = selPl = selField = selEdit = null;
+  if (tool === 'ihop') tool = null;
   if (selVeh) { selVeh = null; drawVehicles(); }
   draw(); panel();
 });
@@ -742,6 +1178,13 @@ map.on('dblclick', () => { if (current) { finishDrawing(); tool = null; map.doub
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   const k = e.key, big = e.shiftKey;
+  if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'Z' || k === 'y' || k === 'Y')) {
+    const again = e.shiftKey || k === 'y' || k === 'Y';
+    if (current) { if (!again) { current.points.pop(); draw(); } }   // under ritning: ta bort senaste punkten
+    else if (again) redo(); else undo();
+    e.preventDefault(); return;
+  }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (current) {
     if (k === 'Enter') { finishDrawing(); tool = null; map.doubleClickZoom.enable(); panel(); }
     else if (k === 'Backspace') { current.points.pop(); draw(); }
@@ -753,7 +1196,10 @@ document.addEventListener('keydown', e => {
   else if (k === 'ArrowRight') nudge(big ? 2 : 0.5, 0);
   else if (k === 'ArrowUp') nudge(0, big ? 2 : 0.5);
   else if (k === 'ArrowDown') nudge(0, big ? -2 : -0.5);
-  else if (k === 'Delete' || k === 'Backspace') { if (mode === 'bygg') removePlace(); else if (mode === 'fordon') removeVeh(); else removeDraw(); }
+  else if (k === 'Delete') {      // Backspace tar inte bort något, den är för lätt att trycka på av misstag
+    if (mode === 'bygg') { if (selPl) toggleRemoved(selPl); else removePlace(); }
+    else if (mode === 'fordon') removeVeh(); else if (mode === 'falt') removeFieldEdit(); else removeDraw();
+  }
   else if (mode === 'bygg' && (k === 'q' || k === 'Q')) rotate(big ? -15 : -1);
   else if (mode === 'bygg' && (k === 'e' || k === 'E')) rotate(big ? 15 : 1);
   else if (mode === 'bygg' && (k === 'f' || k === 'F')) rotate(180);
@@ -761,7 +1207,7 @@ document.addEventListener('keydown', e => {
   else if (mode === 'fordon' && (k === 'q' || k === 'Q')) rotateVeh(big ? -15 : -1);
   else if (mode === 'fordon' && (k === 'e' || k === 'E')) rotateVeh(big ? 15 : 1);
   else if (mode === 'start' && (k === 'e' || k === 'E')) rotateFarm(big ? 15 : 1);
-  else if (k === 'Escape') { selFoot = selPlace = selDraw = selVeh = newVeh = null; tool = null; draw(); drawVehicles(); panel(); }
+  else if (k === 'Escape') { selFoot = selPlace = selDraw = selVeh = newVeh = selPl = freeItem = selField = selEdit = null; tool = null; draw(); drawVehicles(); panel(); }
   else return;
   e.preventDefault();
 });
@@ -775,18 +1221,27 @@ fetch('api/data').then(r => r.json()).then(d => {
   const s0 = d.start || {};
   start = {gard: s0.gard || null, falt: s0.falt || [], bredd: s0.bredd || D.farmSize, langd: s0.langd || D.farmSize,
            vridning: s0.vridning || 0, byggnader: s0.byggnader !== false, plana: s0.plana !== false};
+  if ('mottagning' in s0 && s0.mottagning !== null) start.mottagning = s0.mottagning;
+  FE = Object.assign({groda: [], dela: [], sla_ihop: []}, d.fieldEdits || {});
+  D.sites = d.sites || {}; D.millSize = d.millSize || 110; D.fruits = d.fruits || ['WHEAT', 'BARLEY', 'OAT', 'CANOLA', 'GRASS'];
   D.catalog.forEach(c => { if (c.thumb) c.thumb = 'img/' + c.thumb.split('/').pop(); });
+  D.catByPath = Object.fromEntries(D.catalog.map(c => [(c.path || '').toLowerCase(), c]));
+  D.catByFile = Object.fromEntries(D.catalog.map(c => [(c.path || c.file || '').toLowerCase().split('/').pop(), c]));
+  placements = d.placements || []; plRemoved = d.placementsRemoved || []; ver = d.versions || {};
+  const land = d.land || {};
+  D.land = {roads: land.roads || [], streams: land.streams || [], water: (land.water || []).map(p => ({p, box: bbox(p)}))};
   // Bakgrund: spelets kartbild (från senaste bygget) eller ortofotot. Ortofotot kan också ligga
   // genomskinligt ovanpå spelets karta som stöd när man målar. Båda under det som ritas.
   map.createPane('bakgrund').style.zIndex = 250;
   map.createPane('stod').style.zIndex = 260;
   const bounds = bg => [[-bg.half, -bg.half], [bg.half, bg.half]];
   const ov = D.backgrounds.find(b => b.file.includes('overview')), ortho = D.backgrounds.find(b => b.file.includes('ortofoto'));
-  const ml = D.backgrounds.find(b => b.file.includes('marklager'));
+  const ml = D.backgrounds.find(b => b.file.includes('marklager')), fl = D.backgrounds.find(b => b.file.includes('markomraden'));
   const bases = {};
   if (ml) bases['Marklager (tydliga kanter)'] = groundLayer = L.imageOverlay(ml.file + '?v=' + Date.now(), bounds(ml), {pane: 'bakgrund'});
   if (ov) bases['Spelets karta'] = overviewLayer = L.imageOverlay(ov.file + '?v=' + Date.now(), bounds(ov), {pane: 'bakgrund'});
   if (ortho) bases['Ortofoto'] = L.imageOverlay(ortho.file, bounds(ortho), {pane: 'bakgrund'});
+  if (fl) bases['Markområden'] = farmlandLayer = L.imageOverlay(fl.file + '?v=' + Date.now(), bounds(fl), {pane: 'bakgrund'});
   bases['Ingen bakgrund'] = L.layerGroup();
   Object.values(bases)[0].addTo(map);
   const overlays = {};
@@ -813,11 +1268,13 @@ fetch('api/data').then(r => r.json()).then(d => {
     ctl.addTo(map);
   }
   Object.assign(overlays, {'Verkliga byggnader': footLayer, 'Ritade ytor och vägar': drawLayer,
-    'Placerade byggnader': placeLayer, 'Utsatta träd': treeLayer, 'Träd från senaste bygget': genLayer, 'Maskiner': vehLayer,
-    'Fält och startgård': startLayer});
+    'Placerade byggnader': placeLayer, 'Objekt från sparfilen': plLayer, 'Utsatta träd': treeLayer,
+    'Träd från senaste bygget': genLayer, 'Maskiner': vehLayer, 'Fält och startgård': startLayer, 'Fältens grödor': fieldLayer,
+    'Varningar': warnLayer});
   L.control.layers(bases, overlays, {collapsed: false}).addTo(map);
   L.rectangle([[-D.half, -D.half], [D.half, D.half]], {color: '#fff', weight: 1, dashArray: '6 4', fill: false, interactive: false}).addTo(map);
   map.fitBounds([[-D.half, -D.half], [D.half, D.half]]);
+  lastSnap = snapshot();
   draw(); drawGenerated(); drawVehicles(); panel();
 });
 </script></body></html>
