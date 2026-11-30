@@ -9,6 +9,8 @@
   import Slider from '../Slider.svelte';
 
   const sel = $derived(editor.sel?.kind === 'drawing' && editor.sel.d.kind === 'yta' ? editor.sel.d : null);
+  const stroke = $derived(editor.sel?.kind === 'drawing' && editor.sel.d.kind === 'höjddrag' ? editor.sel.d : null);
+  const hb = editor.opts.heightBrush;
   const field = $derived.by(() => {
     const s = editor.sel;
     if (s?.kind !== 'genfield') return null;
@@ -86,6 +88,28 @@
   </Section>
 {/if}
 
+{#if stroke}
+  <Section title="Höjddrag">
+    <div class="row"><Num label="Bredd" value={stroke.bredd} min={2} max={400} step={1} unit="m"
+        onchange={v => { stroke.bredd = v; editor.commit('drawings'); }} />
+      <Num label="Höjd" value={stroke.meter} min={-30} max={30} step={0.25} unit="m"
+        onchange={v => { if (v) { stroke.meter = v; editor.commit('drawings'); } }} /></div>
+    <div class="row"><button class="btn danger" onclick={deleteSelected}><Trash2 size={14} />Ta bort</button></div>
+    <p class="muted small">Positiv höjd höjer marken, negativ sänker. Dra draget för att flytta det, eller flytta med piltangenterna.</p>
+  </Section>
+{/if}
+
+{#if editor.tool === 'hojdpensel'}
+  <Section title="Höjdpensel">
+    <Slider label="Bredd" value={hb.bredd} min={2} max={100} format={v => v + ' m'} oninput={v => (hb.bredd = v)} onchange={v => (hb.bredd = v)} />
+    <Slider label="Höjd" value={hb.meter} min={0.25} max={5} step={0.25} format={v => v.toLocaleString('sv-SE') + ' m'}
+            oninput={v => (hb.meter = v)} onchange={v => (hb.meter = v)} />
+    <p class="muted small">Dra med musen: marken höjs längs draget, mest i mitten och mjukt ut mot kanterna. Håll <kbd>Shift</kbd> när du
+      börjar för att sänka. Flera drag på samma ställe läggs på varandra, och ett klick utan att dra gör en rund kulle eller grop.
+      Förhandsvisningen och 3D-vyn visar den nya höjden en stund efter draget.</p>
+  </Section>
+{/if}
+
 <Section title={editor.tool === 'pensel' ? 'Pensel' : editor.tool === 'yta' ? 'Rita yta' : 'Ny yta'}>
   <div class="types">
     {#each types as t (t)}
@@ -110,7 +134,8 @@
       punkten, <kbd>Esc</kbd> avbryter.</p>
   {:else}
     <div class="row"><button class="btn" onclick={() => editor.setTool('yta')}>Rita yta (A)</button>
-      <button class="btn" onclick={() => editor.setTool('pensel')}>Pensel (B)</button></div>
+      <button class="btn" onclick={() => editor.setTool('pensel')}>Pensel (B)</button>
+      <button class="btn" onclick={() => editor.setTool('hojdpensel')}>Höjdpensel (H)</button></div>
     <p class="muted small">Klicka på ett fält (orange) eller en tomt (ljusgrön, streckad) från bygget för att ta över och ändra det.
       {#if !nFields}<b>Bygg kartan en gång</b> så visas fälten här.{/if}</p>
   {/if}

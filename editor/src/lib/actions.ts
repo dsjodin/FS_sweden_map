@@ -57,7 +57,7 @@ export function nudge(dx: number, dy: number) {
     editor.commit('vehicles');
   } else if (s?.kind === 'drawing' && s.d.kind === 'träd' && s.d.points) {
     s.d.points[0] = [s.d.points[0][0] + dx, s.d.points[0][1] + dy]; editor.commit('drawings');
-  } else if (s?.kind === 'drawing' && s.d.kind === 'yta' && editor.mode === 'mala' && s.d.points) {   // hela ytan
+  } else if (s?.kind === 'drawing' && (s.d.kind === 'yta' || s.d.kind === 'höjddrag') && editor.mode === 'mala' && s.d.points) {   // hela ytan eller draget
     const mv = ([x, y]: Pt): Pt => [Math.round((x + dx) * 10) / 10, Math.round((y + dy) * 10) / 10];
     s.d.points = s.d.points.map(mv);
     if (s.d.halen) s.d.halen = s.d.halen.map(h => h.map(mv));
@@ -119,6 +119,14 @@ export async function finishBrush(pts: Pt[], erase: boolean) {
                                                                          ...(type === 'höjd' ? { terrang: { ...(targets[0]?.terrang || TERRAIN_NEW) } } : {}) })));
     editor.drawings = rest; editor.sel = null; editor.commit('drawings');
   } catch (e) { editor.note('Penseln: ' + (e as Error).message, 'fel'); }
+}
+
+/** Höjdpenselns drag: höjer marken längs draget (sänker med Shift), med penselns bredd och höjd. */
+export function finishHeightStroke(pts: Pt[], lower: boolean) {
+  const { bredd, meter } = editor.opts.heightBrush;
+  if (!pts.length || !meter || bredd <= 0) return;
+  editor.drawings.push({ kind: 'höjddrag', points: pts, bredd, meter: lower ? -Math.abs(meter) : Math.abs(meter) });
+  editor.commit('drawings');
 }
 
 export function finishCurrent() {

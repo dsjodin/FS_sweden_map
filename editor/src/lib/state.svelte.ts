@@ -63,6 +63,7 @@ class Editor {
   hover = $state<string | null>(null);
 
   opts = $state({
+    heightBrush: { bredd: 12, meter: 1 },                // höjdpenseln: dragets bredd och höjd (m)
     areaType: 'gräs', grassKind: 'högt' as GrassKind, brushRadius: 6, lassoMax: 6, roadProfile: 'grusväg', waterType: 'bäck', treeType: '',
     catalogMod: '', catalogCategory: '', catalogQuery: '', vehicleQuery: '', vehicleCategory: '', hideSmall: true, onlyOpen: false,
     freeItem: null as null | { path: string; name: string; width: number; length: number; mod: string | null; thumb?: string | null },

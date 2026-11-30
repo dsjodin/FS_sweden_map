@@ -9,7 +9,7 @@
     ['Q / E', 'Vrid 1° (Shift: 15°)'], ['F', 'Vänd byggnaden 180°'], ['C', 'Claude'], ['?', 'Den här listan'],
   ];
   const DRAW: [string, string][] = [['Dubbelklick / Enter', 'Avsluta ritningen'], ['Backspace', 'Ta bort senaste punkten'],
-    ['Högerklick / Alt+klick', 'Ta bort en punkt'], ['Shift + pensel', 'Sudda']];
+    ['Högerklick / Alt+klick', 'Ta bort en punkt'], ['Shift + pensel', 'Sudda'], ['Shift + höjdpensel', 'Sänk marken']];
   const VIEW3D: [string, string][] = [['Vänster musknapp', 'Vrid runt mitten'], ['Höger musknapp', 'Panorera'],
     ['Mitten + dra', 'Höjd'], ['Hjul (Shift: fint)', 'Zooma mot muspekaren'], ['Vykuben', 'Klicka på en sida, kant eller hörn']];
 </script>

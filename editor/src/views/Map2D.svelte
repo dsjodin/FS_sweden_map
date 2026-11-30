@@ -183,6 +183,22 @@
     });
   });
 
+  // --- Höjdpenselns drag: bruna höjer, blå sänker, så breda som de verkar ------------------------------
+  $effect(() => {
+    if (!ready) return;
+    const g = group('hojd'), canvas = rend('hojd'); g.clearLayers();
+    if (!ui.layers.areas) return;
+    const sel = editor.sel, mala = editor.mode === 'mala';
+    void ui.zoom;
+    for (const d of editor.drawings) {
+      if (d.kind !== 'höjddrag' || !d.points?.length) continue;
+      const isSel = sel?.kind === 'drawing' && sel.d === d, c = (d.meter || 0) > 0 ? '#8d6e63' : '#3b6fd9';
+      const o = { renderer: canvas, interactive: false, color: isSel ? SEL : c, opacity: mala ? 0.45 : 0.2 };
+      if (d.points.length === 1) L.circle(ll(d.points[0]), { ...o, radius: (d.bredd || 2) / 2, weight: isSel ? 3 : 1, fillColor: c, fillOpacity: mala ? 0.35 : 0.15 }).addTo(g);
+      else L.polyline(d.points.map(ll), { ...o, weight: px(d.bredd || 2), lineCap: 'round', lineJoin: 'round' }).addTo(g);
+    }
+  });
+
   // --- Fält och markytor från bygget (kan tas över i Mark-läget) ----------------------------------
   $effect(() => {
     if (!ready) return;
@@ -383,6 +399,8 @@
       const col = st.erase ? '#e53935' : editor.tool === 'lasso' ? SEL : AREA[editor.opts.areaType];
       if (editor.tool === 'pensel') L.polyline(st.pts.map(ll), { renderer: canvas, color: col, weight: 2 * editor.opts.brushRadius * ppm(), opacity: 0.45,
         lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(g);
+      else if (editor.tool === 'hojdpensel') L.polyline(st.pts.map(ll), { renderer: canvas, color: st.erase ? '#3b6fd9' : '#8d6e63',
+        weight: Math.max(2, editor.opts.heightBrush.bredd * ppm()), opacity: 0.5, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(g);
       else L.polygon(st.pts.map(ll), { renderer: canvas, color: col, dashArray: '5 4', fillOpacity: 0.1, interactive: false }).addTo(g);
     }
     if (sel?.kind === 'drawing' && sel.d.points) {

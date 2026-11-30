@@ -1,7 +1,7 @@
 // Verktygen. 2D-kartan och 3D-vyn skickar mushändelser hit i kartans koordinater, med det som
 // träffades (hittest.ts eller en modell i 3D). Verktygen vet inte vilken vy händelsen kom ifrån.
 import {
-  addVehicle, adoptGenTree, adoptSelected, finishBrush, finishCurrent, lassoFill, newPlanting, newRoad, newWater, placeFree,
+  addVehicle, adoptGenTree, adoptSelected, finishBrush, finishHeightStroke, finishCurrent, lassoFill, newPlanting, newRoad, newWater, placeFree,
   removeGenTree, removePoint, snapPoint,
 } from './actions';
 import { fit, inside } from './geo';
@@ -15,7 +15,7 @@ import { adoptMill, mergeFields, placeMill } from './falt';
 
 export interface PointerEv { p: Pt; hit: Hit | null; shift: boolean; alt: boolean; button: number }
 
-const FREEHAND = ['pensel', 'lasso'];
+const FREEHAND = ['pensel', 'lasso', 'hojdpensel'];
 let drag: { move(p: Pt): void; end(): void } | null = null;
 let dragEnded = 0;
 
@@ -46,12 +46,15 @@ export function down(ev: PointerEv): boolean {
     drag = {
       move(q) {
         const s = editor.stroke!, last = s.pts[s.pts.length - 1];
-        if (Math.hypot(q[0] - last[0], q[1] - last[1]) >= (editor.tool === 'pensel' ? Math.max(0.5, editor.opts.brushRadius / 3) : 1))
+        const step = editor.tool === 'pensel' ? Math.max(0.5, editor.opts.brushRadius / 3)
+          : editor.tool === 'hojdpensel' ? Math.max(1, editor.opts.heightBrush.bredd / 6) : 1;
+        if (Math.hypot(q[0] - last[0], q[1] - last[1]) >= step)
           s.pts.push(round(q));
       },
       end() {
         const s = editor.stroke!; editor.stroke = null;
         if (editor.tool === 'pensel') finishBrush(s.pts, s.erase);
+        else if (editor.tool === 'hojdpensel') finishHeightStroke(s.pts, s.erase);
         else if (s.pts.length >= 3) lassoFill(s.pts, catalogMatches());
       },
     };
@@ -110,7 +113,7 @@ export function down(ev: PointerEv): boolean {
       if (hit.d.kind === 'träd' && hit.d.points) {
         const d = hit.d;
         drag = { move: q => { d.points![0] = round(q); }, end: () => editor.commit('drawings') };
-      } else if (already && editor.mode === 'mala' && hit.d.kind === 'yta' && hit.d.points) {
+      } else if (already && editor.mode === 'mala' && (hit.d.kind === 'yta' || hit.d.kind === 'höjddrag') && hit.d.points) {
         // en vald yta flyttas hel när man drar i den (första klicket väljer bara)
         const d = hit.d, p0 = d.points!.map(q => [...q] as Pt), h0 = d.halen?.map(h => h.map(q => [...q] as Pt));
         const at = (q: Pt, [x, y]: Pt) => round([x + q[0] - start[0], y + q[1] - start[1]]);

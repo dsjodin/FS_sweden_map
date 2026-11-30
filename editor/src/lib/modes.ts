@@ -22,6 +22,7 @@ import Merge from '@lucide/svelte/icons/merge';
 import Scissors from '@lucide/svelte/icons/scissors';
 import Warehouse from '@lucide/svelte/icons/warehouse';
 import Wheat from '@lucide/svelte/icons/wheat';
+import Mountain from '@lucide/svelte/icons/mountain';
 import type { Mode } from './state.svelte';
 
 export interface ToolDef { id: string; label: string; key: string; icon: Component<any>; help: string }
@@ -42,6 +43,8 @@ export const MODES: ModeDef[] = [
       help: 'Klicka punkt för punkt. Dubbelklicka eller Enter avslutar, Backspace tar bort senaste punkten, Esc avbryter.' },
     { id: 'pensel', label: 'Pensel', key: 'B', icon: Brush,
       help: 'Måla med musen: draget slås ihop med ytor av samma typ. Håll Shift när du börjar för att sudda.' },
+    { id: 'hojdpensel', label: 'Höjdpensel', key: 'H', icon: Mountain,
+      help: 'Dra med musen för att höja marken längs draget, håll Shift när du börjar för att sänka. Bredd och höjd ställs in till höger.' },
   ] },
   { id: 'vag', label: 'Vägar och vatten', key: '3', icon: Route, tools: [
     select('Klicka på en väg eller ett vatten. Dra punkterna, dra en liten punkt för att lägga till, högerklicka för att ta bort.'),

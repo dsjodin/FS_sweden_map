@@ -119,6 +119,11 @@ Standard är kort gräs på öppen mark och klippta tomter. Närmast vägen är 
 mot åkern högt med örter, och längs åkerkanterna likaså. Bredderna ställs in för hela kartan, och
 yttypen **gräshöjd** ändrar bara gräset på en plats (till exempel högt längs ett dike). 3D-vyn
 visar samma höjder.
+Med **höjdpenseln** (<kbd>H</kbd>) höjer du marken längs ett drag med musen, och med <kbd>Shift</kbd> sänker du den.
+Bredd (2–100 m) och höjd per drag (0,25–5 m) ställs in till höger. Marken ändras mest mitt på draget och mjukt ut
+mot kanterna, flera drag på samma ställe läggs på varandra, och ett klick utan att dra gör en rund kulle eller grop.
+Varje drag sparas i `ritningar.json` och går att välja, flytta, ändra (bredd och höjd, upp till ±30 m) och ta bort.
+Förhandsvisningen och 3D-vyn visar den nya höjden en stund efter draget.
 Varje yta kan också få en egen **höjd** i terrängen: en **kulle** som är högst mitt i ytan
 (till exempel en åkerholme), **höj eller sänk** hela ytan, eller **plana** den till medelhöjden.
 Ändringen tonas in innanför ytans kant, så att marken runt omkring ligger kvar. Yttypen **höjd**

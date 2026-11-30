@@ -19,6 +19,10 @@ Alla ytor kan också ha "terrang": {"form": "lyft" | "kulle" | "plan", "meter": 
 är högst mitt i ytan (åkerholmar), plan planar ytan till medelhöjden plus meter. Ändringen tonas in
 över kant meter innanför ytans gräns, så att marken utanför ligger kvar.
 
+Höjddrag från höjdpenseln ({"kind": "höjddrag", "points": [[x, y], ...], "bredd": m, "meter": m}) höjer
+(meter > 0) eller sänker (meter < 0) marken längs dragets väg: mest mitt på draget och mjukt ut till halva
+bredden. Dragen läggs på varandra i ritordning, efter höjdytorna (terrain).
+
 Gräs- och tomtytor kan också ha "grashojd": klippt, kort, mellan, högt eller örter (högt gräs med
 hundkex, vallmo och tistel), se build_map.GRASS_KINDS.
 
@@ -73,6 +77,9 @@ CLEARS_ROADS = {"gräs", "åker", "skog", "sudda vägar"}     # ytor som tar bor
 NO_TREES = "inga träd"
 GRASS_ONLY = "gräshöjd"
 HEIGHT_ONLY = "höjd"
+HEIGHT_STROKE = "höjddrag"      # höjdpenseln: ett drag som höjer eller sänker marken längs vägen
+STROKE_WIDTH = (2.0, 400.0)     # m, dragets bredd
+STROKE_METER = 30.0             # m, mest ett drag får höja eller sänka
 TERRAIN_FORMS = ("lyft", "kulle", "plan")
 GROUND_TYPES = set(AREA_LAYER)                               # ytor som ändrar marken
 MIN_FIELD_HA = 0.1
@@ -207,6 +214,8 @@ def parse(items, world):
             geom = Polygon(pts).buffer(0)
         elif d.get("kind") == "träd" and pts and d.get("type") and d.get("art"):
             geom = Point(pts[0])
+        elif d.get("kind") == HEIGHT_STROKE and pts and float(d.get("meter") or 0) and float(d.get("bredd") or 0) > 0:
+            geom = LineString(pts) if len(pts) >= 2 else Point(pts[0])   # ett klick utan dragning blir en rund kulle
         else:
             continue
         if not geom.is_empty:
@@ -399,6 +408,33 @@ def terrain(game, world, drawings):
         else:                                     # plan: medelhöjden inom ytan, plus meter
             level = float(win[inside].mean()) + meter
             win[inside] = (win * (1 - w) + level * w)[inside]
+    for d in drawings:                            # höjdpenselns drag, efter ytorna
+        if d["kind"] == HEIGHT_STROKE:
+            stroke(game, world, d["geom"], float(d.get("bredd") or 0), float(d.get("meter") or 0))
+
+
+def stroke(game, world, geom, bredd, meter):
+    """Ett höjddrag: höjdkartan (spelets höjder, 2 m per pixel) höjs med meter (sänks om negativ) längs
+    geom (linje eller punkt), fullt mitt på draget och ned till noll vid halva bredden (cosinus)."""
+    n = game.shape[0]
+    upp = world.size / (n - 1)
+    r = max(min(max(bredd, STROKE_WIDTH[0]), STROKE_WIDTH[1]) / 2, upp)
+    meter = max(-STROKE_METER, min(STROKE_METER, meter))
+    if not meter or geom.is_empty:
+        return
+    minx, miny, maxx, maxy = geom.buffer(r).bounds
+    c0 = max(int((minx - world.e0 + world.half) / upp), 0)
+    c1 = min(int((maxx - world.e0 + world.half) / upp) + 2, n)
+    r0 = max(int((world.n0 + world.half - maxy) / upp), 0)
+    r1 = min(int((world.n0 + world.half - miny) / upp) + 2, n)
+    if c0 >= c1 or r0 >= r1:
+        return
+    ys, xs = np.mgrid[r0:r1, c0:c1]
+    ex = world.e0 - world.half + xs * upp
+    ny = world.n0 + world.half - ys * upp
+    dist = shapely.distance(geom, shapely.points(ex, ny))
+    w = 0.5 * (1 + np.cos(np.pi * np.clip(dist / r, 0, 1)))
+    game[r0:r1, c0:c1] += meter * w
 
 
 def roadbed(game, world, drawings):

@@ -24,10 +24,11 @@ export interface Terrang { form: TerrainForm; meter: number; kant: number }
 
 export interface Drawing {           // ritningar.json (scripts/drawings.py)
   kind: 'yta' | 'väg' | 'vatten' | 'träd' | 'trädrad' | 'plantering' | 'bort'
-    | 'delning';                     // bara medan en delningslinje ritas i Fält-läget (sparas i faltandringar.json)
+    | 'delning'                      // bara medan en delningslinje ritas i Fält-läget (sparas i faltandringar.json)
+    | 'höjddrag';                    // höjdpenseln: höjer (meter > 0) eller sänker marken längs draget, bredd m (drawings.stroke)
   type?: string; points?: Pt[];
   width?: number; profil?: string; kurva?: number; vagren?: Vagren; dike?: Dike; vagbank?: Vagbank;
-  bredd?: number; djup?: number;
+  bredd?: number; djup?: number; meter?: number;
   art?: string; avstand?: number; sidor?: number; forskjutning?: number; jitter?: number;
   blandad?: boolean; seed?: number; kant?: number;
   ersatter?: string; vad?: string;
