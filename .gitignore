@@ -19,4 +19,14 @@ data/*/savegame*/
 data/mods/
 data/fordon/
 data/byggnader/
+data/spel/
 data/*/fastigheter.geojson
+
+# Externa verktyg (GPL-avkodaren för modellfiler, se tools/i3d_gpl/README.md)
+data/verktyg/
+
+# Byggeditorns källkod: beroenden (den byggda sidan i tools/editor_dist checkas in)
+editor/node_modules/
+
+# Hemligheter för containern (ANTHROPIC_API_KEY m.m.)
+.env

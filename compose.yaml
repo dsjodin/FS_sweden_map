@@ -1,0 +1,19 @@
+# docker compose up -d       byggeditorn på http://<datorn>:8080 (KARTA i .env väljer karta)
+# docker compose run --rm editor python scripts/<skript>.py ...   kör ett skript i samma miljö
+services:
+  editor:
+    build: .
+    image: fs-sweden-map
+    ports:
+      - "${PORT:-8080}:8080"
+    # Filerna som skapas får din användare, inte root (sätt UID och GID i .env om de inte är 1000).
+    user: "${UID:-1000}:${GID:-1000}"
+    volumes:
+      - ./data:/app/data
+      - ./build:/app/build
+      - ./maps:/app/maps
+    env_file:
+      - path: .env               # ANTHROPIC_API_KEY för Claude, KARTA, PORT; checkas inte in
+        required: false
+    command: ["python", "scripts/byggeditor.py", "--map", "${KARTA:-tysslinge}", "--port", "8080"]
+    restart: unless-stopped

@@ -40,6 +40,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 import rasterio
@@ -48,26 +49,13 @@ from rasterio.windows import from_bounds
 
 from area import ROOT, add_map_argument, open_map
 
-TEMPLATE = ROOT / "tools" / "byggeditor.html"
+TEMPLATE = ROOT / "tools" / "byggeditor.html"            # den gamla editorn, på /gammal tills den nya har allt
+EDITOR = ROOT / "tools" / "editor_dist"                   # den nya (editor/, byggs med npm run build)
 CATALOG = ROOT / "build" / "mod_katalog"
 MIN_AREA = 12.0          # m², mindre byggnader visas inte
 ORTHO_RES = 1.0          # m per pixel för bakgrunden
 DEFAULT_SIZE = 10.0      # m, för byggnader utan mått i moddens XML
 DOORS = ROOT / "maps" / "modellriktning.json"   # dörrens sida per modell (grader från lokal +z), gemensam för kartorna
-
-
-def tree_types():
-    """Alla trädarter och storlekar i spelet, svenska arter först."""
-    import fs25_objects as obj
-    out = []
-    for art, (name, stages, swedish) in obj.TREE_SPECIES.items():
-        for stage in stages:
-            num = re.search(r"stage(\d+)", stage)
-            var = re.search(r"(?i)var_?(\d+)", stage)
-            label = f"{name}, storlek {int(num.group(1))}" + (f" (variant {int(var.group(1))})" if var else "")
-            out.append({"art": art, "stage": f"{art}_{stage}", "label": label if swedish else label + " – utländsk",
-                        "swedish": swedish})
-    return sorted(out, key=lambda t: (not t["swedish"], t["label"]))
 
 
 def file_version(path):
@@ -115,7 +103,6 @@ def land_shapes(project, world):
     print(f"  Till varningarna: {len(out['roads'])} vägar, {len(out['water'])} vattenytor, "
           f"{len(out['streams'])} diken och bäckar")
     return out
-
 
 
 def footprint(poly):
@@ -175,6 +162,30 @@ def prepare(project, world, out):
             "buildings": blds, "backgrounds": backgrounds, "catalog": catalog, "land": land_shapes(project, world)}, overview
 
 
+def _rings(geom, simplify=0.3):
+    """Polygonerna i en geometri som [[x, y], ...] utan sista (upprepade) punkten."""
+    polys = [geom] if geom.geom_type == "Polygon" else [g for g in getattr(geom, "geoms", []) if g.geom_type == "Polygon"]
+    return [[[round(x, 1), round(y, 1)] for x, y in p.simplify(simplify).exterior.coords][:-1]
+            for p in polys if not p.is_empty and p.area > 1]
+
+
+def geom_op(req):
+    """Geometri åt editorn (pensel och lasso), med shapely så att editorn och bygget räknar lika.
+    op "stroke": ett penseldrag (linje + radie) som yta, sammanslagen med eller bortdragen från
+    "with" (lista med polygoner). Svarar med polygonerna."""
+    from shapely.geometry import LineString, Point, Polygon
+    from shapely.ops import unary_union
+    if req.get("op") != "stroke":
+        raise ValueError("okänd op")
+    pts, r = req["points"], float(req["radius"])
+    if not 0.5 <= r <= 100:
+        raise ValueError("radien ska vara 0,5–100 m")
+    stroke = Point(pts[0]).buffer(r) if len(pts) == 1 else LineString(pts).buffer(r)
+    base = unary_union([Polygon(p).buffer(0) for p in req.get("with", []) if len(p) >= 3])
+    out = base.difference(stroke) if req.get("erase") else base.union(stroke)
+    return {"polygons": _rings(out, float(req.get("simplify", 0.3)))}
+
+
 def main():
     parser = argparse.ArgumentParser()
     add_map_argument(parser)
@@ -183,6 +194,7 @@ def main():
     project = open_map(args.map)
 
     import build_map as bm
+    import broar
     world = bm.World(project)
     out = project.build / "editor"
     print("Förbereder byggnader och bakgrunder ...")
@@ -195,6 +207,7 @@ def main():
     store = project.dir / "byggnader.json"
     drawings = project.dir / "ritningar.json"
     start = project.dir / "start.json"                    # Start-läget: gårdens plats och startfälten
+    edges = project.dir / "kanter.json"                   # kanterna för hela kartan (build_map.load_edges)
     vehicle_edits = project.dir / "fordon_andringar.json"  # Maskiner-läget (se fordon.py)
     vehicle_catalog = ROOT / "build" / "fordon_katalog"   # fordon_katalog.py
     imported = project.dir / "placeringar.json"            # import_savegame.py, bara läses här
@@ -207,9 +220,12 @@ def main():
               "/api/start": ("start", start, "{}", {}),
               "/api/doors": ("doors", DOORS, "{}", {"ensure_ascii": False, "sort_keys": True}),
               "/api/placements_removed": ("placeringar_bort", removed, "[]", {"ensure_ascii": False}),
-              "/api/fields": ("falt", field_edits, "{}", {"ensure_ascii": False})}
+              "/api/fields": ("falt", field_edits, "{}", {"ensure_ascii": False}),
+              "/api/broar": ("broar", project.dir / "broar.json", "[]", {"ensure_ascii": False}),
+              "/api/kanter": ("kanter", edges, "{}", {}, bm.clean_edges)}
     lock = threading.Lock()
     import fordon
+    import drawings as drawn
 
     def vehicles():
         """Startgårdens maskiner, ändringarna och katalogen (mått, namn och bild per fil)."""
@@ -239,6 +255,11 @@ def main():
         t = json.loads(path.read_text(encoding="utf-8"))
         return [[round(t_[0] - world.e0, 1), round(t_[1] - world.n0, 1), t_[2] if len(t_) > 2 else ""]
                 for t_ in t["skog"] + t["utanfor"]]
+    def build_json(name):
+        """build/<namn>/<name> från senaste bygget (vagar.json, vatten.json), annars en tom lista."""
+        path = project.build / name
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
     build = {"running": False, "log": ""}
 
     def run_build():
@@ -249,7 +270,65 @@ def main():
         build["log"] += f"\nKlart (kod {proc.wait()})."
         build["running"] = False
 
-    files = {"/": (TEMPLATE, "text/html; charset=utf-8"),
+    import forhandsvisning
+    import speltexturer
+    preview = forhandsvisning.Preview(project, world)
+    tex_dir = ROOT / "build" / "speltexturer"
+
+    def textures():
+        """Spelets marktexturer (speltexturer.py), meter per upprepning och färger att falla tillbaka på."""
+        path = tex_dir / "texturer.json"
+        info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"files": []}
+        info["unitSize"] = info.get("unitSize") or speltexturer.unit_sizes()
+        info["layers"] = bm.GROUND_NAMES
+        info["colors"] = {k: list(v) for k, v in bm.OVERVIEW_COLORS.items()}
+        return info
+
+    import claude_editor
+    claude = {"session": None}
+
+    def claude_available():
+        """Finns Anthropic-SDK:n och en nyckel (ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN eller ant auth login)?"""
+        import importlib.util
+        import os
+        if importlib.util.find_spec("anthropic") is None:
+            return False, "Python-paketet anthropic saknas: pip install -r requirements.txt"
+        if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") \
+                or (Path.home() / ".config" / "anthropic").exists():
+            return True, ""
+        return False, "Ingen nyckel: sätt ANTHROPIC_API_KEY innan byggeditor.py startas (eller kör ant auth login)"
+
+    def claude_session(reset=False):
+        """Samma konversation tills den nollställs. Datan läses om vid varje ny konversation (nya fält efter bygget)."""
+        if reset or claude["session"] is None:
+            claude["session"] = claude_editor.Session({
+                "half": data["half"], "buildings": data["buildings"], "catalog": data["catalog"],
+                "fields": build_fields(), "roads": build_json("vagar.json"), "waters": build_json("vatten.json"),
+                "treeTypes": drawn.tree_types(), "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,
+                "waterAreas": drawn.WATER_AREAS})
+        return claude["session"]
+
+    import modeller
+    mod_name = project.config.get("mod_name") or f"FS25_{project.name.capitalize()}"
+
+    def tree_ref(stage):
+        """Modellen för en trädstorlek (t.ex. 'oak_stage04'): granarna ur prefab-paketet finns i den
+        byggda modden, spelets egna träd i data/spel (spel_export.ps1)."""
+        art = stage.split("_")[0]
+        if not re.fullmatch(r"[A-Za-z]+_[A-Za-z0-9_]+", stage):
+            return ""
+        if art in obj.PREFAB_TREES:
+            return str(project.build / mod_name / "maps" / "trees" / art / f"{stage}.i3d")
+        return f"{obj.TREE_DIR}/{art}/{stage}.i3d"
+
+    new = EDITOR / "index.html"
+    files = {"/": (new if new.exists() else TEMPLATE, "text/html; charset=utf-8"),
+             "/gammal": (TEMPLATE, "text/html; charset=utf-8"),
+             "/js/editor3d.js": (ROOT / "tools" / "editor3d.js", "text/javascript; charset=utf-8"),
+             "/js/claude_panel.js": (ROOT / "tools" / "claude_panel.js", "text/javascript; charset=utf-8"),
+             "/prev/index.png": (preview.dir / "nu_index.png", "image/png"),
+             "/prev/marklager.png": (preview.dir / "nu_marklager.png", "image/png"),
+             "/prev/hojd.bin": (preview.dir / "nu_hojd.bin", "application/octet-stream"),
              "/bg/ortofoto.jpg": (out / "ortofoto.jpg", "image/jpeg"),
              "/bg/overview.png": (overview, "image/png"),
              "/bg/marklager.png": (project.build / "marklager.png", "image/png"),
@@ -259,36 +338,87 @@ def main():
         def log_message(self, *a):
             pass
 
-        def send(self, code, body, ctype="application/json"):
+        def send(self, code, body, ctype="application/json", cache="no-store"):
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache)
             self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                pass                                    # webbläsaren avbröt frågan (t.ex. en ny förhandsvisning)
 
         def do_GET(self):
             path = self.path.split("?")[0]
             if path == "/api/data":
                 placed = json.loads(store.read_text(encoding="utf-8")) if store.exists() else []
                 doors = json.loads(DOORS.read_text(encoding="utf-8")) if DOORS.exists() else {}
-                drawn = json.loads(drawings.read_text(encoding="utf-8")) if drawings.exists() else []
+                saved = json.loads(drawings.read_text(encoding="utf-8")) if drawings.exists() else []
                 chosen = json.loads(start.read_text(encoding="utf-8")) if start.exists() else {}
                 pls = json.loads(imported.read_text(encoding="utf-8")) if imported.exists() else []
                 gone = json.loads(removed.read_text(encoding="utf-8")) if removed.exists() else []
                 fedits = json.loads(field_edits.read_text(encoding="utf-8")) if field_edits.exists() else {}
-                versions = {key: file_version(path) for key, path, _, _ in stores.values()}
-                return self.send(200, json.dumps({**data, "placed": placed, "doors": doors, "drawings": drawn,
-                                                  "treeTypes": tree_types(), "genTrees": generated_trees(),
+                versions = {key: file_version(path) for key, path, *_ in stores.values()}
+                return self.send(200, json.dumps({**data, "placed": placed, "doors": doors, "drawings": saved,
+                                                  "treeTypes": drawn.tree_types(), "genTrees": generated_trees(),
                                                   "start": chosen, "fields": build_fields(), **vehicles(),
+                                                  "roads": build_json("vagar.json"), "waters": build_json("vatten.json"),
+                                                  "fieldsBase": build_json("falt_bas.json"),
+                                                  "landAreas": build_json("markytor.json"),
+                                                  "kanter": bm.load_edges(project),
+                                                  "broar": broar.load(project),
+                                                  "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,
+                                                  "waterAreas": drawn.WATER_AREAS,
+                                                  "roadStyle": {k: v for k, v in bm.ROAD_STYLE.items()},
                                                   "placements": pls, "placementsRemoved": gone,
                                                   "fieldEdits": fedits, "sites": build_sites(),
                                                   "millSize": obj.MILL_SIZE, "fruits": obj.EDITOR_FRUITS,
                                                   "versions": versions, "farmSize": obj.FARM_SIZE}).encode())
             if path == "/api/build":
                 return self.send(200, json.dumps(build).encode())
+            if path == "/api/claude":
+                ok, why = claude_available()
+                st = claude["session"].status() if claude["session"] else {"running": False, "proposals": [], "log": []}
+                return self.send(200, json.dumps({"available": ok, "why": why, **st}, ensure_ascii=False).encode())
+            if path == "/prev/ruta":
+                q = parse_qs(urlparse(self.path).query)
+                try:
+                    win = preview.window(float(q["x"][0]), float(q["y"][0]), min(float(q["r"][0]), 400))
+                except (KeyError, ValueError):
+                    win = None
+                return self.send(200, json.dumps(win or {"ok": False}).encode())
+            if path in ("/api/modell", "/api/tradmodell"):
+                q = parse_qs(urlparse(self.path).query)
+                ref = q.get("ref", [""])[0] if path == "/api/modell" else tree_ref(q.get("stage", [""])[0])
+                if not ref:
+                    return self.send(400, b'{"ok": false, "fel": "ingen modell"}')
+                rep = modeller.ensure(ref)
+                glb = modeller.OUT / rep["fil"]
+                version = int(glb.stat().st_mtime) if glb.exists() else 0      # ny URL när filen görs om
+                return self.send(200, json.dumps({**rep, "url": f"modell/{rep['fil']}?v={version}"},
+                                                 ensure_ascii=False).encode())
+            if path.startswith("/modell/"):
+                f = modeller.OUT / Path(path).name
+                if f.suffix == ".glb" and f.exists():
+                    return self.send(200, f.read_bytes(), "model/gltf-binary", "public, max-age=31536000, immutable")
+            if path == "/api/saknas":                    # spelets filer som modellerna saknar (spel_export.ps1 -Server)
+                return self.send(200, "".join(f"{n}\n" for n in sorted(modeller.needed())).encode(),
+                                 "text/plain; charset=utf-8")
+            if path == "/api/texturer":
+                return self.send(200, json.dumps(textures()).encode())
+            if path.startswith("/tex/"):
+                f = tex_dir / Path(path).name
+                if f.suffix == ".png" and f.exists():
+                    return self.send(200, f.read_bytes(), "image/png")
             if path in files and files[path][0].exists():
                 return self.send(200, files[path][0].read_bytes(), files[path][1])
+            if path.startswith("/assets/"):              # den nya editorns filer (namnen ändras vid varje bygge)
+                f = EDITOR / "assets" / Path(path).name
+                types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                         ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
+                if f.suffix in types and f.exists():
+                    return self.send(200, f.read_bytes(), types[f.suffix], "public, max-age=31536000, immutable")
             if path.startswith("/fimg/"):
                 f = vehicle_catalog / "img" / Path(path).name
                 if f.exists():
@@ -302,12 +432,14 @@ def main():
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
             if self.path in stores:
-                key, path, empty, opts = stores[self.path]
+                key, path, empty, opts, *clean = stores[self.path]
                 try:
                     value = json.loads(body or empty)
+                    if clean:
+                        value = clean[0](value)              # kanter: rensas som bygget läser dem
                 except ValueError:
                     return self.send(400, b'{"error": "ogiltig JSON"}')
-                expected = self.headers.get("X-Version")   # saknas för äldre webbsidor: ingen kontroll
+                expected = self.headers.get("X-Version")   # saknas från sidor som inte skickar den: ingen kontroll
                 with lock:                                   # jämför och skriv i ett svep
                     if expected is not None and expected != file_version(path):
                         return self.send(409, json.dumps({"conflict": key, "version": file_version(path)}).encode())
@@ -315,6 +447,52 @@ def main():
                     version = file_version(path)
                 count = len(value) if isinstance(value, list) else None
                 return self.send(200, json.dumps({"ok": True, "version": version, "count": count}).encode())
+            if self.path.startswith("/api/claude"):
+                req = json.loads(body or b"{}")
+                ok, why = claude_available()
+                if not ok:
+                    return self.send(409, json.dumps({"error": why}, ensure_ascii=False).encode())
+                sess = claude_session(reset=self.path == "/api/claude/ny")
+                if self.path == "/api/claude/ny":
+                    return self.send(200, b'{"ok": true}')
+                if self.path == "/api/claude/rensa":
+                    with sess.lock:
+                        sess.proposals = [p for p in sess.proposals if p["id"] not in set(req.get("ids", []))]
+                    return self.send(200, b'{"ok": true}')
+                if sess.running:
+                    return self.send(409, json.dumps({"error": "Claude arbetar redan"}, ensure_ascii=False).encode())
+                state = req.get("state") or {}
+                if self.path == "/api/claude/byggnader" and req.get("uppskatta"):
+                    try:
+                        est = sess.estimate(state, req.get("endast_utan", True), req.get("mod") or None)
+                    except Exception as e:
+                        return self.send(502, json.dumps({"error": f"{type(e).__name__}: {e}"}, ensure_ascii=False).encode())
+                    return self.send(200, json.dumps(est).encode())
+                if self.path == "/api/claude/byggnader":
+                    job = (sess.auto_buildings, (state, req.get("endast_utan", True), req.get("mod") or None))
+                elif self.path == "/api/claude" and (req.get("text") or "").strip():
+                    job = (sess.ask, (req["text"].strip(), state))
+                else:
+                    return self.send(400, b'{"error": "tom fraga"}')
+                sess.running = True                  # innan tråden startar, så att editorn ser att det pågår
+                threading.Thread(target=job[0], args=job[1], daemon=True).start()
+                return self.send(200, b'{"started": true}')
+            if self.path == "/api/preview":
+                if not preview.ready():
+                    return self.send(409, json.dumps({"error": "Bygg kartan en gång (med den här versionen av "
+                                                               "build_map.py) så finns underlaget."}).encode())
+                req = json.loads(body or b"{}")
+                try:
+                    result = preview.compute(req.get("drawings", []), req.get("kanter"), req.get("broar"))
+                except forhandsvisning.Busy as e:
+                    return self.send(409, json.dumps({"error": f"Bygget skriver underlaget ({e}), försök igen om "
+                                                               "en stund."}).encode())
+                return self.send(200, json.dumps(result).encode())
+            if self.path == "/api/geom":
+                try:
+                    return self.send(200, json.dumps(geom_op(json.loads(body or b"{}"))).encode())
+                except (ValueError, KeyError, TypeError) as e:
+                    return self.send(400, json.dumps({"error": str(e)}).encode())
             if self.path == "/api/build" and not build["running"]:
                 build.update(running=True, log="")       # innan tråden startar, så att webbsidan ser bygget direkt
                 threading.Thread(target=run_build, daemon=True).start()

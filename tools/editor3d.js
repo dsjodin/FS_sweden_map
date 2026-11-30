@@ -1,0 +1,741 @@
+// Byggeditorns 3D-vy: terrängen med höjderna och marklagren från förhandsvisningen
+// (scripts/forhandsvisning.py), spelets egna marktexturer om de finns (speltexturer.py), vatten,
+// träd och byggnader. Koordinater som i spelet: x österut, z söderut, y uppåt, origo i kartans mitt.
+//
+// Byggnaderna och träden är spelets och moddarnas egna modeller (scripts/modeller.py), marken har
+// spelets texturer, och höjderna, vägarna och vattnet kommer från samma uträkning som bygget. Ljuset
+// och gräset är three.js egna, inte spelets, och maskiner och grödor visas inte.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+const CONIFERS = /^(spruce|pinus|lodgepole)/;
+const MAX_GRID = 1025;                       // högst så många höjdpunkter per sida i terrängnätet
+const NEAR_TREES = 350;                      // m från kameran där träden ritas med spelets modeller
+const MAX_NEAR = 6000;                       // högst så många träd med riktiga modeller
+const ZOOM_SPEED = 3;                        // cirka 15 % av avståndet per hack på hjulet (OrbitControls: 5 %)
+const MOVE_UPDATE = 80;                      // m kameran ska flytta sig innan träden närmast räknas om
+
+const DETAIL = 300;                          // m: sidan på rutan med spelets fulla höjdupplösning (2 m) runt kameran
+const GRASS_R = 70;                          // m: gräs ritas så här långt från kameran
+const GRASS_STEP = 0.9;                      // m mellan grästuvorna
+
+// Marklagren blandas in i three.js standardmaterial (onBeforeCompile), så att terrängen får samma
+// ljus, skuggor och dimma som modellerna. Lagret i de fyra närmaste pixlarna (1 m) blandas, så att
+// kanterna blir mjuka, och spelets normaltexturer ger ytan struktur.
+const SPLAT_DECL = `
+  uniform sampler2D labels; uniform float labelRes; uniform float size;
+  uniform sampler2D t0, t1, t2, t3, t4, t5, n0, n1, n2, n3, n4, n5;
+  uniform float unit[6]; uniform float useTex[6]; uniform float useNrm[6]; uniform vec3 col[6];
+  uniform vec4 hole;                          // rutan där det täta nätet ligger: (x0, z0, x1, z1), tom om x0 > x1
+  varying vec2 vXZ; varying vec3 vWN;
+  vec3 splatN;
+  vec3 layerColor(int i, vec2 p) {
+    vec3 c = col[5];
+    if (i == 0) c = useTex[0] > 0.5 ? texture2D(t0, p / unit[0]).rgb : col[0];
+    else if (i == 1) c = useTex[1] > 0.5 ? texture2D(t1, p / unit[1]).rgb : col[1];
+    else if (i == 2) c = useTex[2] > 0.5 ? texture2D(t2, p / unit[2]).rgb : col[2];
+    else if (i == 3) c = useTex[3] > 0.5 ? texture2D(t3, p / unit[3]).rgb : col[3];
+    else if (i == 4) c = useTex[4] > 0.5 ? texture2D(t4, p / unit[4]).rgb : col[4];
+    else if (useTex[5] > 0.5) c = texture2D(t5, p / unit[5]).rgb;
+    return c;
+  }
+  vec3 layerNormal(int i, vec2 p) {           // tangentrummets normal (x, y i texturen, z ut ur ytan)
+    vec3 n = vec3(0.5, 0.5, 1.0);
+    if (i == 0 && useNrm[0] > 0.5) n = texture2D(n0, p / unit[0]).rgb;
+    else if (i == 1 && useNrm[1] > 0.5) n = texture2D(n1, p / unit[1]).rgb;
+    else if (i == 2 && useNrm[2] > 0.5) n = texture2D(n2, p / unit[2]).rgb;
+    else if (i == 3 && useNrm[3] > 0.5) n = texture2D(n3, p / unit[3]).rgb;
+    else if (i == 4 && useNrm[4] > 0.5) n = texture2D(n4, p / unit[4]).rgb;
+    else if (i == 5 && useNrm[5] > 0.5) n = texture2D(n5, p / unit[5]).rgb;
+    return n * 2.0 - 1.0;
+  }
+  int labelAt(vec2 px) {
+    vec2 uv = (clamp(px, vec2(0.0), vec2(labelRes - 1.0)) + 0.5) / labelRes;
+    return int(texture2D(labels, uv).r * 255.0 + 0.5);
+  }
+`;
+const SPLAT_MAIN = `
+  if (hole.x < hole.z && vXZ.x > hole.x && vXZ.x < hole.z && vXZ.y > hole.y && vXZ.y < hole.w) discard;
+  vec2 lp = (vXZ + size * 0.5) / size * labelRes - 0.5;
+  vec2 i0 = floor(lp), f = lp - i0;
+  int a = labelAt(i0), b = labelAt(i0 + vec2(1.0, 0.0)), c = labelAt(i0 + vec2(0.0, 1.0)), d = labelAt(i0 + vec2(1.0, 1.0));
+  float wa = (1.0 - f.x) * (1.0 - f.y), wb = f.x * (1.0 - f.y), wc = (1.0 - f.x) * f.y, wd = f.x * f.y;
+  diffuseColor.rgb *= layerColor(a, vXZ) * wa + layerColor(b, vXZ) * wb + layerColor(c, vXZ) * wc + layerColor(d, vXZ) * wd;
+  vec3 tn = layerNormal(a, vXZ) * wa + layerNormal(b, vXZ) * wb + layerNormal(c, vXZ) * wc + layerNormal(d, vXZ) * wd;
+  vec3 N = normalize(vWN), T = normalize(vec3(1.0, 0.0, 0.0) - N * N.x), B = cross(T, N);
+  splatN = normalize(T * tn.x + B * tn.y + N * max(tn.z, 0.2));
+`;
+
+function grassTexture() {                     // grässtrån som genomskinlig bild, ritad på en canvas
+  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 128;
+  const g = cv.getContext('2d');
+  for (let i = 0; i < 70; i++) {
+    const x = 4 + Math.random() * 120, h = 50 + Math.random() * 75, lean = (Math.random() - 0.5) * 30;
+    const shade = 90 + Math.random() * 70;
+    g.strokeStyle = `rgb(${shade * 0.55 | 0},${shade | 0},${shade * 0.35 | 0})`; g.lineWidth = 1.5 + Math.random() * 2;
+    g.beginPath(); g.moveTo(x, 128); g.quadraticCurveTo(x + lean * 0.3, 128 - h * 0.6, x + lean, 128 - h); g.stroke();
+  }
+  const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+export class View3D {
+  constructor(el, api) {
+    this.el = el; this.api = api; this.visible = false; this.keys = new Set(); this.meta = null;
+    this.renderer = new THREE.WebGLRenderer({antialias: true});
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping; this.renderer.toneMappingExposure = 1.1;
+    this.renderer.shadowMap.enabled = true; this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    el.appendChild(this.renderer.domElement);
+    this.scene = new THREE.Scene();
+    this.sky = new THREE.Color(0xbcd3e6);
+    this.scene.background = this.sky;
+    this.scene.fog = new THREE.Fog(this.sky, 600, 3000);
+    this.camera = new THREE.PerspectiveCamera(55, 1, 0.5, 20000);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    // Styrning som i Fusion 360: vänster vrider runt punkten mitt i vyn, scrollhjulet nedtryckt ändrar
+    // höjden (se setupEditing), höger flyttar längs marken, hjulet zoomar mot muspekaren.
+    Object.assign(this.controls, {maxPolarAngle: Math.PI * 0.499, enableDamping: false, screenSpacePanning: false,
+                                  zoomToCursor: true, minDistance: 3, maxDistance: 6000, rotateSpeed: 0.8,
+                                  zoomSpeed: ZOOM_SPEED});
+    // Shift + hjul: fin zoom (lyssnaren före OrbitControls sätter hastigheten för just det hacket)
+    this.renderer.domElement.addEventListener('wheel', e => { this.controls.zoomSpeed = e.shiftKey ? ZOOM_SPEED / 5 : ZOOM_SPEED; },
+                                              {capture: true, passive: true});
+    this.controls.mouseButtons = {LEFT: THREE.MOUSE.ROTATE, MIDDLE: null, RIGHT: THREE.MOUSE.PAN};
+    this.sun = new THREE.Vector3(0.45, 0.7, 0.35).normalize();
+    const dl = this.sunLight = new THREE.DirectionalLight(0xfff4e0, 2.4);
+    dl.castShadow = true; dl.shadow.mapSize.set(4096, 4096); dl.shadow.bias = -0.0004; dl.shadow.normalBias = 0.6;
+    Object.assign(dl.shadow.camera, {left: -220, right: 220, top: 220, bottom: -220, near: 1, far: 2000});
+    this.scene.add(dl, dl.target, new THREE.HemisphereLight(0xcfe3ff, 0x4a4630, 1.1));
+    this.detail = null; this.detailAt = null; this.grassAt = null; this.grassTex = grassTexture();
+    this.groups = {};
+    this.models = new Map(); this.loader = new GLTFLoader(); this.modelInfo = {ok: 0, fel: new Set()};
+    this.bgen = 0; this.tgen = 0; this.treeCenter = null; this.treeBusy = false; this.treeList = [];
+    this.info = document.createElement('div'); this.info.className = 'v3info'; el.appendChild(this.info);
+    this.info.innerHTML = `<b>3D</b> · vänster dra vrider runt mitten, scrollhjulet nedtryckt ändrar höjden, höger dra flyttar,
+      hjulet zoomar · klicka och dra byggnader, träd, maskiner och punkter som i kartan · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> går ·
+      <span class="v3stat"></span>`;
+    this.setupEditing();
+    this.setupCube();
+    addEventListener('resize', () => this.resize());
+    addEventListener('keydown', e => { if (this.visible && !/INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) this.keys.add(e.key.toLowerCase()); });
+    addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
+    this.clock = new THREE.Clock();
+  }
+
+  status(text) { this.info.querySelector('.v3stat').textContent = text; }
+
+  resize() {
+    const w = this.el.clientWidth, h = this.el.clientHeight;
+    if (!w || !h) return;
+    this.renderer.setSize(w, h); this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+  }
+
+  show(center) {
+    this.visible = true; this.el.hidden = false; this.resize();
+    if (center && this.meta) this.lookAt(center);
+    this.clock.getDelta(); this.loop();
+  }
+
+  hide() { this.visible = false; this.el.hidden = true; }
+
+  lookAt([x, y]) {                    // x österut, y norrut (byggeditorns meter)
+    const g = this.heightAt(x, y), d = this.camera.position.clone().sub(this.controls.target);
+    if (d.length() < 1) d.set(0, 250, 350);
+    this.controls.target.set(x, g, -y);
+    this.camera.position.copy(this.controls.target).add(d);
+  }
+
+  heightAt(x, y) {                     // bilinjärt i höjdnätet, x österut och y norrut
+    const d = this.detail;
+    if (d) {                            // spelets fulla upplösning nära kameran
+      const c = (x - d.x0) / d.cell, r = (d.y0 - y) / d.cell;
+      if (c >= 0 && r >= 0 && c <= d.n - 1 && r <= d.n - 1) {
+        const c0 = Math.min(d.n - 2, Math.floor(c)), r0 = Math.min(d.n - 2, Math.floor(r)), fc = c - c0, fr = r - r0, H = d.h;
+        return H[r0 * d.n + c0] * (1 - fc) * (1 - fr) + H[r0 * d.n + c0 + 1] * fc * (1 - fr)
+             + H[(r0 + 1) * d.n + c0] * (1 - fc) * fr + H[(r0 + 1) * d.n + c0 + 1] * fc * fr;
+      }
+    }
+    if (!this.h) return 0;
+    const {n, cell, size} = this.grid, c = (x + size / 2) / cell, r = (size / 2 - y) / cell;
+    const c0 = Math.max(0, Math.min(n - 2, Math.floor(c))), r0 = Math.max(0, Math.min(n - 2, Math.floor(r)));
+    const fc = Math.max(0, Math.min(1, c - c0)), fr = Math.max(0, Math.min(1, r - r0)), H = this.h;
+    return H[r0 * n + c0] * (1 - fc) * (1 - fr) + H[r0 * n + c0 + 1] * fc * (1 - fr)
+         + H[(r0 + 1) * n + c0] * (1 - fc) * fr + H[(r0 + 1) * n + c0 + 1] * fc * fr;
+  }
+
+  async textures(info) {               // spelets marktexturer, annars färgerna från översiktskartan
+    if (this.tex) return;
+    const loader = new THREE.TextureLoader(), max = this.renderer.capabilities.getMaxAnisotropy();
+    const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
+    const get = (name, srgb) => new Promise(res => {
+      if (!info.files.includes(name)) return res(null);
+      loader.load('tex/' + name + '.png', t => {
+        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = max; if (srgb) t.colorSpace = THREE.SRGBColorSpace; res(t);
+      }, undefined, () => res(null));
+    });
+    this.tex = await Promise.all(info.layers.map(name => get(name + '_diffuse', true)));
+    this.nrm = await Promise.all(info.layers.map(name => get(name + '_normal', false)));
+    this.texInfo = info;
+    this.texWhite = white;
+  }
+
+  async load(meta, texInfo) {
+    this.meta = meta;
+    await this.textures(texInfo);
+    const v = '?v=' + meta.version;
+    const [buf, labels] = await Promise.all([
+      fetch('prev/hojd.bin' + v).then(r => r.arrayBuffer()),
+      new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = 'prev/index.png' + v; })]);
+    let H = new Float32Array(buf), n = meta.n, cell = meta.cell;
+    if (n > MAX_GRID) {                // stora kartor: glesare nät
+      const k = Math.ceil((n - 1) / (MAX_GRID - 1)), m = Math.floor((n - 1) / k) + 1, out = new Float32Array(m * m);
+      for (let r = 0; r < m; r++) for (let c = 0; c < m; c++) out[r * m + c] = H[r * k * n + c * k];
+      H = out; n = m; cell *= k;
+    }
+    this.h = H; this.grid = {n, cell, size: (n - 1) * cell};
+    const first = !this.terrain;
+    this.buildTerrain(labels, meta);
+    this.buildWater(meta.water);
+    this.refreshObjects();
+    if (first) {
+      const c = this.api.center();
+      this.camera.position.set(c[0], this.heightAt(...c) + 350, -c[1] + 450);
+      this.lookAt(c);
+    }
+    this.status(`förhandsvisning ${meta.ms} ms`);
+  }
+
+  terrainMaterial(hole) {               // standardmaterial med marklagren inblandade (se SPLAT_MAIN)
+    const info = this.texInfo, cols = info.layers.map(l => new THREE.Color(...(info.colors[l] || [128, 128, 128]).map(x => x / 255)));
+    cols.forEach(c => c.convertSRGBToLinear());
+    const uni = {labels: this.labelUniform, labelRes: this.labelResUniform, size: {value: this.meta.size},
+      unit: {value: info.layers.map(l => info.unitSize[l] || 2)}, useTex: {value: this.tex.map(t => t ? 1 : 0)},
+      useNrm: {value: this.nrm.map(t => t ? 1 : 0)}, col: {value: cols}, hole: {value: hole}};
+    this.tex.forEach((t, i) => { uni['t' + i] = {value: t || this.texWhite}; });
+    this.nrm.forEach((t, i) => { uni['n' + i] = {value: t || this.texWhite}; });
+    const mat = new THREE.MeshStandardMaterial({color: 0xffffff, roughness: 0.95, metalness: 0});
+    mat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, uni);
+      sh.vertexShader = 'varying vec2 vXZ;\nvarying vec3 vWN;\n' + sh.vertexShader
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvXZ = (modelMatrix * vec4(transformed, 1.0)).xz; vWN = normalize(mat3(modelMatrix) * normal);');
+      sh.fragmentShader = SPLAT_DECL + sh.fragmentShader
+        .replace('#include <map_fragment>', SPLAT_MAIN)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize((viewMatrix * vec4(splatN, 0.0)).xyz);');
+    };
+    return mat;
+  }
+
+  buildTerrain(labelImg, meta) {
+    const {n, size} = this.grid;
+    const cv = document.createElement('canvas'); cv.width = labelImg.width; cv.height = labelImg.height;
+    const ctx = cv.getContext('2d'); ctx.drawImage(labelImg, 0, 0);
+    const px = ctx.getImageData(0, 0, cv.width, cv.height).data, lab = new Uint8Array(cv.width * cv.height);
+    for (let i = 0; i < lab.length; i++) lab[i] = px[i * 4];
+    this.labels = {data: lab, res: cv.width};
+    const lt = new THREE.DataTexture(lab, cv.width, cv.height, THREE.RedFormat, THREE.UnsignedByteType);
+    lt.magFilter = lt.minFilter = THREE.NearestFilter; lt.flipY = false; lt.needsUpdate = true;
+    if (!this.labelUniform) { this.labelUniform = {value: lt}; this.labelResUniform = {value: cv.width}; }
+    else { this.labelUniform.value.dispose(); this.labelUniform.value = lt; this.labelResUniform.value = cv.width; }
+    if (!this.terrain || this.terrain.geometry.parameters.widthSegments !== n - 1) {
+      if (this.terrain) { this.scene.remove(this.terrain); this.terrain.geometry.dispose(); }
+      const g = new THREE.PlaneGeometry(size, size, n - 1, n - 1);
+      g.rotateX(-Math.PI / 2);
+      this.hole = new THREE.Vector4(1, 0, 0, 0);
+      this.terrain = new THREE.Mesh(g, this.terrainMaterial(this.hole));
+      this.terrain.receiveShadow = true;
+      this.scene.add(this.terrain);
+    }
+    const pos = this.terrain.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) pos.setY(i, this.h[i]);
+    pos.needsUpdate = true;
+    this.terrain.geometry.computeVertexNormals();
+    this.terrain.geometry.computeBoundingSphere();
+    this.detailAt = null; this.grassAt = null;            // räknas om kring kameran i loop()
+  }
+
+  async updateDetail() {                // tätt nät (2 m) kring kameran, ur förhandsvisningens fulla höjdkarta
+    if (this.detailBusy || !this.meta) return;
+    this.detailBusy = true;
+    const t = this.controls.target, cx = Math.round(t.x / 2) * 2, cy = Math.round(-t.z / 2) * 2;
+    try {
+      const r = await (await fetch(`prev/ruta?x=${cx}&y=${cy}&r=${DETAIL / 2}&v=${this.meta.version}`)).json();
+      if (!r.ok) return;
+      const raw = Uint8Array.from(atob(r.h), ch => ch.charCodeAt(0));
+      const h = new Float32Array(raw.buffer), n = r.n, side = (n - 1) * r.cell;
+      this.detail = {h, n, cell: r.cell, x0: r.x0, y0: r.y0};
+      if (!this.detailMesh || this.detailMesh.geometry.parameters.widthSegments !== n - 1) {
+        if (this.detailMesh) { this.scene.remove(this.detailMesh); this.detailMesh.geometry.dispose(); }
+        const g = new THREE.PlaneGeometry(side, side, n - 1, n - 1); g.rotateX(-Math.PI / 2);
+        this.detailMesh = new THREE.Mesh(g, this.terrainMaterial(new THREE.Vector4(1, 0, 0, 0)));
+        this.detailMesh.receiveShadow = true; this.scene.add(this.detailMesh);
+      }
+      const pos = this.detailMesh.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) pos.setY(i, h[i]);
+      pos.needsUpdate = true;
+      this.detailMesh.position.set(r.x0 + side / 2, 0, -(r.y0 - side / 2));
+      this.detailMesh.geometry.computeVertexNormals(); this.detailMesh.geometry.computeBoundingSphere();
+      const m = 2 * this.grid.cell;     // grovnätet hålls kvar en bit in under kanterna, så att inga glipor syns
+      this.hole.set(r.x0 + m, -r.y0 + m, r.x0 + side - m, -r.y0 + side - m);
+      this.detailAt = [cx, cy];
+      this.grassAt = null;
+    } finally { this.detailBusy = false; }
+  }
+
+  labelAt(x, y) {                      // marklagret (index) i punkten
+    const L = this.labels, s = this.meta.size;
+    if (!L) return -1;
+    const c = Math.floor((x + s / 2) / s * L.res), r = Math.floor((s / 2 - y) / s * L.res);
+    return c < 0 || r < 0 || c >= L.res || r >= L.res ? -1 : L.data[r * L.res + c];
+  }
+
+  updateGrass() {                       // grästuvor på gräsytorna (marklager 0) närmast kameran
+    const t = this.controls.target, cx = t.x, cy = -t.z, g = this.group('grass');
+    this.grassAt = [cx, cy];
+    const pts = [];
+    let seed = 1;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let y = Math.floor((cy - GRASS_R) / GRASS_STEP) * GRASS_STEP; y < cy + GRASS_R; y += GRASS_STEP)
+      for (let x = Math.floor((cx - GRASS_R) / GRASS_STEP) * GRASS_STEP; x < cx + GRASS_R; x += GRASS_STEP) {
+        seed = (Math.abs(Math.round(x * 73856093) ^ Math.round(y * 19349663)) % 2147483646) + 1;   // samma tuvor varje gång
+        const px = x + (rnd() - 0.5) * GRASS_STEP, py = y + (rnd() - 0.5) * GRASS_STEP;
+        if ((px - cx) ** 2 + (py - cy) ** 2 > GRASS_R ** 2 || this.labelAt(px, py) !== 0) continue;
+        pts.push([px, py, rnd()]);
+      }
+    if (!pts.length) return;
+    if (!this.grassGeo) {
+      const a = new THREE.PlaneGeometry(1.1, 0.55).translate(0, 0.27, 0), b = a.clone().rotateY(Math.PI / 2);
+      const pos = [...a.attributes.position.array, ...b.attributes.position.array];
+      const uv = [...a.attributes.uv.array, ...b.attributes.uv.array];
+      const idx = [...a.index.array, ...[...b.index.array].map(i => i + 4)];
+      this.grassGeo = new THREE.BufferGeometry();
+      this.grassGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      this.grassGeo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => i % 3 === 1 ? 1 : 0), 3));
+      this.grassGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      this.grassGeo.setIndex(idx); this.grassGeo.userData.keep = true;
+      this.grassMat = new THREE.MeshStandardMaterial({map: this.grassTex, alphaTest: 0.4, side: THREE.DoubleSide, roughness: 1});
+    }
+    const im = new THREE.InstancedMesh(this.grassGeo, this.grassMat, pts.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), s = new THREE.Vector3();
+    const col = new THREE.Color();
+    pts.forEach(([x, y, r], i) => {
+      const k = 0.7 + r * 0.6;
+      im.setMatrixAt(i, m.compose(p.set(x, this.heightAt(x, y) - 0.03, -y), q.setFromAxisAngle(up, r * 6.28), s.set(k, k, k)));
+      im.setColorAt(i, col.setHSL(0.22 + r * 0.06, 0.45, 0.45 + r * 0.15));
+    });
+    im.receiveShadow = true;
+    g.add(im);
+  }
+
+  group(name) {                        // en grupp objekt som byggs om från början
+    if (this.groups[name]) {
+      this.scene.remove(this.groups[name]);
+      this.groups[name].traverse(o => { if (o.geometry && !o.geometry.userData.keep) o.geometry.dispose(); });
+    }
+    return this.scene.add(this.groups[name] = new THREE.Group()), this.groups[name];
+  }
+
+  buildWater(meshes) {
+    const g = this.group('water');
+    const mat = new THREE.MeshPhongMaterial({color: 0x2f5f78, specular: 0xa8c8dc, shininess: 90, transparent: true, opacity: 0.82});
+    for (const [, verts, faces] of meshes || []) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(verts.flatMap(([x, y, z]) => [x, z + 0.03, -y]), 3));
+      geo.setIndex(faces.flat()); geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, mat); m.material.side = THREE.DoubleSide; g.add(m);
+    }
+  }
+
+  refreshObjects() {                   // träd och byggnader ur byggeditorns tillstånd
+    if (!this.h) return;
+    this.treeList = this.api.trees(); this.treeCenter = null; this.updateTrees();
+    this.buildBuildings(this.api.buildings());
+    this.buildVehicles(this.api.vehicles ? this.api.vehicles() : []);
+    this.refreshOverlay();
+  }
+
+  buildVehicles(list) {                 // startgårdens maskiner som lådor med rätt mått (spelets fordon visas inte)
+    const g = this.group('vehicles');
+    if (!list.length) return;
+    const box = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
+                                        new THREE.MeshLambertMaterial({color: 0xe8c33a}), list.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    list.forEach((v, i) => box.setMatrixAt(i, m.compose(new THREE.Vector3(v.x, this.heightAt(v.x, v.y), -v.y),
+      q.setFromAxisAngle(up, v.rot * Math.PI / 180), new THREE.Vector3(v.w, Math.min(3.5, Math.max(1.5, v.w)), v.l))));
+    box.castShadow = true;
+    g.add(box);
+  }
+
+  // Spelets och moddarnas modeller (scripts/modeller.py gör om dem till GLB). Varje modell blir en
+  // lista med delar (geometri i modellens koordinater och material), som ritas med instansering.
+  model(kind, key) {
+    const id = kind + ':' + key;
+    if (!this.models.has(id)) this.models.set(id, (async () => {
+      const url = kind === 'ref' ? 'api/modell?ref=' + encodeURIComponent(key) : 'api/tradmodell?stage=' + encodeURIComponent(key);
+      const r = await (await fetch(url)).json();
+      if (!r.ok) { this.modelInfo.fel.add(`${key}: ${r.fel}`); return null; }
+      const gltf = await this.loader.loadAsync(r.url);
+      gltf.scene.updateMatrixWorld(true);
+      const parts = [];
+      gltf.scene.traverse(o => {
+        if (!o.isMesh) return;
+        const geo = o.geometry.clone().applyMatrix4(o.matrixWorld);
+        geo.userData.keep = true;
+        parts.push({geometry: geo, material: o.material});
+      });
+      this.modelInfo.ok++;
+      return parts.length ? parts : null;
+    })().catch(e => { this.modelInfo.fel.add(`${key}: ${e.message || e}`); return null; }));
+    return this.models.get(id);
+  }
+
+  instanced(parts, matrices, group) {
+    for (const part of parts) {
+      const im = new THREE.InstancedMesh(part.geometry, part.material, matrices.length);
+      matrices.forEach((m, i) => im.setMatrixAt(i, m));
+      im.castShadow = im.receiveShadow = true;
+      group.add(im);
+    }
+  }
+
+  simpleTrees(list, g) {                // enkla former: långt bort, eller när modellen saknas
+    const con = list.filter(t => CONIFERS.test(t[2] || '')), broad = list.filter(t => !CONIFERS.test(t[2] || ''));
+    const height = st => { const m = /stage0*(\d+)/.exec(st || ''); return 4 + (m ? +m[1] : 3) * 2.4; };
+    const add = (items, geo, color, crownAt) => {
+      if (!items.length) return;
+      const crown = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({color}), items.length);
+      const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.09, 1, 5).translate(0, 0.5, 0),
+                                            new THREE.MeshLambertMaterial({color: 0x5a4632}), items.length);
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+      items.forEach(([x, y, st], i) => {
+        const h = height(st), gy = this.heightAt(x, y);
+        crown.setMatrixAt(i, m.compose(p.set(x, gy + h * crownAt, -y), q, s.set(h, h, h)));
+        trunk.setMatrixAt(i, m.compose(p.set(x, gy, -y), q, s.set(h * 0.3, h, h * 0.3)));   // stammen 0,2–0,4 m tjock
+      });
+      crown.castShadow = trunk.castShadow = true;
+      g.add(crown, trunk);
+    };
+    add(con, new THREE.ConeGeometry(0.17, 0.82, 7).translate(0, 0.41, 0), 0x234d2a, 0.18);
+    add(broad, new THREE.IcosahedronGeometry(0.26, 1).scale(1, 0.9, 1), 0x4f7f34, 0.62);
+  }
+
+  async updateTrees() {                 // spelets trädmodeller närmast kameran, enkla former längre bort
+    if (this.treeBusy) { this.treePending = true; return; }
+    this.treeBusy = true;
+    const gen = ++this.tgen, t = this.controls.target, cx = t.x, cy = -t.z;
+    this.treeCenter = [cx, cy];
+    const d2 = ([x, y]) => (x - cx) ** 2 + (y - cy) ** 2;
+    const near = this.treeList.filter(tr => d2(tr) < NEAR_TREES ** 2).sort((a, b) => d2(a) - d2(b)).slice(0, MAX_NEAR);
+    const nearSet = new Set(near);
+    const stages = [...new Set(near.map(tr => tr[2]).filter(Boolean))];
+    const models = Object.fromEntries(await Promise.all(stages.map(async st => [st, await this.model('stage', st)])));
+    this.treeBusy = false;
+    if (this.treePending) { this.treePending = false; this.updateTrees(); return; }
+    if (gen !== this.tgen) return;
+    const g = this.group('trees');
+    this.simpleTrees(this.treeList.filter(tr => !nearSet.has(tr) || !models[tr[2]]), g);
+    const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), p = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
+    for (const st of stages) {
+      if (!models[st]) continue;
+      const mats = near.filter(tr => tr[2] === st).map(([x, y]) => {
+        const turn = ((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1) * Math.PI * 2;   // fast slumpvridning per träd
+        return new THREE.Matrix4().compose(p.set(x, this.heightAt(x, y), -y), q.setFromAxisAngle(up, turn), one);
+      });
+      this.instanced(models[st], mats, g);
+    }
+    this.showModelStatus();
+  }
+
+  buildBuildings(list) {                // moddarnas byggnader, lådor tills modellen har laddats eller om den saknas
+    const gen = ++this.bgen, g = this.group('buildings');
+    if (!list.length) return;
+    const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
+                                          new THREE.MeshLambertMaterial({color: 0x9c3b2e}), list.length);
+    const roofShape = new THREE.Shape([new THREE.Vector2(-0.5, 0), new THREE.Vector2(0.5, 0), new THREE.Vector2(0, 0.5)]);
+    const roofGeo = new THREE.ExtrudeGeometry(roofShape, {depth: 1, bevelEnabled: false}).translate(0, 0, -0.5);
+    const roofs = new THREE.InstancedMesh(roofGeo, new THREE.MeshLambertMaterial({color: 0x3b3b3b}), list.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    const place = b => new THREE.Matrix4().compose(new THREE.Vector3(b.x, this.heightAt(b.x, b.y), -b.y),
+      new THREE.Quaternion().setFromAxisAngle(up, b.rot * Math.PI / 180), new THREE.Vector3(1, 1, 1));
+    list.forEach((b, i) => {
+      const gy = this.heightAt(b.x, b.y), wall = Math.max(3, Math.min(8, Math.min(b.w, b.l) * 0.45));
+      q.setFromAxisAngle(up, b.rot * Math.PI / 180);
+      walls.setMatrixAt(i, m.compose(p.set(b.x, gy, -b.y), q, s.set(b.w, wall, b.l)));
+      roofs.setMatrixAt(i, m.compose(p.set(b.x, gy + wall, -b.y), q, s.set(b.w * 1.05, Math.min(b.w, 12) * 0.7, b.l * 1.04)));
+    });
+    walls.castShadow = roofs.castShadow = walls.receiveShadow = true;
+    g.add(walls, roofs);
+    const byFile = new Map();
+    list.forEach((b, i) => { if (b.file) { if (!byFile.has(b.file)) byFile.set(b.file, []); byFile.get(b.file).push(i); } });
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const [file, idx] of byFile) {
+      this.model('ref', file).then(parts => {
+        if (!parts || gen !== this.bgen) return;
+        this.instanced(parts, idx.map(i => place(list[i])), g);
+        idx.forEach(i => { walls.setMatrixAt(i, zero); roofs.setMatrixAt(i, zero); });
+        walls.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = true;
+        this.showModelStatus();
+      });
+    }
+  }
+
+  // --- Redigering: händelserna går vidare till byggeditorns 2D-karta (proxy3D i byggeditor.html) ---------
+  setupEditing() {
+    const dom = this.renderer.domElement, ray = new THREE.Raycaster();
+    const aim = (x, y) => {
+      const r = dom.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2((x - r.left) / r.width * 2 - 1, -(y - r.top) / r.height * 2 + 1), this.camera);
+      return ray;
+    };
+    // Klick på en byggnad, ett träd eller en maskin: punkten under modellen (inte marken bakom den), så att
+    // byggeditorn väljer och drar just den. Annars punkten där strålen når marken.
+    const objectAt = e => {
+      const groups = ['buildings', 'trees', 'vehicles'].map(n => this.groups[n]).filter(Boolean);
+      const hits = aim(e.clientX, e.clientY).intersectObjects(groups, true).filter(h => h.instanceId !== undefined);
+      if (!hits.length) return null;
+      const m = new THREE.Matrix4(), p = new THREE.Vector3();
+      hits[0].object.getMatrixAt(hits[0].instanceId, m);
+      p.setFromMatrixPosition(m);
+      return [p.x, -p.z];
+    };
+    const ground = e => this.groundHit(aim(e.clientX, e.clientY).ray);
+    const send = (type, e, onObjects) => {
+      const h = (onObjects && objectAt(e)) || ground(e);
+      if (h) this.api.proxy(type, h[0], h[1], e);
+      return h;
+    };
+    let down = null, lift = null;
+    dom.addEventListener('pointerdown', e => {                 // före OrbitControls (capture): redigering går först
+      if (!this.h) return;
+      if (e.button === 1) {                                    // scrollhjulet nedtryckt: höjd och sidled
+        e.preventDefault(); e.stopImmediatePropagation(); dom.setPointerCapture(e.pointerId);
+        lift = {x: e.clientX, y: e.clientY};
+        return;
+      }
+      if (e.button !== 0) { down = {x: e.clientX, y: e.clientY, button: e.button}; return; }
+      down = {x: e.clientX, y: e.clientY, button: 0, edit: false};
+      if (send('mousedown', e, true) && this.api.editing()) {  // ett handtag, en byggnad eller pensel: dra, vrid inte
+        down.edit = true; e.stopImmediatePropagation(); dom.setPointerCapture(e.pointerId);
+        return;
+      }
+      this.pivotToCenter();                                    // vrid runt punkten mitt i vyn
+    }, {capture: true});
+    dom.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });   // ingen autoscroll i Windows
+    dom.addEventListener('pointermove', e => {
+      if (lift) {
+        const dx = e.clientX - lift.x, dy = e.clientY - lift.y, k = this.camera.position.distanceTo(this.controls.target) * 0.0025 + 0.05;
+        lift = {x: e.clientX, y: e.clientY};
+        const right = new THREE.Vector3().setFromMatrixColumn(this.camera.matrix, 0).setY(0).normalize();
+        const d = right.multiplyScalar(-dx * k).add(new THREE.Vector3(0, -dy * k, 0));   // dra uppåt: högre
+        this.camera.position.add(d); this.controls.target.add(d);
+        return;
+      }
+      if (down && down.edit) send('mousemove', e, false);
+    });
+    dom.addEventListener('pointerup', e => {
+      if (lift) { lift = null; return; }
+      if (!down) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5;
+      if (down.button === 0) {
+        send('mouseup', e, false);
+        if (!moved || down.edit) send('click', e, !down.edit);
+      }
+      down = null;
+    });
+    dom.addEventListener('dblclick', e => send('dblclick', e, false));
+    dom.addEventListener('contextmenu', e => {                // högerklick: ta bort punkt (om musen inte flyttats)
+      e.preventDefault();
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) send('contextmenu', e, false);
+    });
+  }
+
+  pivotToCenter() {                     // vridpunkten till marken mitt i vyn, utan att kameran rör sig
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(0, 0), this.camera);
+    const h = this.groundHit(ray.ray);
+    if (!h) return;
+    const p = new THREE.Vector3(h[0], this.heightAt(h[0], h[1]), -h[1]);
+    if (p.distanceTo(this.camera.position) > 8) this.controls.target.copy(p);   // inte en punkt precis framför kameran
+  }
+
+  // --- Vykuben uppe till höger: visar riktningen, klick på en sida, kant eller ett hörn byter vy -------
+  setupCube() {
+    const size = 120, cv = document.createElement('canvas');
+    cv.className = 'v3cube'; cv.width = cv.height = size * 2; Object.assign(cv.style, {width: size + 'px', height: size + 'px'});
+    const home = document.createElement('button');
+    home.className = 'v3home'; home.textContent = '⌂'; home.title = 'Startvyn';
+    this.el.append(cv, home);
+    this.cubeRenderer = new THREE.WebGLRenderer({canvas: cv, alpha: true, antialias: true});
+    this.cubeScene = new THREE.Scene();
+    this.cubeCam = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
+    const label = (text, bg) => {
+      const c = document.createElement('canvas'); c.width = c.height = 128;
+      const g = c.getContext('2d');
+      g.fillStyle = bg; g.fillRect(0, 0, 128, 128); g.strokeStyle = '#7a8796'; g.lineWidth = 6; g.strokeRect(3, 3, 122, 122);
+      g.fillStyle = '#1f2a36'; g.font = `bold ${text.length > 2 ? 30 : 52}px system-ui, sans-serif`;
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 64, 66);
+      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+      return new THREE.MeshBasicMaterial({map: t});
+    };
+    // BoxGeometry-sidorna: +x (öster), -x (väster), +y (upp), -y (ned), +z (söder), -z (norr)
+    this.cube = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.4, 1.4),
+      [label('Ö', '#e8eef5'), label('V', '#e8eef5'), label('OVAN', '#d7e6f7'), label('UNDER', '#e8eef5'),
+       label('S', '#e8eef5'), label('N', '#e8eef5')]);
+    this.cubeScene.add(this.cube);
+    const axis = (dir, color, text) => {
+      const o = new THREE.Vector3(-0.85, -0.85, 0.85), to = o.clone().addScaledVector(dir, 1.25);
+      this.cubeScene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([o, to]), new THREE.LineBasicMaterial({color})));
+      const c = document.createElement('canvas'); c.width = c.height = 64;
+      const g = c.getContext('2d'); g.fillStyle = `#${color.toString(16).padStart(6, '0')}`; g.font = 'bold 44px system-ui';
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, 32, 34);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(c), depthTest: false}));
+      sp.position.copy(to).addScaledVector(dir, 0.18); sp.scale.setScalar(0.35); this.cubeScene.add(sp);
+    };
+    axis(new THREE.Vector3(1, 0, 0), 0xd23b3b, 'X'); axis(new THREE.Vector3(0, 1, 0), 0x2f9e44, 'Y'); axis(new THREE.Vector3(0, 0, 1), 0x2b6cd6, 'Z');
+    const ray = new THREE.Raycaster();
+    let drag = null;
+    cv.addEventListener('pointerdown', e => { drag = {x: e.clientX, y: e.clientY, moved: false}; cv.setPointerCapture(e.pointerId); e.stopPropagation(); });
+    cv.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+      drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.moved) this.orbitBy(-dx * 0.012, -dy * 0.012);
+    });
+    cv.addEventListener('pointerup', e => {
+      const was = drag; drag = null;
+      if (!was || was.moved) return;
+      const r = cv.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1), this.cubeCam);
+      const hit = ray.intersectObject(this.cube)[0];
+      if (!hit) return;
+      const p = hit.point, dir = new THREE.Vector3(...['x', 'y', 'z'].map(k => Math.abs(p[k]) > 0.45 ? Math.sign(p[k]) : 0));
+      this.viewFrom(dir);                                       // sida, kant eller hörn efter var man klickade
+    });
+    home.onclick = () => this.viewFrom(new THREE.Vector3(0, 0.62, 0.78), 650);
+  }
+
+  orbitBy(dTheta, dPhi) {               // vrid kameran runt vridpunkten (vinklar i radianer)
+    const t = this.controls.target, off = this.camera.position.clone().sub(t), sph = new THREE.Spherical().setFromVector3(off);
+    sph.theta += dTheta;
+    sph.phi = Math.max(0.001, Math.min(this.controls.maxPolarAngle, sph.phi + dPhi));
+    this.camera.position.copy(t).add(new THREE.Vector3().setFromSpherical(sph));
+    this.camera.lookAt(t);
+  }
+
+  viewFrom(dir, dist) {                 // mjukt till en vy från riktningen dir (från vridpunkten mot kameran)
+    if (dir.lengthSq() === 0) return;
+    if (dir.y < 0) dir.y = 0;            // aldrig under marken
+    dir.normalize();
+    if (Math.abs(dir.y) > 0.999) dir.set(0, 1, 0.002).normalize();   // rakt uppifrån, med norr uppåt
+    this.pivotToCenter();
+    const t = this.controls.target, from = this.camera.position.clone().sub(t);
+    const d = dist || from.length(), to = dir.clone().multiplyScalar(d), start = performance.now();
+    const q0 = new THREE.Quaternion(), q = new THREE.Quaternion().setFromUnitVectors(from.clone().normalize(), dir);
+    const step = now => {
+      const k = Math.min(1, (now - start) / 350), e = k * k * (3 - 2 * k);
+      const v = from.clone().normalize().applyQuaternion(q0.clone().slerp(q, e)).multiplyScalar(from.length() + (to.length() - from.length()) * e);
+      this.camera.position.copy(t).add(v); this.camera.lookAt(t);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+
+  renderCube() {
+    if (!this.cubeRenderer) return;
+    const off = this.camera.position.clone().sub(this.controls.target).normalize().multiplyScalar(4.4);
+    this.cubeCam.position.copy(off); this.cubeCam.up.copy(this.camera.up); this.cubeCam.lookAt(0, 0, 0);
+    this.cubeRenderer.render(this.cubeScene, this.cubeCam);
+  }
+
+  groundHit(r) {                        // första punkten där strålen når marken: [x österut, y norrut]
+    if (!this.h) return null;
+    const p = r.origin.clone(), d = r.direction;
+    let t = 0, prev = null;
+    for (let i = 0; i < 4000 && t < 12000; i++) {
+      p.copy(r.origin).addScaledVector(d, t);
+      const above = p.y - this.heightAt(p.x, -p.z);
+      if (above <= 0) {
+        if (prev === null) return [p.x, -p.z];
+        let a = prev, b = t;                                  // halvera fram till marken
+        for (let k = 0; k < 20; k++) {
+          const m = (a + b) / 2; p.copy(r.origin).addScaledVector(d, m);
+          if (p.y - this.heightAt(p.x, -p.z) > 0) a = m; else b = m;
+        }
+        p.copy(r.origin).addScaledVector(d, b);
+        return [p.x, -p.z];
+      }
+      prev = t; t += Math.max(0.25, above * 0.5);
+    }
+    return null;
+  }
+
+  refreshOverlay() {                    // det som ritas och väljs i byggeditorn, draperat på marken
+    if (!this.h || !this.api.overlay) return;
+    const o = this.api.overlay(), g = this.group('overlay');
+    const lift = 0.35, drape = (pts, closed) => {
+      const out = [];
+      const all = closed && pts.length > 2 ? [...pts, pts[0]] : pts;
+      for (let i = 0; i < all.length; i++) {
+        const [x0, y0] = all[i];
+        out.push(new THREE.Vector3(x0, this.heightAt(x0, y0) + lift, -y0));
+        if (i < all.length - 1) {                            // följ marken mellan punkterna
+          const [x1, y1] = all[i + 1], n = Math.min(200, Math.floor(Math.hypot(x1 - x0, y1 - y0) / 3));
+          for (let k = 1; k < n; k++) {
+            const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n;
+            out.push(new THREE.Vector3(x, this.heightAt(x, y) + lift, -y));
+          }
+        }
+      }
+      return out;
+    };
+    for (const l of o.lines) {
+      if (!l.pts || l.pts.length < 2) continue;
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(drape(l.pts, l.closed)),
+                                  new THREE.LineBasicMaterial({color: l.color, depthTest: false, transparent: true}));
+      line.renderOrder = 999; g.add(line);
+    }
+    const byColor = new Map();
+    for (const pt of o.points) { if (!byColor.has(pt.color)) byColor.set(pt.color, []); byColor.get(pt.color).push(pt.p); }
+    for (const [color, pts] of byColor) {
+      const geo = new THREE.BufferGeometry().setFromPoints(pts.map(([x, y]) => new THREE.Vector3(x, this.heightAt(x, y) + lift, -y)));
+      const ps = new THREE.Points(geo, new THREE.PointsMaterial({color, size: 9, sizeAttenuation: false, depthTest: false, transparent: true}));
+      ps.renderOrder = 1000; g.add(ps);
+    }
+  }
+
+  showModelStatus() {
+    const f = this.modelInfo.fel.size;
+    this.status(`förhandsvisning ${this.meta ? this.meta.ms : '?'} ms · ${this.modelInfo.ok} modeller` + (f ? `, ${f} saknas` : ''));
+    this.info.title = [...this.modelInfo.fel].slice(0, 20).join('\n');
+  }
+
+  move(dt) {                           // gå med WASD, Q/E ned och upp
+    const k = this.keys;
+    if (!k.size) return;
+    const speed = (k.has('shift') ? 120 : 30) * dt, f = new THREE.Vector3();
+    this.camera.getWorldDirection(f); f.y = 0; f.normalize();
+    const r = new THREE.Vector3(-f.z, 0, f.x), d = new THREE.Vector3();
+    if (k.has('w')) d.add(f); if (k.has('s')) d.sub(f); if (k.has('d')) d.add(r); if (k.has('a')) d.sub(r);
+    d.multiplyScalar(speed);
+    if (k.has(' ')) d.y += speed; if (k.has('c')) d.y -= speed;
+    this.camera.position.add(d); this.controls.target.add(d);
+  }
+
+  loop() {
+    if (!this.visible) return;
+    requestAnimationFrame(() => this.loop());
+    const dt = Math.min(this.clock.getDelta(), 0.1);
+    this.move(dt);
+    this.controls.update();
+    const p = this.camera.position, ground = this.heightAt(p.x, -p.z) + 1.8;
+    if (p.y < ground) p.y = ground;     // aldrig under marken
+    const t = this.controls.target, sl = this.sunLight;
+    sl.target.position.copy(t); sl.position.copy(t).addScaledVector(this.sun, 800);    // skuggorna följer kameran
+    if (this.h && (!this.detailAt || Math.hypot(t.x - this.detailAt[0], -t.z - this.detailAt[1]) > DETAIL / 4)) this.updateDetail();
+    if (this.h && this.detailAt && (!this.grassAt || Math.hypot(t.x - this.grassAt[0], -t.z - this.grassAt[1]) > GRASS_R / 3)) this.updateGrass();
+    if (this.h && (!this.treeCenter || Math.hypot(t.x - this.treeCenter[0], -t.z - this.treeCenter[1]) > MOVE_UPDATE)) this.updateTrees();
+    this.renderer.render(this.scene, this.camera);
+    this.renderCube();
+  }
+}

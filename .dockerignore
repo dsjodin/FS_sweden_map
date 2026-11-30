@@ -1,0 +1,10 @@
+.git
+.venv
+data
+build
+editor/node_modules
+tools/editor_dist
+tests
+third_party/fs25_empty_map/out
+**/__pycache__
+.env

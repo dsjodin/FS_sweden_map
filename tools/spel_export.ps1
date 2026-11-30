@@ -1,0 +1,98 @@
+﻿# Exporterar spelets marktexturer till en zip-fil för byggeditorns 3D-vy (speltexturer.py på servern).
+#
+# Tar med färg- och normaltexturerna för marklagren som kartorna använder (gräs, skog, gårdsplan,
+# åker, grus, asfalt), vattnets normaltextur och trädmodellerna för arterna i kartorna (i3d, shapes
+# och texturer under data\maps\trees). Filerna stannar på dina egna datorer: de laddas inte upp
+# någonstans och kommer inte med i modden. Med -UtanTrad hoppas träden över.
+#
+# Moddarnas modeller lånar ofta texturer ur spelet. scripts/modeller.py listar dem som saknas, och
+# med -Server hämtar skriptet listan direkt från byggeditorn (som måste vara igång), eller med
+# -Lista från en kopierad fil (build/modeller/saknas.txt). Filerna tas med under samma sökvägar.
+#   powershell -ExecutionPolicy Bypass -File spel_export.ps1 -Server ClaudeVM:8080
+#
+# Kör i PowerShell på Windows-datorn:
+#   powershell -ExecutionPolicy Bypass -File spel_export.ps1
+#   powershell -ExecutionPolicy Bypass -File spel_export.ps1 -Spel "D:\SteamLibrary\steamapps\common\Farming Simulator 25"
+#
+# Kopiera sedan zip-filen till servern och packa upp den:
+#   scp "$env:USERPROFILE\Downloads\FS25_speltexturer.zip" root@ClaudeVM:~/FS_sweden_map/data/
+#   python scripts/speltexturer.py data/FS25_speltexturer.zip
+param(
+    [string]$Spel = "D:\SteamLibrary\steamapps\common\Farming Simulator 25",
+    [string]$Ut = "$env:USERPROFILE\Downloads\FS25_speltexturer.zip",
+    [switch]$UtanTrad,
+    [string]$Server = "",
+    [string]$Lista = ""
+)
+$ErrorActionPreference = "Stop"
+$terrang = Join-Path $Spel "data\maps\mapUS\textures\terrain"
+if (-not (Test-Path $terrang)) { throw "Hittar inte $terrang. Ange spelets mapp med -Spel." }
+$lager = @("grass01", "forestLeaves01", "gravelSmall01", "mudDark01", "gravel01", "asphalt01")
+$tmp = Join-Path $env:TEMP "FS25_speltexturer"
+if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+# Texturfilerna heter som marklagret, utom gravel01 som använder asphaltGravel01 (base_terrain_layers.json).
+$filnamn = @{ "gravel01" = "asphaltGravel01" }
+$antal = 0
+foreach ($l in $lager) {
+    $stam = if ($filnamn.ContainsKey($l)) { $filnamn[$l] } else { $l }
+    foreach ($typ in @("diffuse", "normal")) {
+        $f = Get-ChildItem $terrang -File -Filter "$($stam)_$typ.*" | Select-Object -First 1
+        # sparas under lagrets namn, som byggeditorns 3D-vy letar efter
+        if ($f) { Copy-Item $f.FullName (Join-Path $tmp "$($l)_$typ$($f.Extension)"); $antal++ }
+        else { Write-Warning "Saknas: $($stam)_$typ" }
+    }
+}
+# Trädmodellerna, med samma sökvägar som i spelet (data\maps\trees\<art>\...), för byggeditorns 3D-vy
+if (-not $UtanTrad) {
+    $arter = @("pinusSylvestris", "lodgepolePine", "betulaErmanii", "aspen", "oak", "tiliaAmurensis", "americanElm")
+    $trad = Join-Path $Spel "data\maps\trees"
+    $mappar = @($arter | ForEach-Object { Join-Path $trad $_ }) + @(Get-ChildItem $trad -Directory |
+        Where-Object { $_.Name -match '^(shared|textures)$' } | ForEach-Object { $_.FullName })
+    foreach ($m in $mappar) {
+        if (-not (Test-Path $m)) { Write-Warning "Saknas: $m"; continue }
+        foreach ($f in Get-ChildItem $m -Recurse -File -Include *.i3d, *.shapes, *.dds, *.png) {
+            $rel = $f.FullName.Substring($Spel.Length).TrimStart('\')
+            $mal = Join-Path $tmp $rel
+            New-Item -ItemType Directory -Force -Path (Split-Path $mal) | Out-Null
+            Copy-Item $f.FullName $mal
+            $antal++
+        }
+    }
+}
+# Spelets filer som moddarnas modeller behöver (scripts/modeller.py, build/modeller/saknas.txt)
+$behov = @()
+if ($Server) {
+    $url = "http://$Server/api/saknas"
+    try { $behov = (Invoke-WebRequest -UseBasicParsing $url).Content -split "`n" }
+    catch { throw "Kunde inte hämta $url. Är byggeditorn igång? ($($_.Exception.Message))" }
+} elseif ($Lista) {
+    $behov = Get-Content $Lista
+}
+# Materialmallarna (byggnadernas färger, scripts/modeller.py) tas alltid med
+$behov = @($behov) + @('$data/shared/detailLibrary/materialTemplates.xml', '$data/shared/brandMaterialTemplates.xml')
+$hittade = 0
+$saknas = 0
+foreach ($rad in $behov) {
+    $rad = $rad.Trim()
+    if (-not $rad.StartsWith('$data')) { continue }
+    $rel = $rad.Substring(1) -replace '/', '\'                     # $data/maps/... -> data\maps\...
+    if ($rel -match '\.\.') { continue }
+    $kandidater = @($rel, ($rel -replace '\.(png|tga|jpg)$', '.dds'))
+    $fil = $kandidater | ForEach-Object { Join-Path $Spel $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $fil) { $saknas++; continue }
+    $mal = Join-Path $tmp $fil.Substring($Spel.Length).TrimStart('\')
+    New-Item -ItemType Directory -Force -Path (Split-Path $mal) | Out-Null
+    Copy-Item $fil $mal
+    $hittade++
+    $antal++
+}
+if ($behov.Count) { Write-Host "Spelets filer för modellerna: $hittade kopierade, $saknas finns inte i spelet." }
+$vatten = Get-ChildItem (Join-Path $Spel "data\maps\textures\shared") -File -Filter "water_normal.*" -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($vatten) { Copy-Item $vatten.FullName (Join-Path $tmp $vatten.Name); $antal++ }
+if (Test-Path $Ut) { Remove-Item $Ut -Force }
+Compress-Archive -Path (Join-Path $tmp "*") -DestinationPath $Ut
+Remove-Item $tmp -Recurse -Force
+$mb = [math]::Round((Get-Item $Ut).Length / 1MB, 1)
+Write-Host "Skrev $Ut ($antal filer, $mb MB)."
+Write-Host "Kopiera den till servern: scp `"$Ut`" root@ClaudeVM:~/FS_sweden_map/data/"
