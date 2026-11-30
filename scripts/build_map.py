@@ -539,10 +539,10 @@ def build(project, args):
         mill = None
     elif isinstance(chosen["mottagning"], dict):            # Start-läget: egen plats
         m = chosen["mottagning"]
-        mill = obj.Site("spannmålsmottagning", world.e0 + float(m["x"]), world.n0 + float(m["y"]), obj.MILL_SIZE,
-                        rot=float(m.get("vridning") or 0))
+        mill = obj.Site("spannmålsmottagning", world.e0 + float(m["x"]), world.n0 + float(m["y"]),
+                        chosen["mottagning_bredd"], chosen["mottagning_langd"], float(m.get("vridning") or 0))
     else:
-        mill = obj.mill_site(roads, farm, mill_blocked, inner)
+        mill = obj.mill_site(roads, farm, mill_blocked, inner, chosen["mottagning_bredd"], chosen["mottagning_langd"])
     save_sites_for_editor(project.build / "platser.json", farm, mill, chosen["mottagning"], world)
     sites = [farm] + ([mill] if mill else [])
     edited = load_editor_buildings(project, world)          # byggeditor.py: [(Site, placeable)]
@@ -956,8 +956,11 @@ def load_start(project, world):
             "langd": float(data.get("langd") or obj.FARM_SIZE), "vridning": float(data.get("vridning") or 0),
             "byggnader": data.get("byggnader", True), "plana": data.get("plana", True),
             "falt": [Point(world.e0 + x, world.n0 + y) for x, y in data.get("falt", [])],
-            # spannmålsmottagningen: None = bygget väljer, False = ingen, {"x", "y", "vridning"} = egen plats
-            "mottagning": data.get("mottagning")}
+            # spannmålsmottagningen: None = bygget väljer, False = ingen, {"x", "y", "vridning"} = egen plats,
+            # och ytans bredd och längd (gäller både byggets och egen plats)
+            "mottagning": data.get("mottagning"),
+            "mottagning_bredd": max(20.0, float(data.get("mottagning_bredd") or obj.MILL_SIZE)),
+            "mottagning_langd": max(20.0, float(data.get("mottagning_langd") or obj.MILL_SIZE))}
 
 
 def save_fields_for_editor(path, fields, world, n_start, land=None):

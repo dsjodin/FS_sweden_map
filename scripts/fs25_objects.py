@@ -113,7 +113,7 @@ FARM = [
 ]
 FARM_SIZE = 100         # m, planad yta för startgården
 GRAIN_MILL = "$data/placeables/mapEU/sellingPoints/grainMill/grainMill.xml"
-MILL_SIZE = 110         # m, planad yta för spannmålsmottagningen
+MILL_SIZE = 110         # m, planad yta för spannmålsmottagningen om inget annat valts (byggeditorns Start-läge)
 FLATTEN_BLEND = 20      # m övergång mellan planad yta och terräng
 
 
@@ -164,17 +164,18 @@ def farm_site(start_pt, farmyards, blocked, inner):
     return find_site("gård", cands, FARM_SIZE, blocked, inner, lambda e, n: Point(e, n).distance(start_pt))
 
 
-def mill_site(roads, farm, blocked, inner):
-    """Spannmålsmottagningen: ledig yta intill en länsväg, helst cirka 2 km från gården.
+def mill_site(roads, farm, blocked, inner, width=MILL_SIZE, length=MILL_SIZE):
+    """Spannmålsmottagningen: ledig yta (width × length m) intill en länsväg, helst cirka 2 km från gården.
     Finns ingen plats längs länsvägarna provas småvägarna."""
     for classes in (("länsväg",), ("länsväg", "småväg")):
-        site = _mill_site(roads, farm, blocked, inner, classes)
+        site = _mill_site(roads, farm, blocked, inner, classes, max(width, length))
         if site is not None:
+            site.width, site.length = width, length
             return site
     return None
 
 
-def _mill_site(roads, farm, blocked, inner, classes):
+def _mill_site(roads, farm, blocked, inner, classes, size=MILL_SIZE):
     cands = []
     for cls, line in roads:
         if cls not in classes or not line.intersects(inner):
@@ -185,9 +186,9 @@ def _mill_site(roads, farm, blocked, inner, classes):
             dx, dy = q.x - p.x, q.y - p.y
             ln = math.hypot(dx, dy) or 1
             for side in (-1, 1):
-                off = MILL_SIZE / 2 + 12
+                off = size / 2 + 12
                 cands.append((p.x - dy / ln * off * side, p.y + dx / ln * off * side))
-    return find_site("spannmålsmottagning", cands, MILL_SIZE, blocked, inner,
+    return find_site("spannmålsmottagning", cands, size, blocked, inner,
                      lambda e, n: abs(Point(e, n).distance(Point(farm.e, farm.n)) - 2000))
 
 

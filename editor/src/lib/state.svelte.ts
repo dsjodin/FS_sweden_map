@@ -98,7 +98,9 @@ class Editor {
     this.start = { gard: s0.gard || null, falt: s0.falt || [], bredd: s0.bredd || d.farmSize || 100,
                    langd: s0.langd || d.farmSize || 100, vridning: s0.vridning || 0,
                    byggnader: s0.byggnader !== false, plana: s0.plana !== false,
-                   ...(s0.mottagning !== undefined && s0.mottagning !== null ? { mottagning: s0.mottagning } : {}) };
+                   ...(s0.mottagning !== undefined && s0.mottagning !== null ? { mottagning: s0.mottagning } : {}),
+                   ...(s0.mottagning_bredd ? { mottagning_bredd: s0.mottagning_bredd } : {}),
+                   ...(s0.mottagning_langd ? { mottagning_langd: s0.mottagning_langd } : {}) };
     if (!this.opts.treeType && d.treeTypes.length) this.opts.treeType = d.treeTypes[0].stage;
     if (!d.profiles[this.opts.roadProfile]) this.opts.roadProfile = Object.keys(d.profiles)[0] || 'grusväg';
     this.lastSnap = this.snapshot();
