@@ -1,7 +1,7 @@
 ﻿# Exporterar spelets byggnader (placeables) till en zip-fil för mod_katalog.py på servern.
 #
-# Tar bara med byggnadernas XML-filer (namn, kategori, pris, mått), butiksbilderna (store*.dds och
-# store*.png) och mapEU:s butikslista (storeItems.xml), inga modeller eller texturer. Då kan spelets
+# Tar bara med byggnadernas XML-filer (namn, kategori, pris, mått), butiksbilderna (store*.dds, store*.png
+# och bilden som byggnadens <image> pekar på) och mapEU:s butikslista (storeItems.xml), inga modeller eller texturer. Då kan spelets
 # försäljningsställen, produktioner och silor väljas i byggeditorn. Filerna stannar på dina egna datorer.
 #
 # Kör i PowerShell på Windows-datorn:
@@ -26,6 +26,27 @@ if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
 $filter = @("*.xml")
 if (-not $UtanBilder) { $filter += "store*.dds", "store*.png" }
 $filer = @(Get-ChildItem $byggnader -Recurse -File -Include $filter)
+# Butiksbilden som byggnadens <image> pekar på, även när den inte heter store* eller ligger i en annan mapp.
+# Spelet har bilderna som .dds även när XML-filen skriver .png.
+if (-not $UtanBilder) {
+    $har = @{}
+    foreach ($f in $filer) { $har[$f.FullName.ToLower()] = $true }
+    foreach ($f in @($filer | Where-Object { $_.Extension -eq ".xml" })) {
+        $m = [regex]::Match((Get-Content $f.FullName -Raw), "<image>\s*([^<]+?)\s*</image>")
+        if (-not $m.Success) { continue }
+        $ref = $m.Groups[1].Value -replace "/", "\"
+        if ($ref -like '$data\*') { $bild = Join-Path $Spel ("data\" + $ref.Substring(6)) }
+        elseif ($ref -like '$*') { continue }
+        else { $bild = Join-Path $f.DirectoryName $ref }
+        foreach ($kand in @([IO.Path]::ChangeExtension($bild, ".dds"), $bild)) {
+            if ((Test-Path $kand) -and -not $har.ContainsKey($kand.ToLower())) {
+                $filer += Get-Item $kand
+                $har[$kand.ToLower()] = $true
+                break
+            }
+        }
+    }
+}
 if (Test-Path $butik) { $filer += Get-Item $butik }
 else { Write-Warning "Hittar inte $butik. Byggnaderna under placeables\map...\ kommer inte med i katalogen." }
 foreach ($f in $filer) {
