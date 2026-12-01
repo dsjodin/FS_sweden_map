@@ -57,6 +57,15 @@ class ModelError(Exception):
     pass
 
 
+class MissingGameFile(ModelError):
+    """En av spelets filer ($data/...) saknas i data/spel. Den förs upp i saknas.txt, så att
+    spel_export.ps1 -Server hämtar den (och för en byggnad hela dess mapp)."""
+
+    def __init__(self, ref):
+        super().__init__(f"spelets fil {ref} saknas i data/spel (kör tools/spel_export.ps1 -Server)")
+        self.ref = ref
+
+
 # --- Filer ur moddar och spelet -------------------------------------------------------------------
 class Source:
     """Läser filer relativt en modell, ur en moddzip eller spelets exporterade filer."""
@@ -92,7 +101,7 @@ class Source:
             for p in alt:
                 if p.exists():
                     return p.read_bytes()
-            raise ModelError(f"spelets fil {ref} saknas i data/spel (kör tools/spel_export.ps1)")
+            raise MissingGameFile(ref)
         p = Path(ref)
         if not p.exists():
             raise ModelError(f"{ref} saknas")
@@ -764,7 +773,9 @@ def ensure(ref):
             if key in idx and dst.exists():
                 return idx[key]
             if key in _failed and time.time() - _failed[key][0] < RETRY:
-                return _failed[key][1]
+                gone = _failed[key][1].get("saknad")
+                if not (gone and _present(gone)):         # försök igen direkt när den saknade filen har kommit
+                    return _failed[key][1]
         return _convert_and_store(ref, key, dst)
 
 
@@ -772,6 +783,11 @@ def _convert_and_store(ref, key, dst):
     try:
         with _work:
             rep = convert(ref, dst)
+    except MissingGameFile as e:                 # förs upp i saknas.txt, så att spel_export.ps1 -Server hämtar den
+        rep = {"ok": False, "fel": str(e), "saknad": e.ref}
+        with _lock:
+            need = needed() | {e.ref}
+            (OUT / NEED).write_text("".join(f"{n}\n" for n in sorted(need)), encoding="utf-8")
     except ModelError as e:
         rep = {"ok": False, "fel": str(e)}
     except Exception as e:                       # okänt i3d-innehåll: rapportera, krascha inte servern
@@ -791,15 +807,17 @@ def _convert_and_store(ref, key, dst):
     return rep
 
 
-def needed():
-    """Spelets filer som modellerna saknar (build/modeller/saknas.txt), utan dem som har kommit till
-    data/spel sedan dess."""
+def _present(n):
+    """Finns spelets fil n ($data/...) i data/spel? Spelet har .dds där i3d-filen skriver .png: en räcker."""
+    return any((GAME / v[1:]).exists() for v in (n, re.sub(r"\.(png|tga|jpg)$", ".dds", n, flags=re.I)))
+
+
+def needed(extra=()):
+    """Spelets filer som modellerna saknar (build/modeller/saknas.txt) och de av extra (till exempel
+    kartans egna byggnader) som inte finns, utan dem som har kommit till data/spel sedan dess."""
     path = OUT / NEED
     lines = path.read_text(encoding="utf-8").split() if path.exists() else []
-
-    def present(n):                              # spelet har .dds där i3d-filen skriver .png: en räcker
-        return any((GAME / v[1:]).exists() for v in (n, re.sub(r"\.(png|tga|jpg)$", ".dds", n, flags=re.I)))
-    return {n for n in lines if n.startswith("$data") and not present(n)}
+    return {n for n in [*lines, *extra] if n.startswith("$data") and not _present(n)}
 
 
 def main():

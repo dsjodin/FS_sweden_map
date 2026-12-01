@@ -406,7 +406,8 @@ def main():
                 if f.suffix == ".glb" and f.exists():
                     return self.send(200, f.read_bytes(), "model/gltf-binary", "public, max-age=31536000, immutable")
             if path == "/api/saknas":                    # spelets filer som modellerna saknar (spel_export.ps1 -Server)
-                return self.send(200, "".join(f"{n}\n" for n in sorted(modeller.needed())).encode(),
+                own = [obj.GRAIN_MILL] + [("$" + b["file"]) if b["file"].startswith("data/") else b["file"] for b in obj.FARM]
+                return self.send(200, "".join(f"{n}\n" for n in sorted(modeller.needed(own))).encode(),   # + kartans byggnader
                                  "text/plain; charset=utf-8")
             if path == "/api/texturer":
                 return self.send(200, json.dumps(textures()).encode())
