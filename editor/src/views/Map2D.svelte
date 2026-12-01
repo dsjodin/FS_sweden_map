@@ -183,6 +183,43 @@
     });
   });
 
+  // --- Höjdpenselns drag: bruna höjer, blå sänker, så breda som de verkar ------------------------------
+  $effect(() => {
+    if (!ready) return;
+    const g = group('hojd'), canvas = rend('hojd'); g.clearLayers();
+    if (!ui.layers.areas) return;
+    const sel = editor.sel, mala = editor.mode === 'mala';
+    void ui.zoom;
+    for (const d of editor.drawings) {
+      if ((d.kind !== 'höjddrag' && d.kind !== 'höjdklon') || !d.points?.length) continue;
+      const isSel = sel?.kind === 'drawing' && sel.d === d;
+      const c = d.kind === 'höjdklon' ? '#7e57c2' : (d.meter || 0) > 0 ? '#8d6e63' : '#3b6fd9';
+      if (isSel && d.kind === 'höjdklon' && d.kalla)        // varifrån klonen tar höjden
+        L.polyline(d.points.map(q => ll([q[0] + d.kalla![0], q[1] + d.kalla![1]])), { renderer: canvas, interactive: false, color: '#7e57c2',
+          weight: d.points.length > 1 ? 2 : 0, dashArray: '6 5' }).addTo(g);
+      const o = { renderer: canvas, interactive: false, color: isSel ? SEL : c, opacity: mala ? 0.45 : 0.2 };
+      if (d.points.length === 1) L.circle(ll(d.points[0]), { ...o, radius: (d.bredd || 2) / 2, weight: isSel ? 3 : 1, fillColor: c, fillOpacity: mala ? 0.35 : 0.15 }).addTo(g);
+      else L.polyline(d.points.map(ll), { ...o, weight: px(d.bredd || 2), lineCap: 'round', lineJoin: 'round' }).addTo(g);
+    }
+  });
+
+  // --- Klonpenseln: källpunkten (kryss) och var källan ligger för muspekaren (ring) -------------------------
+  $effect(() => {
+    if (!ready) return;
+    const g = group('klon'), canvas = rend('klon'); g.clearLayers();
+    if (editor.tool !== 'hojdklon') return;
+    const cb = editor.opts.cloneBrush, c = editor.cursor, r = cb.bredd / 2;
+    void ui.zoom;
+    if (cb.source) {
+      const [x, y] = cb.source, k = Math.max(r, 4);
+      for (const [a, b] of [[[x - k, y], [x + k, y]], [[x, y - k], [x, y + k]]] as [Pt, Pt][])
+        L.polyline([ll(a), ll(b)], { renderer: canvas, interactive: false, color: '#7e57c2', weight: 2 }).addTo(g);
+    }
+    const at: Pt | null = cb.offset && c ? [c[0] + cb.offset[0], c[1] + cb.offset[1]] : !cb.offset ? cb.source : null;
+    if (at) L.circle(ll(at), { renderer: canvas, interactive: false, radius: r, color: '#7e57c2', weight: 2, dashArray: '4 4', fill: false }).addTo(g);
+    if (c) L.circle(ll(c), { renderer: canvas, interactive: false, radius: r, color: '#7e57c2', weight: 1.5, fill: false }).addTo(g);
+  });
+
   // --- Fält och markytor från bygget (kan tas över i Mark-läget) ----------------------------------
   $effect(() => {
     if (!ready) return;
@@ -383,6 +420,10 @@
       const col = st.erase ? '#e53935' : editor.tool === 'lasso' ? SEL : AREA[editor.opts.areaType];
       if (editor.tool === 'pensel') L.polyline(st.pts.map(ll), { renderer: canvas, color: col, weight: 2 * editor.opts.brushRadius * ppm(), opacity: 0.45,
         lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(g);
+      else if (editor.tool === 'hojdpensel') L.polyline(st.pts.map(ll), { renderer: canvas, color: st.erase ? '#3b6fd9' : '#8d6e63',
+        weight: Math.max(2, editor.opts.heightBrush.bredd * ppm()), opacity: 0.5, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(g);
+      else if (editor.tool === 'hojdklon') L.polyline(st.pts.map(ll), { renderer: canvas, color: '#7e57c2',
+        weight: Math.max(2, editor.opts.cloneBrush.bredd * ppm()), opacity: 0.5, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(g);
       else L.polygon(st.pts.map(ll), { renderer: canvas, color: col, dashArray: '5 4', fillOpacity: 0.1, interactive: false }).addTo(g);
     }
     if (sel?.kind === 'drawing' && sel.d.points) {

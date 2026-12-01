@@ -102,3 +102,35 @@ export function setMillState(s: 'bygget' | 'ingen') {
   if (editor.sel?.kind === 'mill') editor.sel = null;
   editor.commit('start');
 }
+
+// --- Byggnaderna som bygget själv sätter ut, för 3D-vyn ------------------------------------------------
+/** En byggnad i 3D-vyn: läge, spelets vridning och mått (lådan som visas tills modellen har laddats). */
+export interface BuiltBuilding { x: number; y: number; rot: number; w: number; l: number; file: string }
+
+/** Spelets filer i placeables.xml kan stå utan $ (data/placeables/…); modellerna hämtas som $data/…. */
+const gameRef = (f: string) => (f.startsWith('data/') ? '$' + f : f);
+function catalogSize(file: string, w: number, l: number): { w: number; l: number } {
+  const f = gameRef(file).toLowerCase(), c = editor.data?.catalog.find(c => (c.path || '').toLowerCase() === f);
+  return c && !c.guess && c.width && c.length ? { w: c.width, l: c.length } : { w, l };
+}
+
+/** Spannmålsmottagningen och spelets gårdsbyggnader där bygget sätter dem (fs25_objects.write_placeables). */
+export function builtBuildings(): BuiltBuilding[] {
+  const d = editor.data, s = editor.start, out: BuiltBuilding[] = [];
+  if (!d) return out;
+  const m = shownMill();
+  if (m && d.millFile) {
+    const mm = millModel() || { w: 24, l: 16 };          // lådan tills modellen finns
+    out.push({ x: m.x, y: m.y, rot: wrap180(-90 + (m.vridning || 0)), w: mm.w, l: mm.l, file: gameRef(d.millFile) });
+  }
+  const farm = s.gard ? { x: s.gard[0], y: s.gard[1], vridning: s.vridning } : d.sites?.gard;
+  if (farm && s.byggnader !== false) {
+    const r = ((farm.vridning || 0) * Math.PI) / 180;
+    for (const b of d.farmBuildings || []) {              // som obj.Site.at(dx, dz)
+      const size = catalogSize(b.file, 12, 12);
+      out.push({ x: farm.x + b.dx * Math.cos(r) - b.dz * Math.sin(r), y: farm.y + b.dx * Math.sin(r) + b.dz * Math.cos(r),
+                 rot: wrap180(b.ry + (farm.vridning || 0)), w: size.w, l: size.l, file: gameRef(b.file) });
+    }
+  }
+  return out;
+}

@@ -19,6 +19,15 @@ Alla ytor kan också ha "terrang": {"form": "lyft" | "kulle" | "plan", "meter": 
 är högst mitt i ytan (åkerholmar), plan planar ytan till medelhöjden plus meter. Ändringen tonas in
 över kant meter innanför ytans gräns, så att marken utanför ligger kvar.
 
+Höjddrag från höjdpenseln ({"kind": "höjddrag", "points": [[x, y], ...], "bredd": m, "meter": m}) höjer
+(meter > 0) eller sänker (meter < 0) marken längs dragets väg: mest mitt på draget och mjukt ut till halva
+bredden. Dragen läggs på varandra i ritordning, efter höjdytorna (terrain).
+
+Kloner från klonpenseln ({"kind": "höjdklon", "points": [[x, y], ...], "bredd": m, "kalla": [dx, dy],
+"styrka": 0–1}) kopierar höjden från punkten (dx, dy) meter bort till varje punkt längs draget, med samma
+mjuka kant som höjddragen: ny = gammal × (1 − w × styrka) + källans höjd × w × styrka. De läggs på i
+ritordning tillsammans med höjddragen.
+
 Gräs- och tomtytor kan också ha "grashojd": klippt, kort, mellan, högt eller örter (högt gräs med
 hundkex, vallmo och tistel), se build_map.GRASS_KINDS.
 
@@ -73,6 +82,10 @@ CLEARS_ROADS = {"gräs", "åker", "skog", "sudda vägar"}     # ytor som tar bor
 NO_TREES = "inga träd"
 GRASS_ONLY = "gräshöjd"
 HEIGHT_ONLY = "höjd"
+HEIGHT_STROKE = "höjddrag"      # höjdpenseln: ett drag som höjer eller sänker marken längs vägen
+HEIGHT_CLONE = "höjdklon"       # klonpenseln: ett drag som kopierar höjden från en punkt bredvid
+STROKE_WIDTH = (2.0, 400.0)     # m, dragets bredd
+STROKE_METER = 30.0             # m, mest ett drag får höja eller sänka
 TERRAIN_FORMS = ("lyft", "kulle", "plan")
 GROUND_TYPES = set(AREA_LAYER)                               # ytor som ändrar marken
 MIN_FIELD_HA = 0.1
@@ -122,6 +135,53 @@ def feature_id(kind, geom):
     vid varje bygge, så att byggeditorn kan ta över just det objektet ("ersatter")."""
     key = "%s|%.0f|%.0f|%.0f|%.0f|%.0f" % (kind, *geom.bounds, geom.length)
     return hashlib.sha1(key.encode()).hexdigest()[:12]
+
+
+def merge_roads(roads, keep=()):
+    """Vägarna från datan som hela vägar: bitar av samma klass slås ihop där exakt två bitar möts, så att en väg
+    bara delas i korsningar (tre eller fler bitar, oavsett klass), där klassen byts och i datans kanter.
+    Topografi 10 och OSM delar annars vägarna också där vägens uppgifter ändras. Bitar vars feature_id finns i
+    keep (övertagna eller borttagna i byggeditorn, "ersatter") lämnas som de är, så att deras id inte ändras.
+    roads: [(klass, LineString)]. Ändpunkterna jämförs avrundade till 0,1 m."""
+    from shapely.ops import linemerge
+    keep = set(keep)
+    key = lambda c: (round(c[0], 1), round(c[1], 1))   # noqa: E731
+    ok = [ln.geom_type == "LineString" and not ln.is_empty and len(ln.coords) >= 2 for _c, ln in roads]
+    fixed = {i for i, (c, ln) in enumerate(roads) if ok[i] and feature_id(c, ln) in keep}
+    ends = {}                                     # avrundad ändpunkt -> bitarna som slutar där
+    for i, (_c, ln) in enumerate(roads):
+        if ok[i]:
+            for c in (ln.coords[0], ln.coords[-1]):
+                ends.setdefault(key(c), []).append(i)
+    parent = list(range(len(roads)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for idx in ends.values():
+        if len(idx) == 2 and idx[0] != idx[1]:
+            a, b = idx
+            if roads[a][0] == roads[b][0] and a not in fixed and b not in fixed:
+                parent[find(a)] = find(b)
+    groups = {}
+    for i in range(len(roads)):
+        groups.setdefault(find(i), []).append(i)
+    out = []
+    for g in sorted(groups.values(), key=min):    # i ursprunglig ordning
+        if len(g) == 1:
+            out.append(roads[g[0]])
+            continue
+        cls = roads[g[0]][0]
+        lines = []
+        for i in g:                               # ändpunkterna exakt lika, annars slår linemerge inte ihop dem
+            cs = list(roads[i][1].coords)
+            cs[0], cs[-1] = key(cs[0]), key(cs[-1])
+            lines.append(LineString(cs))
+        merged = linemerge(lines)
+        out += [(cls, ln) for ln in _parts(merged, "LineString")]
+    return out
 
 
 def _parts(geom, kind):
@@ -207,6 +267,11 @@ def parse(items, world):
             geom = Polygon(pts).buffer(0)
         elif d.get("kind") == "träd" and pts and d.get("type") and d.get("art"):
             geom = Point(pts[0])
+        elif d.get("kind") == HEIGHT_STROKE and pts and float(d.get("meter") or 0) and float(d.get("bredd") or 0) > 0:
+            geom = LineString(pts) if len(pts) >= 2 else Point(pts[0])   # ett klick utan dragning blir en rund kulle
+        elif (d.get("kind") == HEIGHT_CLONE and pts and float(d.get("bredd") or 0) > 0
+              and len(d.get("kalla") or []) == 2 and float(d.get("styrka", 1) or 0) > 0):
+            geom = LineString(pts) if len(pts) >= 2 else Point(pts[0])   # ett klick utan dragning klonar en rund fläck
         else:
             continue
         if not geom.is_empty:
@@ -399,6 +464,71 @@ def terrain(game, world, drawings):
         else:                                     # plan: medelhöjden inom ytan, plus meter
             level = float(win[inside].mean()) + meter
             win[inside] = (win * (1 - w) + level * w)[inside]
+    for d in drawings:                            # höjdpenselns drag och klonpenselns kloner, efter ytorna
+        if d["kind"] == HEIGHT_STROKE:
+            stroke(game, world, d["geom"], float(d.get("bredd") or 0), float(d.get("meter") or 0))
+        elif d["kind"] == HEIGHT_CLONE:
+            dx, dy = (float(v) for v in d["kalla"])
+            clone(game, world, d["geom"], float(d.get("bredd") or 0), dx, dy, float(d.get("styrka", 1) or 0))
+
+
+def _brush(game, world, geom, bredd):
+    """Penselns fönster i höjdkartan: (rader, kolumner, x, y, vikt), där vikten går som cosinus från 1 mitt på
+    geom (linje eller punkt) till 0 vid halva bredden. None om draget ligger utanför kartan."""
+    n = game.shape[0]
+    upp = world.size / (n - 1)
+    r = max(min(max(bredd, STROKE_WIDTH[0]), STROKE_WIDTH[1]) / 2, upp)
+    if geom.is_empty:
+        return None
+    minx, miny, maxx, maxy = geom.buffer(r).bounds
+    c0 = max(int((minx - world.e0 + world.half) / upp), 0)
+    c1 = min(int((maxx - world.e0 + world.half) / upp) + 2, n)
+    r0 = max(int((world.n0 + world.half - maxy) / upp), 0)
+    r1 = min(int((world.n0 + world.half - miny) / upp) + 2, n)
+    if c0 >= c1 or r0 >= r1:
+        return None
+    ys, xs = np.mgrid[r0:r1, c0:c1]
+    ex = world.e0 - world.half + xs * upp
+    ny = world.n0 + world.half - ys * upp
+    dist = shapely.distance(geom, shapely.points(ex, ny))
+    return slice(r0, r1), slice(c0, c1), ex, ny, 0.5 * (1 + np.cos(np.pi * np.clip(dist / r, 0, 1)))
+
+
+def stroke(game, world, geom, bredd, meter):
+    """Ett höjddrag: höjdkartan (spelets höjder, 2 m per pixel) höjs med meter (sänks om negativ) längs
+    geom (linje eller punkt), fullt mitt på draget och ned till noll vid halva bredden (cosinus)."""
+    meter = max(-STROKE_METER, min(STROKE_METER, meter))
+    b = _brush(game, world, geom, bredd) if meter else None
+    if b is None:
+        return
+    rows, cols, _ex, _ny, w = b
+    game[rows, cols] += meter * w
+
+
+def sample(game, world, e, n_):
+    """Höjden i punkterna (e, n_) (SWEREF), bilinjärt mellan höjdkartans punkter, kläms inom kartan."""
+    n = game.shape[0]
+    upp = world.size / (n - 1)
+    col = np.clip((e - world.e0 + world.half) / upp, 0, n - 1)
+    row = np.clip((world.n0 + world.half - n_) / upp, 0, n - 1)
+    c0, r0 = np.minimum(col.astype(int), n - 2), np.minimum(row.astype(int), n - 2)
+    fc, fr = col - c0, row - r0
+    return ((game[r0, c0] * (1 - fc) + game[r0, c0 + 1] * fc) * (1 - fr)
+            + (game[r0 + 1, c0] * (1 - fc) + game[r0 + 1, c0 + 1] * fc) * fr)
+
+
+def clone(game, world, geom, bredd, dx, dy, styrka=1.0):
+    """En klon: höjden från (dx, dy) meter bort kopieras till geom (linje eller punkt), fullt mitt på draget och
+    mjukt ut mot halva bredden, med styrka 0–1. Källans höjder läses innan något skrivs, så att en klon som
+    överlappar sin egen källa inte kopierar sig själv."""
+    styrka = max(0.0, min(1.0, styrka))
+    b = _brush(game, world, geom, bredd) if styrka else None
+    if b is None:
+        return
+    rows, cols, ex, ny, w = b
+    src = sample(game, world, ex + dx, ny + dy)
+    a = w * styrka
+    game[rows, cols] = game[rows, cols] * (1 - a) + src * a
 
 
 def roadbed(game, world, drawings):

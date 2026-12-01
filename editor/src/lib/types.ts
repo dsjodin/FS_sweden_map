@@ -24,10 +24,12 @@ export interface Terrang { form: TerrainForm; meter: number; kant: number }
 
 export interface Drawing {           // ritningar.json (scripts/drawings.py)
   kind: 'yta' | 'väg' | 'vatten' | 'träd' | 'trädrad' | 'plantering' | 'bort'
-    | 'delning';                     // bara medan en delningslinje ritas i Fält-läget (sparas i faltandringar.json)
+    | 'delning'                      // bara medan en delningslinje ritas i Fält-läget (sparas i faltandringar.json)
+    | 'höjddrag'                     // höjdpenseln: höjer (meter > 0) eller sänker marken längs draget, bredd m (drawings.stroke)
+    | 'höjdklon';                    // klonpenseln: kopierar höjden från kalla (dx, dy) m bort, med styrka 0–1 (drawings.clone)
   type?: string; points?: Pt[];
   width?: number; profil?: string; kurva?: number; vagren?: Vagren; dike?: Dike; vagbank?: Vagbank;
-  bredd?: number; djup?: number;
+  bredd?: number; djup?: number; meter?: number; kalla?: Pt; styrka?: number;
   art?: string; avstand?: number; sidor?: number; forskjutning?: number; jitter?: number;
   blandad?: boolean; seed?: number; kant?: number;
   ersatter?: string; vad?: string;
@@ -91,6 +93,8 @@ export interface Data {
   roadStyle: Record<string, [string, number]>;
   fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter; broar?: BridgeSettings[];
   fieldEdits?: Partial<FieldEdits>; sites?: Sites; millSize?: number; millFile?: string; fruits?: string[];
+  /** Spelets gårdshus, maskinhall och silo (fs25_objects.FARM): meter längs gårdens bredd (dx) och längd (dz), vridning. */
+  farmBuildings?: { file: string; dx: number; dz: number; ry: number }[];
   placements?: SavegamePlacement[]; placementsRemoved?: RemovedPlacement[]; land?: LandShapes;
   /** Sparfilernas versioner (byggeditor.file_version), som skickas med varje sparning. */
   versions?: Record<string, string>;

@@ -119,6 +119,16 @@ Standard är kort gräs på öppen mark och klippta tomter. Närmast vägen är 
 mot åkern högt med örter, och längs åkerkanterna likaså. Bredderna ställs in för hela kartan, och
 yttypen **gräshöjd** ändrar bara gräset på en plats (till exempel högt längs ett dike). 3D-vyn
 visar samma höjder.
+Med **höjdpenseln** (<kbd>H</kbd>) höjer du marken längs ett drag med musen, och med <kbd>Shift</kbd> sänker du den.
+Bredd (2–100 m) och höjd per drag (0,25–5 m) ställs in till höger. Marken ändras mest mitt på draget och mjukt ut
+mot kanterna, flera drag på samma ställe läggs på varandra, och ett klick utan att dra gör en rund kulle eller grop.
+Varje drag sparas i `ritningar.json` och går att välja, flytta, ändra (bredd och höjd, upp till ±30 m) och ta bort.
+Förhandsvisningen och 3D-vyn visar den nya höjden en stund efter draget.
+Med **klonpenseln** (<kbd>K</kbd>) kopierar du markhöjd från ett ställe till ett annat: <kbd>Alt</kbd>+klicka där
+höjden ska tas ifrån, och dra sedan där den ska hamna. Källan följer draget på samma avstånd (en streckad ring visar
+var), och avståndet gäller också nästa drag tills du väljer en ny källa. Målet får källans höjd i meter, fullt mitt
+på draget och mjukt ut mot kanterna, och med lägre styrka blandas källan med marken som finns. Klonerna sparas som
+höjddragen och går att välja, flytta (källan följer med), ändra och ta bort.
 Varje yta kan också få en egen **höjd** i terrängen: en **kulle** som är högst mitt i ytan
 (till exempel en åkerholme), **höj eller sänk** hela ytan, eller **plana** den till medelhöjden.
 Ändringen tonas in innanför ytans kant, så att marken runt omkring ligger kvar. Yttypen **höjd**
@@ -137,8 +147,11 @@ ytskikt, bredd, kurvor (raka till mjuka), vägren (grus eller gräs), diken (bre
 djup) och vägbank, där bygget jämnar ut terrängen längs vägen med en slänt ut mot
 den verkliga terrängen. Vägarnas ändar fäster mot andra vägar inom 3 m. Åar och
 bäckar får egen bredd och eget djup, sjöar och dammar eget djup. Vägarna och vattnet
-från datan visas efter första bygget (`build/<namn>/vagar.json` och `vatten.json`):
-klicka på en för att **ta över** den som en ritad kopia att ändra, eller ta bort den
+från datan visas efter första bygget (`build/<namn>/vagar.json` och `vatten.json`). Vägarna är hela mellan
+korsningarna: Topografi 10 och OSM delar en väg i många bitar, också där vägens uppgifter ändras, och bygget slår
+ihop bitar av samma klass där bara två bitar möts (`drawings.merge_roads`). Bitar du redan har tagit över eller tagit
+bort ligger kvar som de var. Därmed tar en övertagen väg hela sträckan mellan två korsningar, och den kan delas vid
+en punkt. Klicka på en väg eller ett vatten för att **ta över** den som en ritad kopia att ändra, eller ta bort den
 helt. Tar du bort kopian kommer originalet tillbaka. Läget **Träd**
 sätter ut träd av vald art och storlek. Ritningarna sparas i
 `maps/<namn>/ritningar.json` och läggs ovanpå datan av `build_map.py`
@@ -195,8 +208,10 @@ från kartdatan. Byggnader på en gårdsväg eller infart kan vara rätt, efters
 
 <kbd>Delete</kbd> tar bort det valda, men inte <kbd>Backspace</kbd>, som är för lätt att trycka på av misstag. Har en
 fil ändrats i en annan flik eller på en annan dator sedan sidan laddades, sparas inget mer härifrån och editorn
-ber dig ladda om, så att ingenting skrivs över. Mottagningen, fältändringarna, objekten från sparfilen och
-varningarna syns bara i 2D-kartan, inte i 3D-vyn.
+ber dig ladda om, så att ingenting skrivs över. Spannmålsmottagningen och spelets gårdshus, maskinhall och silo
+syns i 3D-vyn där bygget sätter dem, som spelets egna modeller när spelets filer är exporterade
+(`spel_export.ps1`) och annars som lådor. Fältändringarna, objekten från sparfilen och varningarna syns bara i
+2D-kartan.
 
 **Förhandsvisning och 3D.** Bakgrunden "Förhandsvisning" räknar servern
 om marklagren, fälten, vägbankarna och vattnet med dina ritningar en halv sekund efter varje ändring,

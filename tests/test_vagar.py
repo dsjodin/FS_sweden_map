@@ -1,0 +1,69 @@
+"""Vägarna från datan slås ihop till hela vägar mellan korsningarna (scripts/drawings.merge_roads), med påhittad
+data. Kör: python tests/test_vagar.py"""
+import sys
+from pathlib import Path
+
+from shapely.geometry import LineString
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import drawings as dr  # noqa: E402
+
+L = LineString
+
+
+def test_bitar_i_rad_blir_en_vag():
+    roads = [("småväg", L([(0, 0), (10, 0)])), ("småväg", L([(10, 0), (20, 5)])), ("småväg", L([(20, 5), (30, 5)]))]
+    out = dr.merge_roads(roads)
+    assert len(out) == 1 and out[0][0] == "småväg"
+    assert abs(out[0][1].length - sum(ln.length for _, ln in roads)) < 1e-6
+
+
+def test_bit_at_fel_hall_vands():
+    out = dr.merge_roads([("länsväg", L([(0, 0), (10, 0)])), ("länsväg", L([(20, 0), (10, 0)]))])
+    assert len(out) == 1
+    xs = sorted(c[0] for c in out[0][1].coords)
+    assert xs[0] == 0 and xs[-1] == 20
+
+
+def test_ändpunkter_som_nästan_möts():
+    out = dr.merge_roads([("småväg", L([(0, 0), (10.02, 0)])), ("småväg", L([(10.0, 0.01), (20, 0)]))])
+    assert len(out) == 1
+
+
+def test_t_korsning_delar_vagen():
+    roads = [("småväg", L([(0, 0), (10, 0)])), ("småväg", L([(10, 0), (20, 0)])), ("småväg", L([(10, 0), (10, 10)]))]
+    assert len(dr.merge_roads(roads)) == 3
+
+
+def test_klassbyte_slas_inte_ihop():
+    out = dr.merge_roads([("länsväg", L([(0, 0), (10, 0)])), ("grusväg/brukningsväg", L([(10, 0), (20, 0)]))])
+    assert sorted(c for c, _ in out) == ["grusväg/brukningsväg", "länsväg"]
+
+
+def test_overtagen_bit_behaller_sitt_id():
+    a, b, c = L([(0, 0), (10, 0)]), L([(10, 0), (20, 0)]), L([(20, 0), (30, 0)])
+    keep = dr.feature_id("småväg", b)
+    out = dr.merge_roads([("småväg", a), ("småväg", b), ("småväg", c)], {keep})
+    assert len(out) == 3
+    assert keep in {dr.feature_id(cls, ln) for cls, ln in out}
+
+
+def test_ring_blir_sluten():
+    roads = [("småväg", L([(0, 0), (10, 0)])), ("småväg", L([(10, 0), (10, 10)])), ("småväg", L([(10, 10), (0, 0)]))]
+    out = dr.merge_roads(roads)
+    assert len(out) == 1 and out[0][1].is_ring
+
+
+def test_ensam_bit_och_ordning():
+    roads = [("småväg", L([(100, 0), (110, 0)])), ("länsväg", L([(0, 0), (10, 0)])), ("länsväg", L([(10, 0), (20, 0)]))]
+    out = dr.merge_roads(roads)
+    assert [c for c, _ in out] == ["småväg", "länsväg"]
+    assert out[0][1].equals(roads[0][1])
+
+
+if __name__ == "__main__":
+    for name, f in list(globals().items()):
+        if name.startswith("test_"):
+            f()
+            print("ok", name)

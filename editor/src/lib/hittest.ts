@@ -88,6 +88,12 @@ export function hitTest(p: Pt, tol: number): Hit | null {
       return null;
     }
     case 'mala': {
+      for (let i = editor.drawings.length - 1; i >= 0; i--) {        // höjdpenselns drag och klonerna ligger överst
+        const d = editor.drawings[i];
+        if ((d.kind !== 'höjddrag' && d.kind !== 'höjdklon') || !d.points?.length) continue;
+        const dist = d.points.length === 1 ? Math.hypot(p[0] - d.points[0][0], p[1] - d.points[0][1]) : distToLine(p, d.points);
+        if (dist <= Math.max((d.bredd || 0) / 2, tol)) return { kind: 'drawing', d };
+      }
       for (let i = editor.drawings.length - 1; i >= 0; i--) {
         const d = editor.drawings[i];
         if (d.kind === 'yta' && d.points && insideArea(p, d.points, d.halen)) return { kind: 'drawing', d };
