@@ -456,8 +456,13 @@ def build(project, args):
     print("Fält och marklager ...")
     osm, sources = load_land(project, world)
     osm = osm[:2] + (water.snap_lines(game, world, osm[2]),) + osm[3:]   # vattendragen till dikets botten
-    drawn.save_for_editor(project.build, osm, world)        # vägar och vatten att ta över i byggeditorn
     drawings = drawn.load(project, world)                   # byggeditorns ritningar
+    # Vägarna hela mellan korsningarna. Bitar som byggeditorn tagit över eller tagit bort behåller sina id.
+    taken = {d["ersatter"] for d in drawings if d.get("ersatter")}
+    roads = drawn.merge_roads(osm[1], taken)
+    print(f"  Vägar: {len(osm[1])} bitar blev {len(roads)} vägar (delade i korsningar och där klassen byts)")
+    osm = (osm[0], roads) + osm[2:]
+    drawn.save_for_editor(project.build, osm, world)        # vägar och vatten att ta över i byggeditorn
     if drawings:
         print(f"  Ritningar från byggeditorn: {sum(d['kind'] == 'yta' for d in drawings)} ytor, "
               f"{sum(d['kind'] == 'väg' for d in drawings)} vägar, {sum(d['kind'] == 'vatten' for d in drawings)} vatten")

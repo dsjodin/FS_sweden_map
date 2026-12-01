@@ -137,6 +137,53 @@ def feature_id(kind, geom):
     return hashlib.sha1(key.encode()).hexdigest()[:12]
 
 
+def merge_roads(roads, keep=()):
+    """Vägarna från datan som hela vägar: bitar av samma klass slås ihop där exakt två bitar möts, så att en väg
+    bara delas i korsningar (tre eller fler bitar, oavsett klass), där klassen byts och i datans kanter.
+    Topografi 10 och OSM delar annars vägarna också där vägens uppgifter ändras. Bitar vars feature_id finns i
+    keep (övertagna eller borttagna i byggeditorn, "ersatter") lämnas som de är, så att deras id inte ändras.
+    roads: [(klass, LineString)]. Ändpunkterna jämförs avrundade till 0,1 m."""
+    from shapely.ops import linemerge
+    keep = set(keep)
+    key = lambda c: (round(c[0], 1), round(c[1], 1))   # noqa: E731
+    ok = [ln.geom_type == "LineString" and not ln.is_empty and len(ln.coords) >= 2 for _c, ln in roads]
+    fixed = {i for i, (c, ln) in enumerate(roads) if ok[i] and feature_id(c, ln) in keep}
+    ends = {}                                     # avrundad ändpunkt -> bitarna som slutar där
+    for i, (_c, ln) in enumerate(roads):
+        if ok[i]:
+            for c in (ln.coords[0], ln.coords[-1]):
+                ends.setdefault(key(c), []).append(i)
+    parent = list(range(len(roads)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for idx in ends.values():
+        if len(idx) == 2 and idx[0] != idx[1]:
+            a, b = idx
+            if roads[a][0] == roads[b][0] and a not in fixed and b not in fixed:
+                parent[find(a)] = find(b)
+    groups = {}
+    for i in range(len(roads)):
+        groups.setdefault(find(i), []).append(i)
+    out = []
+    for g in sorted(groups.values(), key=min):    # i ursprunglig ordning
+        if len(g) == 1:
+            out.append(roads[g[0]])
+            continue
+        cls = roads[g[0]][0]
+        lines = []
+        for i in g:                               # ändpunkterna exakt lika, annars slår linemerge inte ihop dem
+            cs = list(roads[i][1].coords)
+            cs[0], cs[-1] = key(cs[0]), key(cs[-1])
+            lines.append(LineString(cs))
+        merged = linemerge(lines)
+        out += [(cls, ln) for ln in _parts(merged, "LineString")]
+    return out
+
+
 def _parts(geom, kind):
     if geom.geom_type == kind:
         return [geom]

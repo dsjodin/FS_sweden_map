@@ -147,8 +147,11 @@ ytskikt, bredd, kurvor (raka till mjuka), vägren (grus eller gräs), diken (bre
 djup) och vägbank, där bygget jämnar ut terrängen längs vägen med en slänt ut mot
 den verkliga terrängen. Vägarnas ändar fäster mot andra vägar inom 3 m. Åar och
 bäckar får egen bredd och eget djup, sjöar och dammar eget djup. Vägarna och vattnet
-från datan visas efter första bygget (`build/<namn>/vagar.json` och `vatten.json`):
-klicka på en för att **ta över** den som en ritad kopia att ändra, eller ta bort den
+från datan visas efter första bygget (`build/<namn>/vagar.json` och `vatten.json`). Vägarna är hela mellan
+korsningarna: Topografi 10 och OSM delar en väg i många bitar, också där vägens uppgifter ändras, och bygget slår
+ihop bitar av samma klass där bara två bitar möts (`drawings.merge_roads`). Bitar du redan har tagit över eller tagit
+bort ligger kvar som de var. Därmed tar en övertagen väg hela sträckan mellan två korsningar, och den kan delas vid
+en punkt. Klicka på en väg eller ett vatten för att **ta över** den som en ritad kopia att ändra, eller ta bort den
 helt. Tar du bort kopian kommer originalet tillbaka. Läget **Träd**
 sätter ut träd av vald art och storlek. Ritningarna sparas i
 `maps/<namn>/ritningar.json` och läggs ovanpå datan av `build_map.py`
