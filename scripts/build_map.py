@@ -730,7 +730,8 @@ def build(project, args):
             f"{names.get(i, 'övrig mark')}{' (startgård)' if i <= n_start else ''}\n"
             for i in range(1, n_named + n_other + 1) if ha[i] > 0), encoding="utf-8")
     placements = load_placements(project) + [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]])
-                                             for site, pl in edited] + broar.placements(bro, world)
+                                             for site, pl in edited] + broar.placements(bro, world) \
+        + obj.mill_buildings(mill, chosen["mottagning_byggnader"], world)   # byggnader vid spannmålsmottagningen
     obj.write_placeables(maps_dir / "placeables.xml", farm, mill, world, placements, chosen["byggnader"])
     obj.write_fields_xml(maps_dir / "fields.xml", fields)
     obj.patch_map_xml(maps_dir / "map.xml")
@@ -965,7 +966,9 @@ def load_start(project, world):
             # och ytans bredd och längd (gäller både byggets och egen plats)
             "mottagning": data.get("mottagning"),
             "mottagning_bredd": max(20.0, float(data.get("mottagning_bredd") or obj.MILL_SIZE)),
-            "mottagning_langd": max(20.0, float(data.get("mottagning_langd") or obj.MILL_SIZE))}
+            "mottagning_langd": max(20.0, float(data.get("mottagning_langd") or obj.MILL_SIZE)),
+            # byggnader vid mottagningen, i dess ram (fs25_objects.mill_buildings)
+            "mottagning_byggnader": data.get("mottagning_byggnader") or []}
 
 
 def save_fields_for_editor(path, fields, world, n_start, land=None):

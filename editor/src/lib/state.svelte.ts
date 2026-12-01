@@ -21,6 +21,7 @@ export type Selection =
   | { kind: 'vehicle'; id: string }
   | { kind: 'farm' }
   | { kind: 'mill' }                                // spannmålsmottagningen (Start-läget)
+  | { kind: 'millbuilding'; i: number }             // en byggnad vid mottagningen
   | { kind: 'savegame'; p: SavegamePlacement }      // ett objekt från sparfilen (placeringar.json)
   | { kind: 'field'; f: Field; at: Pt }             // ett fält i Fält-läget, med punkten man klickade i
   | { kind: 'fieldedit'; what: 'dela' | 'sla_ihop'; i: number }   // en delning eller sammanslagning
@@ -103,7 +104,8 @@ class Editor {
                    byggnader: s0.byggnader !== false, plana: s0.plana !== false,
                    ...(s0.mottagning !== undefined && s0.mottagning !== null ? { mottagning: s0.mottagning } : {}),
                    ...(s0.mottagning_bredd ? { mottagning_bredd: s0.mottagning_bredd } : {}),
-                   ...(s0.mottagning_langd ? { mottagning_langd: s0.mottagning_langd } : {}) };
+                   ...(s0.mottagning_langd ? { mottagning_langd: s0.mottagning_langd } : {}),
+                   ...(Array.isArray(s0.mottagning_byggnader) && s0.mottagning_byggnader.length ? { mottagning_byggnader: s0.mottagning_byggnader } : {}) };
     if (!this.opts.treeType && d.treeTypes.length) this.opts.treeType = d.treeTypes[0].stage;
     if (!d.profiles[this.opts.roadProfile]) this.opts.roadProfile = Object.keys(d.profiles)[0] || 'grusväg';
     this.lastSnap = this.snapshot();

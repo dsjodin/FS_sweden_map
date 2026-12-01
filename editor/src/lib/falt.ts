@@ -3,7 +3,7 @@
 // sammanslagningar och grödor, med punkter inne i fälten så att valen håller när numren ändras.
 import { corners, farmCorners, inside, wrap180 } from './geo';
 import { editor } from './state.svelte';
-import type { Field, Pt, Site } from './types';
+import type { CatalogItem, Field, MillBuilding, Pt, Site } from './types';
 
 export const FRUIT_SV: Record<string, string> = {
   wheat: 'vete', barley: 'korn', oat: 'havre', canola: 'raps', grass: 'gräs', plowed: 'plöjt', 'plöjt': 'plöjt',
@@ -52,18 +52,6 @@ export function setMillDims(bredd: number, langd: number) {
   if (bredd === d && langd === d) { delete editor.start.mottagning_bredd; delete editor.start.mottagning_langd; }
   else { editor.start.mottagning_bredd = bredd; editor.start.mottagning_langd = langd; }
   editor.commit('start');
-}
-/** Spelets mottagning ur byggnadskatalogen (finns när spelets byggnader är exporterade): mått, eller null. */
-export function millModel(): { w: number; l: number } | null {
-  const f = (editor.data?.millFile || '').toLowerCase();
-  const c = f ? editor.data?.catalog.find(c => (c.path || '').toLowerCase() === f) : undefined;
-  return c && !c.guess && c.width && c.length ? { w: c.width, l: c.length } : null;
-}
-/** Modellens kontur mitt i ytan, vriden som i placeables.xml (−90° plus ytans vridning). Antar att modellens
- *  origo ligger mitt i den, vilket inte är kontrollerat. */
-export function millModelCorners(m: { x: number; y: number; vridning: number }): Pt[] | null {
-  const mm = millModel();
-  return mm ? corners({ x: m.x, y: m.y, w: mm.w, l: mm.l, rot: wrap180(-90 + (m.vridning || 0)) }) : null;
 }
 /** Var bygget satte den senast (build/<namn>/platser.json). */
 export const lastMill = (): Site | null => editor.data?.sites?.mottagning || null;
@@ -118,11 +106,7 @@ function catalogSize(file: string, w: number, l: number): { w: number; l: number
 export function builtBuildings(): BuiltBuilding[] {
   const d = editor.data, s = editor.start, out: BuiltBuilding[] = [];
   if (!d) return out;
-  const m = shownMill();
-  if (m && d.millFile) {
-    const mm = millModel() || { w: 24, l: 16 };          // lådan tills modellen finns
-    out.push({ x: m.x, y: m.y, rot: wrap180(-90 + (m.vridning || 0)), w: mm.w, l: mm.l, file: gameRef(d.millFile) });
-  }
+  for (const b of millBuildings()) out.push({ x: b.x, y: b.y, rot: b.rot, w: b.w, l: b.l, file: gameRef(b.file) });
   const farm = s.gard ? { x: s.gard[0], y: s.gard[1], vridning: s.vridning } : d.sites?.gard;
   if (farm && s.byggnader !== false) {
     const r = ((farm.vridning || 0) * Math.PI) / 180;
@@ -133,4 +117,61 @@ export function builtBuildings(): BuiltBuilding[] {
     }
   }
   return out;
+}
+
+// --- Byggnader vid spannmålsmottagningen ------------------------------------------------------------------
+// Spelets grainMill.xml är bara säljfunktionen: en osynlig lossningsyta, en markör och en AI-väg, ingen byggnad.
+// Byggnaderna väljs ur katalogen och står i mottagningens ram, så att de följer med när den flyttas eller vrids.
+const at = (m: { x: number; y: number; vridning: number }, dx: number, dy: number): Pt => {
+  const r = ((m.vridning || 0) * Math.PI) / 180;            // som obj.Site.at
+  return [m.x + dx * Math.cos(r) - dy * Math.sin(r), m.y + dx * Math.sin(r) + dy * Math.cos(r)];
+};
+const list = (): MillBuilding[] => editor.start.mottagning_byggnader || [];
+/** Byggnaderna i världen: läge, spelets vridning och mått, med sitt index i listan. */
+export function millBuildings(): { i: number; x: number; y: number; rot: number; w: number; l: number; file: string; name: string }[] {
+  const m = shownMill();
+  if (!m) return [];
+  return list().map((b, i) => { const [x, y] = at(m, b.dx, b.dy); return { i, x, y, rot: wrap180(b.rot + (m.vridning || 0)), w: b.w, l: b.l, file: b.file, name: b.name }; });
+}
+/** Byggnadens hörn i världen. */
+export const millBuildingCorners = (b: { x: number; y: number; rot: number; w: number; l: number }) => corners(b);
+/** Sticker byggnaden ut ur den planade ytan? */
+export function outsideMill(b: { x: number; y: number; rot: number; w: number; l: number }): boolean {
+  const m = shownMill();
+  return !!m && corners(b).some(p => !inside(p, millCorners(m)));
+}
+export function addMillBuilding(c: CatalogItem) {
+  const m = shownMill();
+  if (!m) { editor.note('Placera mottagningen eller bygg kartan först, så att den har en plats.', 'fel'); return; }
+  const prev = list()[list().length - 1];
+  const dx = prev ? Math.round(prev.dx + (prev.w + c.width) / 2 + 3) : 0;
+  editor.start.mottagning_byggnader = [...list(), { file: c.path, mod: c.mod, name: c.name, w: c.width, l: c.length, dx, dy: prev ? prev.dy : 0, rot: 0 }];
+  editor.sel = { kind: 'millbuilding', i: list().length - 1 };
+  editor.commit('start');
+}
+/** Flytta byggnaden till punkten p i världen (utan att spara: anroparen gör commit). */
+export function moveMillBuilding(i: number, p: Pt) {
+  const m = shownMill(), b = list()[i];
+  if (!m || !b) return;
+  const r = ((m.vridning || 0) * Math.PI) / 180, ex = p[0] - m.x, ey = p[1] - m.y;
+  b.dx = Math.round((ex * Math.cos(r) + ey * Math.sin(r)) * 10) / 10;
+  b.dy = Math.round((-ex * Math.sin(r) + ey * Math.cos(r)) * 10) / 10;
+}
+export function rotateMillBuilding(i: number, deg: number) {
+  const b = list()[i];
+  if (b) { b.rot = wrap180(b.rot + deg); editor.commit('start'); }
+}
+export function removeMillBuilding(i: number) {
+  const rest = list().filter((_, k) => k !== i);
+  if (rest.length) editor.start.mottagning_byggnader = rest; else delete editor.start.mottagning_byggnader;
+  editor.sel = null;
+  editor.commit('start');
+}
+/** Lossningsytans mitt i världen (där man lossar spannmålen), om spelets grainMill.i3d finns på servern.
+ *  Modellen står vriden −90° plus ytans vridning (fs25_objects.write_placeables), i corners-ramen. */
+export function millTriggerPoint(): Pt | null {
+  const m = shownMill(), t = editor.data?.millTrigger;
+  if (!m || !t) return null;
+  const r = (wrap180(-90 + (m.vridning || 0)) * Math.PI) / 180;
+  return [m.x + t[0] * Math.cos(r) + t[1] * Math.sin(r), m.y + t[0] * Math.sin(r) - t[1] * Math.cos(r)];
 }

@@ -46,7 +46,11 @@ export interface Start {             // start.json
   mottagning?: false | { x: number; y: number; vridning: number };
   /** Spannmålsmottagningens yta i meter (saknas = millSize från servern), för både byggets och egen plats. */
   mottagning_bredd?: number; mottagning_langd?: number;
+  /** Byggnader vid mottagningen (fs25_objects.mill_buildings): spelets grainMill är bara säljfunktionen. */
+  mottagning_byggnader?: MillBuilding[];
 }
+/** En byggnad vid spannmålsmottagningen, i dess ram: dx längs ytans bredd, dy längs längden, rot relativt ytan. */
+export interface MillBuilding { file: string; mod: string | null; name: string; w: number; l: number; dx: number; dy: number; rot: number }
 export interface Field { nr: number; fruit: string; ha: number; poly: Pt[]; start?: boolean; mark_ha?: number; pris?: number }
 /** Fält-läget (maps/<namn>/faltandringar.json, scripts/faltandringar.py): punkter inne i fälten och delningslinjer. */
 export interface FieldEdits { groda: { punkt: Pt; groda: string }[]; dela: Pt[][]; sla_ihop: Pt[][] }
@@ -94,6 +98,8 @@ export interface Data {
   roadStyle: Record<string, [string, number]>;
   fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter; broar?: BridgeSettings[];
   fieldEdits?: Partial<FieldEdits>; sites?: Sites; millSize?: number; millFile?: string; fruits?: string[];
+  /** Lossningsytans mitt i mottagningens egen ram ([x, z] m), ur spelets grainMill.i3d (byggeditor.mill_trigger). */
+  millTrigger?: [number, number] | null;
   /** Spelets gårdshus, maskinhall och silo (fs25_objects.FARM): meter längs gårdens bredd (dx) och längd (dz), vridning. */
   farmBuildings?: { file: string; dx: number; dz: number; ry: number }[];
   placements?: SavegamePlacement[]; placementsRemoved?: RemovedPlacement[]; land?: LandShapes;

@@ -1,7 +1,7 @@
 <script lang="ts">
   // 3D-vyn. Motorn (lib/scene3d.ts) ritar terrängen och objekten; härifrån får den objekten ur
   // editorns tillstånd, och dess mushändelser går till samma verktyg som 2D-kartan (tools.ts).
-  import { builtBuildings } from '../lib/falt';
+  import { builtBuildings, millTriggerPoint } from '../lib/falt';
   import House from '@lucide/svelte/icons/house';
   import { onMount } from 'svelte';
   import { isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
@@ -134,6 +134,9 @@
     if (m === 'start') {
       const s0 = editor.start;
       if (s0.gard) lines.push({ pts: farmCorners(s0, ...s0.gard), color: SEL, closed: true });
+      const trig = millTriggerPoint();          // lossningsytan vid spannmålsmottagningen
+      if (trig) lines.push({ pts: Array.from({ length: 24 }, (_, k) => [trig[0] + 6 * Math.cos(k * Math.PI / 12), trig[1] + 6 * Math.sin(k * Math.PI / 12)] as Pt),
+                             color: 0xff6d00, closed: true });
       const own = s0.falt.length > 0;
       for (const f of d0.fields) lines.push({ pts: f.poly, color: (own ? s0.falt.some(p => inside(p, f.poly)) : f.start) ? 0xe53935 : 0xffb347, closed: true });
     }

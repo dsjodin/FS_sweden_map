@@ -4,6 +4,7 @@
   import Search from '@lucide/svelte/icons/search';
   import X from '@lucide/svelte/icons/x';
   import { placeOn } from '../lib/actions';
+  import { addMillBuilding } from '../lib/falt';
   import { GAME, modKey } from '../lib/tools';
   import { fit } from '../lib/geo';
   import { editor } from '../lib/state.svelte';
@@ -46,8 +47,10 @@
   });
   const LIMIT = 400;
 
+  $effect(() => { if (!ui.catalogOpen) ui.catalogFor = null; });
   function pickBuilding(c: CatalogItem) {
     ui.catalogOpen = false;
+    if (ui.catalogFor === 'mottagning') { ui.catalogFor = null; addMillBuilding(c); return; }
     if (foot) { placeOn(foot, c); return; }
     editor.setTool('fri');
     o.freeItem = { path: c.path, name: c.name, width: c.width, length: c.length, mod: c.mod, thumb: c.thumb };
@@ -64,7 +67,7 @@
   <div class="backdrop" role="presentation" onclick={() => (ui.catalogOpen = false)}></div>
   <div class="dialog" role="dialog" aria-label="Katalog">
     <header>
-      <h2>{vehicles ? 'Maskiner' : foot ? `Byggnad till konturen (${foot.length} × ${foot.width} m)` : 'Placera en byggnad fritt'}</h2>
+      <h2>{ui.catalogFor === 'mottagning' ? 'Byggnad vid spannmålsmottagningen' : vehicles ? 'Maskiner' : foot ? `Byggnad till konturen (${foot.length} × ${foot.width} m)` : 'Placera en byggnad fritt'}</h2>
       <button class="btn icon" onclick={() => (ui.catalogOpen = false)} title="Stäng (Esc)"><X size={16} /></button>
     </header>
     <div class="filters">

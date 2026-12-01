@@ -17,7 +17,7 @@
   import type { Pt } from '../lib/types';
   import { ui } from '../lib/ui.svelte';
   import { allVehicles, pose, vehGroups, vehInfo } from '../lib/vehicles';
-  import { FRUIT_COLOR, cropOf, fruitOf, millCorners, millModelCorners, shownMill } from '../lib/falt';
+  import { FRUIT_COLOR, cropOf, fruitOf, millBuildings, millCorners, millTriggerPoint, outsideMill, shownMill } from '../lib/falt';
   import { isRemoved, placements, sgInfo, sgPose } from '../lib/sparfil';
   import { currentWarnings } from '../lib/warnings';
 
@@ -347,14 +347,20 @@
     }
     if (s.gard) L.polygon(farmCorners(s, ...s.gard).map(ll), { renderer: canvas, interactive: false, color: '#ffd400', weight: 3,
       fillColor: '#ffd400', fillOpacity: on ? 0.25 : 0.08 }).addTo(g);
-    void JSON.stringify([s.mottagning, s.mottagning_bredd, s.mottagning_langd]);
+    void JSON.stringify([s.mottagning, s.mottagning_bredd, s.mottagning_langd, s.mottagning_byggnader]);
     const m = shownMill();                  // spannmålsmottagningen: egen heldragen, byggets streckad
     if (m) {
       L.polygon(millCorners(m).map(ll), { renderer: canvas, interactive: false, color: editor.sel?.kind === 'mill' ? SEL : '#8e24aa',
         weight: m.own ? 3 : 2, dashArray: m.own ? undefined : '6 5', fillColor: '#8e24aa', fillOpacity: on ? 0.2 : 0.05 }).addTo(g);
-      const model = millModelCorners(m);    // spelets modell, när måtten finns i katalogen
-      if (model) L.polygon(model.map(ll), { renderer: canvas, interactive: false, color: '#4a148c', weight: 1.5, dashArray: '2 3',
-        fillColor: '#4a148c', fillOpacity: on ? 0.25 : 0.08 }).addTo(g);
+      const trig = millTriggerPoint();      // lossningsytan: spelets mottagning har ingen byggnad
+      if (trig) {
+        L.circle(ll(trig), { renderer: canvas, interactive: false, radius: 6, color: '#ff6d00', weight: 2.5, dashArray: '4 3', fill: false }).addTo(g);
+        L.circleMarker(ll(trig), { renderer: canvas, interactive: false, radius: 3, color: '#ff6d00', fillOpacity: 1 }).addTo(g);
+      }
+      const selI = editor.sel?.kind === 'millbuilding' ? editor.sel.i : -1;
+      for (const b of millBuildings())      // byggnaderna vid mottagningen
+        L.polygon(corners(b).map(ll), { renderer: canvas, interactive: false, color: b.i === selI ? SEL : outsideMill(b) ? '#e53935' : '#3a8dde',
+          weight: b.i === selI ? 3 : 1.5, fillColor: '#3a8dde', fillOpacity: on ? 0.45 : 0.25 }).addTo(g);
     }
   });
 

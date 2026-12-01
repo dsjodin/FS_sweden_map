@@ -178,10 +178,12 @@ bredd, längd och vridning, med eller utan spelets gårdshus, maskinhall och sil
 fält du äger från start (klicka på fälten från senaste bygget). Här väljer du också var
 spannmålsmottagningen står: bygget väljer en plats intill en länsväg (streckad lila ruta), du placerar den själv
 (verktyget **Spannmålsmottagning**, <kbd>M</kbd>, eller dra den streckade rutan) och vrider den med <kbd>Q</kbd>/<kbd>E</kbd>,
-eller så blir det ingen, till exempel om du sätter ut egna försäljningsställen. Ytan runt mottagningen, som planas
-och blir grus, är 110 × 110 m om du inte väljer annan bredd och längd. Är spelets byggnader exporterade ritas
-mottagningens egen kontur i ytan, och editorn varnar om ytan är för liten. Modellen står vriden 90° mot ytan, så en
-modell på 60 × 40 m behöver en yta som är 40 m bred och 60 m lång. Valen sparas i
+eller så blir det ingen, till exempel om du sätter ut egna försäljningsställen. Spelets mottagning
+(`grainMill.xml`) är bara säljfunktionen: en osynlig lossningsyta, en markör och en väg för hjälparna, ingen byggnad.
+Under **Byggnader vid mottagningen** lägger du därför till silor eller andra byggnader ur katalogen. De står på den
+planade ytan, följer med när mottagningen flyttas eller vrids, och kan dras och vridas för sig (`start.json`
+`mottagning_byggnader`). Finns spelets `grainMill.i3d` i `data/spel` visar en orange ring var man lossar. Ytan runt mottagningen, som planas
+och blir grus, är 110 × 110 m om du inte väljer annan bredd och längd. Editorn varnar om en byggnad vid mottagningen sticker ut ur ytan. Valen sparas i
 `maps/<namn>/start.json`. Utan val väljer bygget själv.
 
 Läget **Fält** visar fälten från senaste bygget, färgade efter gröda, med markområdets storlek och pris. Klicka på

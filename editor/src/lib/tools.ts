@@ -11,7 +11,7 @@ import type { CatalogItem, Pt } from './types';
 import { moveGroup, toggleLink } from './vehicles';
 import { base, settingsFor } from './bridges';
 import { TERRAIN_NEW } from './legend';
-import { adoptMill, mergeFields, placeMill } from './falt';
+import { adoptMill, mergeFields, millBuildings, moveMillBuilding, placeMill } from './falt';
 import { isHeightDrawing, joinNet, netKind, sameNet, selectedNet, type NetPart } from './actions';
 
 export interface PointerEv { p: Pt; hit: Hit | null; shift: boolean; alt: boolean; button: number }
@@ -182,6 +182,15 @@ export function down(ev: PointerEv): boolean {
       drag = { move: q => { if (!m) { m = adoptMill(); x0 = m.x; y0 = m.y; }
                             m.x = Math.round(x0 + q[0] - start[0]); m.y = Math.round(y0 + q[1] - start[1]); },
                end: () => { if (m) editor.commit('start'); } };
+      return true;
+    }
+    case 'millbuilding': {                                        // en byggnad vid mottagningen: dra för att flytta
+      editor.sel = { kind: 'millbuilding', i: hit.i };
+      const b0 = millBuildings().find(b => b.i === hit.i);
+      if (!b0) return true;
+      let moved = false;
+      drag = { move: q => { moved = true; moveMillBuilding(hit.i, [b0.x + q[0] - start[0], b0.y + q[1] - start[1]]); },
+               end: () => { if (moved) editor.commit('start'); } };
       return true;
     }
     case 'savegame': editor.sel = { kind: 'savegame', p: hit.p }; return true;
