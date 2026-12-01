@@ -6,7 +6,7 @@ import { editor } from './state.svelte';
 import type { BaseField, Building, CatalogItem, Drawing, GenRoad, GenWater, LandArea, Pt } from './types';
 import { allVehicles, members, removeGroup, rotateGroup } from './vehicles';
 import { TERRAIN_NEW } from './legend';
-import { adoptMill, removeFieldEdit, rotateMill } from './falt';
+import { adoptMill, millBuildings, moveMillBuilding, removeFieldEdit, removeMillBuilding, rotateMill, rotateMillBuilding } from './falt';
 import { isRemoved, toggleRemoved } from './sparfil';
 
 export const isNet = (d: Drawing) => d.kind === 'väg' || d.kind === 'vatten';
@@ -43,6 +43,7 @@ export function rotateSelected(deg: number) {
   if (s?.kind === 'placed') { s.p.rot = wrap180(s.p.rot + deg); editor.commit('placed'); }
   else if (s?.kind === 'vehicle') { rotateGroup(editor.data!, editor.VE, s.id, deg); editor.commit('vehicles'); }
   else if (s?.kind === 'mill') rotateMill(deg);
+  else if (s?.kind === 'millbuilding') rotateMillBuilding(s.i, deg);
   else if (editor.mode === 'start' && editor.start.gard) { editor.start.vridning = wrap180(editor.start.vridning + deg); editor.commit('start'); }
 }
 
@@ -64,6 +65,9 @@ export function nudge(dx: number, dy: number) {
     editor.commit('drawings');
   } else if (s?.kind === 'mill') {
     const m = adoptMill(); m.x += dx; m.y += dy; editor.commit('start');
+  } else if (s?.kind === 'millbuilding') {
+    const b = millBuildings().find(x => x.i === s.i);
+    if (b) { moveMillBuilding(s.i, [b.x + dx, b.y + dy]); editor.commit('start'); }
   }
 }
 
@@ -83,6 +87,7 @@ export function deleteSelected() {
   else if (s?.kind === 'drawing') { editor.drawings = editor.drawings.filter(d => d !== s.d); editor.sel = null; editor.commit('drawings'); }
   else if (s?.kind === 'vehicle') { removeGroup(editor.data!, editor.VE, s.id); editor.sel = null; editor.commit('vehicles'); }
   else if (s?.kind === 'fieldedit') removeFieldEdit(s.what, s.i);
+  else if (s?.kind === 'millbuilding') removeMillBuilding(s.i);
   else if (s?.kind === 'savegame' && !isRemoved(s.p)) toggleRemoved(s.p);   // tas bort vid nästa bygge
 }
 

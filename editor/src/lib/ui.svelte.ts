@@ -22,6 +22,8 @@ class UI {
   zoom = $state(0);
 
   catalogOpen = $state(false);
+  /** Katalogen öppnad för att lägga till en byggnad vid spannmålsmottagningen (Start-läget). */
+  catalogFor = $state<'mottagning' | null>(null);
   shortcutsOpen = $state(false);
   logOpen = $state(false);
   claudeOpen = $state(false);

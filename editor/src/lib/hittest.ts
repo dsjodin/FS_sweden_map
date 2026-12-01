@@ -6,7 +6,7 @@ import { corners, curve, distToLine, farmCorners, inside, nearestOnSegment, tree
 import { noTreeTest } from './plain.svelte';
 import { editor } from './state.svelte';
 import type { BaseField, Bridge, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt, SavegamePlacement } from './types';
-import { millCorners, shownMill } from './falt';
+import { millBuildings, millCorners, shownMill } from './falt';
 import { placements, sgPose } from './sparfil';
 import { ui } from './ui.svelte';
 import { allBridges, rect } from './bridges';
@@ -29,6 +29,7 @@ export type Hit =
   | { kind: 'farm' }
   | { kind: 'field'; f: Field }
   | { kind: 'mill' }
+  | { kind: 'millbuilding'; i: number }
   | { kind: 'savegame'; p: SavegamePlacement }
   | { kind: 'fieldedit'; what: 'dela' | 'sla_ihop'; i: number };
 
@@ -147,6 +148,8 @@ export function hitTest(p: Pt, tol: number): Hit | null {
       return null;
     }
     case 'start': {
+      const mb = millBuildings();                 // byggnaderna vid mottagningen ligger ovanpå dess yta
+      for (let k = mb.length - 1; k >= 0; k--) if (inside(p, corners(mb[k]))) return { kind: 'millbuilding', i: mb[k].i };
       const m = shownMill();
       if (m && inside(p, millCorners(m))) return { kind: 'mill' };
       if (editor.start.gard && inside(p, farmCorners(editor.start, ...editor.start.gard))) return { kind: 'farm' };

@@ -105,6 +105,43 @@ def land_shapes(project, world):
     return out
 
 
+def mill_trigger():
+    """Lossningsytans mitt i spannmålsmottagningens egen ram ([x, z], meter), ur spelets grainMill.i3d i
+    data/spel (spel_export.ps1). Spelets grainMill.xml är bara säljfunktionen, så editorn visar var man lossar.
+    None om filen inte finns eller saknar noden unloadTrigger."""
+    import xml.etree.ElementTree as ET
+    import fs25_objects as obj
+    import modeller
+    xml_path = modeller.GAME / obj.GRAIN_MILL[1:]
+    if not xml_path.exists():
+        return None
+    m = re.search(r"<filename>\s*([^<]+?\.i3d)\s*</filename>", xml_path.read_text(encoding="utf-8", errors="replace"))
+    if not m:
+        return None
+    ref = m.group(1).strip()
+    i3d = modeller.GAME / ref[1:] if ref.startswith("$") else xml_path.parent / ref
+    try:
+        scene = ET.parse(i3d).getroot().find("Scene")
+    except (OSError, ET.ParseError):
+        return None
+
+    def find(node, parent):
+        mat = parent @ modeller._matrix(node)
+        if node.get("name") == "unloadTrigger":
+            return mat
+        for k in node:
+            if k.tag in ("TransformGroup", "Shape"):
+                hit = find(k, mat)
+                if hit is not None:
+                    return hit
+        return None
+    for top in scene if scene is not None else []:
+        mat = find(top, np.eye(4))
+        if mat is not None:
+            return [round(float(mat[0, 3]), 2), round(float(mat[2, 3]), 2)]
+    return None
+
+
 def footprint(poly):
     """Mitt, längd, bredd och långsidans vinkel (grader moturs från öster) för en byggnadskontur."""
     rect = poly.minimum_rotated_rectangle
@@ -374,6 +411,7 @@ def main():
                                                   "placements": pls, "placementsRemoved": gone,
                                                   "fieldEdits": fedits, "sites": build_sites(),
                                                   "millSize": obj.MILL_SIZE, "millFile": obj.GRAIN_MILL, "fruits": obj.EDITOR_FRUITS,
+                                                  "millTrigger": mill_trigger(),
                                                   # spelets gårdsbyggnader (obj.FARM) för 3D-vyn
                                                   "farmBuildings": [{"file": b["file"], "dx": b["dx"], "dz": b["dz"],
                                                                      "ry": float(b["rot"].split()[1])} for b in obj.FARM],

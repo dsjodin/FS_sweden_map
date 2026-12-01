@@ -5,7 +5,9 @@
   import { inside } from '../../lib/geo';
   import { editor } from '../../lib/state.svelte';
   import Num from '../Num.svelte';
-  import { fruitSv, lastMill, millDims, millModel, millState, rotateMill, setMillDims, setMillState } from '../../lib/falt';
+  import { fruitSv, lastMill, millBuildings, millDims, millState, outsideMill, removeMillBuilding, rotateMill, rotateMillBuilding, setMillDims, setMillState, shownMill } from '../../lib/falt';
+  import Trash2 from '@lucide/svelte/icons/trash-2';
+  import { ui } from '../../lib/ui.svelte';
   import Section from '../Section.svelte';
 
   const D = $derived(editor.data!);
@@ -75,16 +77,29 @@
       {lastMill() ? 'Den streckade lila rutan visar var den hamnade senast. Dra den för att välja platsen själv.' : 'Bygg kartan så syns den här.'}{/if}
   </p>
   {#if ms !== 'ingen'}
-    {@const mm = millModel()}
-    {@const dims = millDims()}
-    <p class="muted small">
-      {#if mm}Spelets mottagning är {mm.w} × {mm.l} m och ritas tunt i ytan. Den står vriden 90° mot ytan, så ytan behöver
-        vara minst {mm.l} m bred och {mm.w} m lång.
-        {#if dims.bredd < mm.l || dims.langd < mm.w}<b class="warn">Ytan är för liten för modellen.</b>{/if}
-        Konturen antar att modellen står mitt i ytan, vilket inte är kontrollerat i spelet.
-      {:else}Ytan är den mark som planas och blir grus runt mottagningen (standard 110 × 110 m). Modellens egna mått syns här när
-        spelets byggnader är exporterade (tools/byggnader_export.ps1 och mod_katalog.py).{/if}
-    </p>
+    {@const mb = millBuildings()}
+    {@const selI = editor.sel?.kind === 'millbuilding' ? editor.sel.i : -1}
+    <h3 class="sub">Byggnader vid mottagningen</h3>
+    <p class="muted small">Spelets mottagning är bara säljfunktionen: en lossningsyta{D.millTrigger ? ' (den orange ringen)' : ''} och en
+      markör, ingen byggnad. Lägg till silor eller andra byggnader ur katalogen. De står på den planade ytan och följer med när
+      mottagningen flyttas eller vrids. Dra en byggnad för att flytta den, <kbd>Q</kbd>/<kbd>E</kbd> vrider den.</p>
+    {#each mb as b (b.i)}
+      <div class="row mb" class:on={b.i === selI}>
+        <button class="link grow" onclick={() => (editor.sel = { kind: 'millbuilding', i: b.i })}>{b.name}</button>
+        {#if outsideMill(b)}<span class="warn small">utanför ytan</span>{/if}
+        <button class="btn icon" title="Ta bort" onclick={() => removeMillBuilding(b.i)}><Trash2 size={14} /></button>
+      </div>
+    {/each}
+    {#if selI >= 0}
+      <div class="row"><span class="muted">Vridning</span>
+        <button class="btn" onclick={() => rotateMillBuilding(selI, -15)}><RotateCcw size={14} />15°</button>
+        <button class="btn" onclick={() => rotateMillBuilding(selI, 15)}><RotateCw size={14} />15°</button>
+        <button class="btn" onclick={() => rotateMillBuilding(selI, 90)}>90°</button></div>
+    {/if}
+    <div class="row"><button class="btn" disabled={!shownMill()}
+      onclick={() => { ui.catalogFor = 'mottagning'; ui.catalogOpen = true; }}>Lägg till byggnad …</button></div>
+    {#if !shownMill()}<p class="muted small">Placera mottagningen eller bygg kartan först, så att den har en plats.</p>{/if}
+    {#if mb.some(outsideMill)}<p class="small warn">En byggnad sticker ut ur den planade ytan. Flytta den, eller gör ytan större.</p>{/if}
   {/if}
 </Section>
 
@@ -102,5 +117,9 @@
 
 <style>
   .warn { color: var(--danger); }
+  .sub { margin: 12px 0 4px; font-size: 13px; }
+  .mb { margin: 2px 0; padding: 2px 4px; border-radius: 6px; }
+  .mb.on { background: var(--accent-soft); }
+  .link { border: 0; background: none; color: inherit; cursor: pointer; padding: 0; text-align: left; }
   .fields { margin: 8px 0; padding-left: 18px; color: var(--muted); max-height: 200px; overflow: auto; }
 </style>

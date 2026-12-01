@@ -333,6 +333,24 @@ def add_store_spawn(root, farm, world, nid, height_at=None):
 
 
 # --- Konfigurationsfiler -----------------------------------------------------------------------
+def mill_buildings(mill, items, world):
+    """Byggnaderna vid spannmålsmottagningen (byggeditorns Start-läge, start.json "mottagning_byggnader") som
+    placeringar till placeables.xml. Spelets grainMill.xml är bara säljfunktionen (lossningsyta, markör och
+    AI-väg), så byggnaderna sätts ut för sig. items: [{file, mod, dx, dy, rot}] i mottagningens ram: dx längs
+    ytans bredd, dy längs längden (som Site.at), rot spelets vridning relativt ytan. Höjden är den planade ytans."""
+    if mill is None:
+        return []
+    out = []
+    for b in items or []:
+        if not b.get("file"):
+            continue
+        x, z = world.xz(*mill.at(float(b.get("dx") or 0), float(b.get("dy") or 0)))
+        ry = (float(b.get("rot") or 0) + mill.rot + 180) % 360 - 180
+        out.append({"filename": b["file"], "position": [round(x, 3), mill.height, round(z, 3)],
+                    "rotation": [0.0, round(ry, 3), 0.0], "mod": b.get("mod")})
+    return out
+
+
 def write_placeables(path, farm, mill, world, placements=(), farm_buildings=True):
     """placeables.xml: startgårdens byggnader (om farm_buildings, vridna med gården), spannmåls-
     mottagningen och byggnader från byggeditorn och sparfiler."""

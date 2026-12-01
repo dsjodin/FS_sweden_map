@@ -37,6 +37,7 @@ export function describeHit(h: Hit | null): string | null {
     case 'field': return `Fält ${h.f.nr}: ${fruitSv(editor.mode === 'falt' ? fruitOf(h.f) : h.f.fruit)}, ${h.f.ha} ha`
       + (editor.mode === 'falt' && h.f.pris != null ? `, markområdet ${h.f.mark_ha} ha för ${money(h.f.pris)}` : '');
     case 'mill': return 'Spannmålsmottagningen: dra för att flytta, Q/E vrider';
+    case 'millbuilding': return `${editor.start.mottagning_byggnader?.[h.i]?.name || 'Byggnad'} vid mottagningen: dra för att flytta, Q/E vrider`;
     case 'savegame': return `${sgInfo(h.p).name} från sparfilen${isRemoved(h.p) ? ' (tas bort vid nästa bygge)' : ''}`;
     case 'fieldedit': return h.what === 'dela' ? 'Delning: fältet delas här vid nästa bygge' : 'Sammanslagning: fälten blir ett vid nästa bygge';
   }
