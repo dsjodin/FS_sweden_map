@@ -445,7 +445,8 @@ def main():
                     return self.send(200, f.read_bytes(), "model/gltf-binary", "public, max-age=31536000, immutable")
             if path == "/api/saknas":                    # spelets filer som modellerna saknar (spel_export.ps1 -Server)
                 own = [obj.GRAIN_MILL] + [("$" + b["file"]) if b["file"].startswith("data/") else b["file"] for b in obj.FARM]
-                return self.send(200, "".join(f"{n}\n" for n in sorted(modeller.needed(own))).encode(),   # + kartans byggnader
+                own += modeller.map_game_files(project.dir)      # byggnaderna som kartan använder, även osedda i 3D
+                return self.send(200, "".join(f"{n}\n" for n in sorted(modeller.needed(own))).encode(),   # + modellernas texturer
                                  "text/plain; charset=utf-8")
             if path == "/api/texturer":
                 return self.send(200, json.dumps(textures()).encode())
