@@ -81,7 +81,7 @@
     if (sel?.kind === 'drawing' && sel.d.points) {
       const d = sel.d;
       lines.push({ pts: isNet(d) ? curve(d.points!, d.kurva) : d.points!, color: SEL, closed: isArea(d) });
-      if (d.kind !== 'träd' && d.kind !== 'höjddrag') {      // höjdpenselns drag har inga punkter att dra i
+      if (d.kind !== 'träd' && d.kind !== 'höjddrag' && d.kind !== 'höjdklon') {      // höjdpenselns drag har inga punkter att dra i
         d.points!.forEach((p, i) => points.push({ p, color: i === sel.pt ? EDIT : 0xffffff }));
         if (m !== 'trad') for (let i = 0; i < (isArea(d) ? d.points!.length : d.points!.length - 1); i++) {
           const a = d.points![i], b = d.points![(i + 1) % d.points!.length];

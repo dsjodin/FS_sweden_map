@@ -1,7 +1,7 @@
 // Verktygen. 2D-kartan och 3D-vyn skickar mushändelser hit i kartans koordinater, med det som
 // träffades (hittest.ts eller en modell i 3D). Verktygen vet inte vilken vy händelsen kom ifrån.
 import {
-  addVehicle, adoptGenTree, adoptSelected, finishBrush, finishHeightStroke, finishCurrent, lassoFill, newPlanting, newRoad, newWater, placeFree,
+  addVehicle, adoptGenTree, adoptSelected, finishBrush, finishCloneStroke, finishHeightStroke, finishCurrent, lassoFill, newPlanting, newRoad, newWater, placeFree,
   removeGenTree, removePoint, snapPoint,
 } from './actions';
 import { fit, inside } from './geo';
@@ -12,10 +12,11 @@ import { moveGroup, toggleLink } from './vehicles';
 import { base, settingsFor } from './bridges';
 import { TERRAIN_NEW } from './legend';
 import { adoptMill, mergeFields, placeMill } from './falt';
+import { isHeightDrawing } from './actions';
 
 export interface PointerEv { p: Pt; hit: Hit | null; shift: boolean; alt: boolean; button: number }
 
-const FREEHAND = ['pensel', 'lasso', 'hojdpensel'];
+const FREEHAND = ['pensel', 'lasso', 'hojdpensel', 'hojdklon'];
 let drag: { move(p: Pt): void; end(): void } | null = null;
 let dragEnded = 0;
 
@@ -41,13 +42,19 @@ export function catalogMatches(): CatalogItem[] {
 export function down(ev: PointerEv): boolean {
   if (!editor.data || ev.button === 1) return false;
   const { p, hit } = ev;
+  if (editor.tool === 'hojdklon' && ev.button === 0) {           // klonpenseln: Alt+klick väljer källan
+    const cb = editor.opts.cloneBrush;
+    if (ev.alt) { cb.source = round(p); cb.offset = null; editor.note('Källan är vald. Dra där höjden ska kopieras.'); return true; }
+    if (!cb.source) { editor.note('Alt+klicka först för att välja varifrån höjden kopieras.', 'fel'); return true; }
+  }
   if (isFreehand() && ev.button === 0) {
     editor.stroke = { pts: [round(p)], erase: ev.shift };
     drag = {
       move(q) {
         const s = editor.stroke!, last = s.pts[s.pts.length - 1];
         const step = editor.tool === 'pensel' ? Math.max(0.5, editor.opts.brushRadius / 3)
-          : editor.tool === 'hojdpensel' ? Math.max(1, editor.opts.heightBrush.bredd / 6) : 1;
+          : editor.tool === 'hojdpensel' ? Math.max(1, editor.opts.heightBrush.bredd / 6)
+          : editor.tool === 'hojdklon' ? Math.max(1, editor.opts.cloneBrush.bredd / 6) : 1;
         if (Math.hypot(q[0] - last[0], q[1] - last[1]) >= step)
           s.pts.push(round(q));
       },
@@ -55,6 +62,7 @@ export function down(ev: PointerEv): boolean {
         const s = editor.stroke!; editor.stroke = null;
         if (editor.tool === 'pensel') finishBrush(s.pts, s.erase);
         else if (editor.tool === 'hojdpensel') finishHeightStroke(s.pts, s.erase);
+        else if (editor.tool === 'hojdklon') finishCloneStroke(s.pts);
         else if (s.pts.length >= 3) lassoFill(s.pts, catalogMatches());
       },
     };
@@ -113,7 +121,7 @@ export function down(ev: PointerEv): boolean {
       if (hit.d.kind === 'träd' && hit.d.points) {
         const d = hit.d;
         drag = { move: q => { d.points![0] = round(q); }, end: () => editor.commit('drawings') };
-      } else if (already && editor.mode === 'mala' && (hit.d.kind === 'yta' || hit.d.kind === 'höjddrag') && hit.d.points) {
+      } else if (already && editor.mode === 'mala' && (hit.d.kind === 'yta' || isHeightDrawing(hit.d)) && hit.d.points) {
         // en vald yta flyttas hel när man drar i den (första klicket väljer bara)
         const d = hit.d, p0 = d.points!.map(q => [...q] as Pt), h0 = d.halen?.map(h => h.map(q => [...q] as Pt));
         const at = (q: Pt, [x, y]: Pt) => round([x + q[0] - start[0], y + q[1] - start[1]]);

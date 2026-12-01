@@ -23,6 +23,11 @@ Höjddrag från höjdpenseln ({"kind": "höjddrag", "points": [[x, y], ...], "br
 (meter > 0) eller sänker (meter < 0) marken längs dragets väg: mest mitt på draget och mjukt ut till halva
 bredden. Dragen läggs på varandra i ritordning, efter höjdytorna (terrain).
 
+Kloner från klonpenseln ({"kind": "höjdklon", "points": [[x, y], ...], "bredd": m, "kalla": [dx, dy],
+"styrka": 0–1}) kopierar höjden från punkten (dx, dy) meter bort till varje punkt längs draget, med samma
+mjuka kant som höjddragen: ny = gammal × (1 − w × styrka) + källans höjd × w × styrka. De läggs på i
+ritordning tillsammans med höjddragen.
+
 Gräs- och tomtytor kan också ha "grashojd": klippt, kort, mellan, högt eller örter (högt gräs med
 hundkex, vallmo och tistel), se build_map.GRASS_KINDS.
 
@@ -78,6 +83,7 @@ NO_TREES = "inga träd"
 GRASS_ONLY = "gräshöjd"
 HEIGHT_ONLY = "höjd"
 HEIGHT_STROKE = "höjddrag"      # höjdpenseln: ett drag som höjer eller sänker marken längs vägen
+HEIGHT_CLONE = "höjdklon"       # klonpenseln: ett drag som kopierar höjden från en punkt bredvid
 STROKE_WIDTH = (2.0, 400.0)     # m, dragets bredd
 STROKE_METER = 30.0             # m, mest ett drag får höja eller sänka
 TERRAIN_FORMS = ("lyft", "kulle", "plan")
@@ -216,6 +222,9 @@ def parse(items, world):
             geom = Point(pts[0])
         elif d.get("kind") == HEIGHT_STROKE and pts and float(d.get("meter") or 0) and float(d.get("bredd") or 0) > 0:
             geom = LineString(pts) if len(pts) >= 2 else Point(pts[0])   # ett klick utan dragning blir en rund kulle
+        elif (d.get("kind") == HEIGHT_CLONE and pts and float(d.get("bredd") or 0) > 0
+              and len(d.get("kalla") or []) == 2 and float(d.get("styrka", 1) or 0) > 0):
+            geom = LineString(pts) if len(pts) >= 2 else Point(pts[0])   # ett klick utan dragning klonar en rund fläck
         else:
             continue
         if not geom.is_empty:
@@ -408,33 +417,71 @@ def terrain(game, world, drawings):
         else:                                     # plan: medelhöjden inom ytan, plus meter
             level = float(win[inside].mean()) + meter
             win[inside] = (win * (1 - w) + level * w)[inside]
-    for d in drawings:                            # höjdpenselns drag, efter ytorna
+    for d in drawings:                            # höjdpenselns drag och klonpenselns kloner, efter ytorna
         if d["kind"] == HEIGHT_STROKE:
             stroke(game, world, d["geom"], float(d.get("bredd") or 0), float(d.get("meter") or 0))
+        elif d["kind"] == HEIGHT_CLONE:
+            dx, dy = (float(v) for v in d["kalla"])
+            clone(game, world, d["geom"], float(d.get("bredd") or 0), dx, dy, float(d.get("styrka", 1) or 0))
 
 
-def stroke(game, world, geom, bredd, meter):
-    """Ett höjddrag: höjdkartan (spelets höjder, 2 m per pixel) höjs med meter (sänks om negativ) längs
-    geom (linje eller punkt), fullt mitt på draget och ned till noll vid halva bredden (cosinus)."""
+def _brush(game, world, geom, bredd):
+    """Penselns fönster i höjdkartan: (rader, kolumner, x, y, vikt), där vikten går som cosinus från 1 mitt på
+    geom (linje eller punkt) till 0 vid halva bredden. None om draget ligger utanför kartan."""
     n = game.shape[0]
     upp = world.size / (n - 1)
     r = max(min(max(bredd, STROKE_WIDTH[0]), STROKE_WIDTH[1]) / 2, upp)
-    meter = max(-STROKE_METER, min(STROKE_METER, meter))
-    if not meter or geom.is_empty:
-        return
+    if geom.is_empty:
+        return None
     minx, miny, maxx, maxy = geom.buffer(r).bounds
     c0 = max(int((minx - world.e0 + world.half) / upp), 0)
     c1 = min(int((maxx - world.e0 + world.half) / upp) + 2, n)
     r0 = max(int((world.n0 + world.half - maxy) / upp), 0)
     r1 = min(int((world.n0 + world.half - miny) / upp) + 2, n)
     if c0 >= c1 or r0 >= r1:
-        return
+        return None
     ys, xs = np.mgrid[r0:r1, c0:c1]
     ex = world.e0 - world.half + xs * upp
     ny = world.n0 + world.half - ys * upp
     dist = shapely.distance(geom, shapely.points(ex, ny))
-    w = 0.5 * (1 + np.cos(np.pi * np.clip(dist / r, 0, 1)))
-    game[r0:r1, c0:c1] += meter * w
+    return slice(r0, r1), slice(c0, c1), ex, ny, 0.5 * (1 + np.cos(np.pi * np.clip(dist / r, 0, 1)))
+
+
+def stroke(game, world, geom, bredd, meter):
+    """Ett höjddrag: höjdkartan (spelets höjder, 2 m per pixel) höjs med meter (sänks om negativ) längs
+    geom (linje eller punkt), fullt mitt på draget och ned till noll vid halva bredden (cosinus)."""
+    meter = max(-STROKE_METER, min(STROKE_METER, meter))
+    b = _brush(game, world, geom, bredd) if meter else None
+    if b is None:
+        return
+    rows, cols, _ex, _ny, w = b
+    game[rows, cols] += meter * w
+
+
+def sample(game, world, e, n_):
+    """Höjden i punkterna (e, n_) (SWEREF), bilinjärt mellan höjdkartans punkter, kläms inom kartan."""
+    n = game.shape[0]
+    upp = world.size / (n - 1)
+    col = np.clip((e - world.e0 + world.half) / upp, 0, n - 1)
+    row = np.clip((world.n0 + world.half - n_) / upp, 0, n - 1)
+    c0, r0 = np.minimum(col.astype(int), n - 2), np.minimum(row.astype(int), n - 2)
+    fc, fr = col - c0, row - r0
+    return ((game[r0, c0] * (1 - fc) + game[r0, c0 + 1] * fc) * (1 - fr)
+            + (game[r0 + 1, c0] * (1 - fc) + game[r0 + 1, c0 + 1] * fc) * fr)
+
+
+def clone(game, world, geom, bredd, dx, dy, styrka=1.0):
+    """En klon: höjden från (dx, dy) meter bort kopieras till geom (linje eller punkt), fullt mitt på draget och
+    mjukt ut mot halva bredden, med styrka 0–1. Källans höjder läses innan något skrivs, så att en klon som
+    överlappar sin egen källa inte kopierar sig själv."""
+    styrka = max(0.0, min(1.0, styrka))
+    b = _brush(game, world, geom, bredd) if styrka else None
+    if b is None:
+        return
+    rows, cols, ex, ny, w = b
+    src = sample(game, world, ex + dx, ny + dy)
+    a = w * styrka
+    game[rows, cols] = game[rows, cols] * (1 - a) + src * a
 
 
 def roadbed(game, world, drawings):

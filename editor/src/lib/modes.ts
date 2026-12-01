@@ -23,6 +23,7 @@ import Scissors from '@lucide/svelte/icons/scissors';
 import Warehouse from '@lucide/svelte/icons/warehouse';
 import Wheat from '@lucide/svelte/icons/wheat';
 import Mountain from '@lucide/svelte/icons/mountain';
+import Stamp from '@lucide/svelte/icons/stamp';
 import type { Mode } from './state.svelte';
 
 export interface ToolDef { id: string; label: string; key: string; icon: Component<any>; help: string }
@@ -45,6 +46,8 @@ export const MODES: ModeDef[] = [
       help: 'Måla med musen: draget slås ihop med ytor av samma typ. Håll Shift när du börjar för att sudda.' },
     { id: 'hojdpensel', label: 'Höjdpensel', key: 'H', icon: Mountain,
       help: 'Dra med musen för att höja marken längs draget, håll Shift när du börjar för att sänka. Bredd och höjd ställs in till höger.' },
+    { id: 'hojdklon', label: 'Klonpensel', key: 'K', icon: Stamp,
+      help: 'Alt+klicka där höjden ska kopieras ifrån, dra sedan där den ska hamna. Källan följer draget på samma avstånd.' },
   ] },
   { id: 'vag', label: 'Vägar och vatten', key: '3', icon: Route, tools: [
     select('Klicka på en väg eller ett vatten. Dra punkterna, dra en liten punkt för att lägga till, högerklicka för att ta bort.'),

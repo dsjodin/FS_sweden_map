@@ -124,6 +124,11 @@ Bredd (2–100 m) och höjd per drag (0,25–5 m) ställs in till höger. Marken
 mot kanterna, flera drag på samma ställe läggs på varandra, och ett klick utan att dra gör en rund kulle eller grop.
 Varje drag sparas i `ritningar.json` och går att välja, flytta, ändra (bredd och höjd, upp till ±30 m) och ta bort.
 Förhandsvisningen och 3D-vyn visar den nya höjden en stund efter draget.
+Med **klonpenseln** (<kbd>K</kbd>) kopierar du markhöjd från ett ställe till ett annat: <kbd>Alt</kbd>+klicka där
+höjden ska tas ifrån, och dra sedan där den ska hamna. Källan följer draget på samma avstånd (en streckad ring visar
+var), och avståndet gäller också nästa drag tills du väljer en ny källa. Målet får källans höjd i meter, fullt mitt
+på draget och mjukt ut mot kanterna, och med lägre styrka blandas källan med marken som finns. Klonerna sparas som
+höjddragen och går att välja, flytta (källan följer med), ändra och ta bort.
 Varje yta kan också få en egen **höjd** i terrängen: en **kulle** som är högst mitt i ytan
 (till exempel en åkerholme), **höj eller sänk** hela ytan, eller **plana** den till medelhöjden.
 Ändringen tonas in innanför ytans kant, så att marken runt omkring ligger kvar. Yttypen **höjd**

@@ -57,7 +57,7 @@ export function nudge(dx: number, dy: number) {
     editor.commit('vehicles');
   } else if (s?.kind === 'drawing' && s.d.kind === 'träd' && s.d.points) {
     s.d.points[0] = [s.d.points[0][0] + dx, s.d.points[0][1] + dy]; editor.commit('drawings');
-  } else if (s?.kind === 'drawing' && (s.d.kind === 'yta' || s.d.kind === 'höjddrag') && editor.mode === 'mala' && s.d.points) {   // hela ytan eller draget
+  } else if (s?.kind === 'drawing' && (s.d.kind === 'yta' || isHeightDrawing(s.d)) && editor.mode === 'mala' && s.d.points) {   // hela ytan eller draget
     const mv = ([x, y]: Pt): Pt => [Math.round((x + dx) * 10) / 10, Math.round((y + dy) * 10) / 10];
     s.d.points = s.d.points.map(mv);
     if (s.d.halen) s.d.halen = s.d.halen.map(h => h.map(mv));
@@ -119,6 +119,18 @@ export async function finishBrush(pts: Pt[], erase: boolean) {
                                                                          ...(type === 'höjd' ? { terrang: { ...(targets[0]?.terrang || TERRAIN_NEW) } } : {}) })));
     editor.drawings = rest; editor.sel = null; editor.commit('drawings');
   } catch (e) { editor.note('Penseln: ' + (e as Error).message, 'fel'); }
+}
+
+/** Höjdpenselns drag och klonpenselns kloner: ändrar bara höjden, ritas som breda drag. */
+export const isHeightDrawing = (d: Drawing) => d.kind === 'höjddrag' || d.kind === 'höjdklon';
+
+/** Klonpenselns drag: höjden kopieras från källan, på samma avstånd som när första draget gjordes. */
+export function finishCloneStroke(pts: Pt[]) {
+  const cb = editor.opts.cloneBrush;
+  if (!pts.length || !cb.source) return;
+  cb.offset ||= [Math.round((cb.source[0] - pts[0][0]) * 10) / 10, Math.round((cb.source[1] - pts[0][1]) * 10) / 10];
+  editor.drawings.push({ kind: 'höjdklon', points: pts, bredd: cb.bredd, kalla: [...cb.offset] as Pt, styrka: cb.styrka });
+  editor.commit('drawings');
 }
 
 /** Höjdpenselns drag: höjer marken längs draget (sänker med Shift), med penselns bredd och höjd. */
