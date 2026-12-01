@@ -54,6 +54,8 @@ export const MODES: ModeDef[] = [
     { id: 'väg', label: 'Rita väg', key: 'R', icon: Route,
       help: 'Klicka punkt för punkt, dubbelklicka eller Enter avslutar. Ändarna fäster mot andra vägar inom 3 m.' },
     { id: 'vatten', label: 'Rita vatten', key: 'W', icon: Waves, help: 'Klicka punkt för punkt, dubbelklicka eller Enter avslutar.' },
+    { id: 'ihopvag', label: 'Slå ihop', key: 'J', icon: Merge,
+      help: 'Klicka på en väg eller ett vattendrag, sedan på den som ska fogas till. Närmaste ändar fogas ihop, ett glapp blir en rak bit.' },
   ] },
   { id: 'trad', label: 'Träd', key: '4', icon: TreePine, tools: [
     select('Klicka på ett träd, en trädrad eller en plantering. Dra ett träd från bygget för att flytta det.'),

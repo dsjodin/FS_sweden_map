@@ -8,6 +8,8 @@
 # Moddarnas modeller lånar ofta texturer ur spelet. scripts/modeller.py listar dem som saknas, och
 # med -Server hämtar skriptet listan direkt från byggeditorn (som måste vara igång), eller med
 # -Lista från en kopierad fil (build/modeller/saknas.txt). Filerna tas med under samma sökvägar.
+# Spelets byggnader som kartan använder (spannmålsmottagningen, gårdshuset, maskinhallen, silon) och
+# byggnader ur spelet i katalogen kommer med hela sina mappar, så att 3D-vyn kan visa dem.
 #   powershell -ExecutionPolicy Bypass -File spel_export.ps1 -Server ClaudeVM:8080
 #
 # Kör i PowerShell på Windows-datorn:
@@ -81,11 +83,18 @@ foreach ($rad in $behov) {
     $kandidater = @($rel, ($rel -replace '\.(png|tga|jpg)$', '.dds'))
     $fil = $kandidater | ForEach-Object { Join-Path $Spel $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $fil) { $saknas++; continue }
-    $mal = Join-Path $tmp $fil.Substring($Spel.Length).TrimStart('\')
-    New-Item -ItemType Directory -Force -Path (Split-Path $mal) | Out-Null
-    Copy-Item $fil $mal
+    # En byggnad (XML eller i3d under data\placeables): hela dess mapp, med modell, former och texturer
+    $filer = @($fil)
+    if ($rel -match '^data\\placeables\\.+\.(xml|i3d)$') {
+        $filer = @(Get-ChildItem (Split-Path $fil) -Recurse -File -Include *.xml, *.i3d, *.shapes, *.dds, *.png | ForEach-Object { $_.FullName })
+    }
+    foreach ($f in $filer) {
+        $mal = Join-Path $tmp $f.Substring($Spel.Length).TrimStart('\')
+        New-Item -ItemType Directory -Force -Path (Split-Path $mal) | Out-Null
+        Copy-Item $f $mal -Force
+        $antal++
+    }
     $hittade++
-    $antal++
 }
 if ($behov.Count) { Write-Host "Spelets filer för modellerna: $hittade kopierade, $saknas finns inte i spelet." }
 $vatten = Get-ChildItem (Join-Path $Spel "data\maps\textures\shared") -File -Filter "water_normal.*" -ErrorAction SilentlyContinue | Select-Object -First 1

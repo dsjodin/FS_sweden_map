@@ -12,7 +12,7 @@ import { moveGroup, toggleLink } from './vehicles';
 import { base, settingsFor } from './bridges';
 import { TERRAIN_NEW } from './legend';
 import { adoptMill, mergeFields, placeMill } from './falt';
-import { isHeightDrawing } from './actions';
+import { isHeightDrawing, joinNet, netKind, sameNet, selectedNet, type NetPart } from './actions';
 
 export interface PointerEv { p: Pt; hit: Hit | null; shift: boolean; alt: boolean; button: number }
 
@@ -74,6 +74,17 @@ export function down(ev: PointerEv): boolean {
     if (hit?.kind !== 'field') return false;
     if (s?.kind === 'field' && s.f.nr !== hit.f.nr) { mergeFields(s.at, round(p)); editor.tool = 'valj'; }
     else editor.sel = { kind: 'field', f: hit.f, at: round(p) };
+    return true;
+  }
+  if (editor.tool === 'ihopvag' && ev.button === 0) {            // Vägar och vatten: första delen, sedan den andra
+    const part: NetPart | null = hit?.kind === 'drawing' ? { d: hit.d } : hit?.kind === 'gen' ? { what: hit.what, f: hit.f } : null;
+    if (!part) return false;
+    const first = selectedNet();
+    if (first && !sameNet(first, part)) {
+      const err = joinNet(first, part);
+      if (err) editor.note(err, 'fel'); else editor.tool = 'valj';
+    } else if (!netKind(part)) editor.note('Bara vägar och vattendrag (inte sjöar och dammar) kan slås ihop.', 'fel');
+    else editor.sel = 'd' in part ? { kind: 'drawing', d: part.d, pt: -1 } : { kind: 'gen', what: part.what, f: part.f };
     return true;
   }
   if (editor.tool !== 'valj' || !hit) return false;

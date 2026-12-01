@@ -47,6 +47,9 @@ Vatten ({"kind": "vatten", "type": ..., "points": [...]}):
 - ytor "sjö", "damm" med "djup" (m från vattenytan till botten)
 - "ersatter": id för ett vattendrag eller en vattenyta från datan (build/<namn>/vatten.json)
 
+En väg eller ett vattendrag som slagits ihop av flera i byggeditorn ersätter dem alla: "ersatter" är det första
+id:t och "ersatter_fler" en lista med resten (replaced_ids nedan). Tas den bort kommer alla originalen tillbaka.
+
 Ytor kan ha hål: "halen": [[[x, y], ...], ...] (en tomt eller gårdsplan som tagits över med hål i).
 
 Fält och markytor från datan som tagits över ("ersatter"):
@@ -135,6 +138,16 @@ def feature_id(kind, geom):
     vid varje bygge, så att byggeditorn kan ta över just det objektet ("ersatter")."""
     key = "%s|%.0f|%.0f|%.0f|%.0f|%.0f" % (kind, *geom.bounds, geom.length)
     return hashlib.sha1(key.encode()).hexdigest()[:12]
+
+
+def replaced_ids(drawings):
+    """Id:n för allt från datan som ritningarna tar över eller tar bort ("ersatter" och "ersatter_fler")."""
+    out = set()
+    for d in drawings:
+        if d.get("ersatter"):
+            out.add(d["ersatter"])
+        out.update(x for x in d.get("ersatter_fler") or [] if x)
+    return out
 
 
 def merge_roads(roads, keep=()):
@@ -311,7 +324,7 @@ def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
     if not drawings:
         return osm
     areas, roads, waterways, rail, buildings, places = osm
-    replaced = {d["ersatter"] for d in drawings if d.get("ersatter")} if replace else set()
+    replaced = replaced_ids(drawings) if replace else set()
     if replaced:   # vägar och vatten från datan som byggeditorn har tagit över
         n0 = len(roads) + len(waterways)
         roads = [(c, ln) for c, ln in roads if feature_id(c, ln) not in replaced]

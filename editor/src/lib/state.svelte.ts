@@ -193,7 +193,10 @@ class Editor {
     this.tool = this.tool === t && t !== 'valj' ? 'valj' : t;
     this.current = null; this.stroke = null;
     // Slå ihop (Fält-läget) börjar med det valda fältet, så det valet står kvar.
-    if (this.tool !== 'valj' && !(this.tool === 'ihop' && this.sel?.kind === 'field')) this.sel = null;
+    // Slå ihop vägar eller vatten börjar med det valda: en ritad väg eller ett vatten, eller en från datan.
+    const keep = (this.tool === 'ihop' && this.sel?.kind === 'field')
+      || (this.tool === 'ihopvag' && (this.sel?.kind === 'drawing' || this.sel?.kind === 'gen'));
+    if (this.tool !== 'valj' && !keep) this.sel = null;
   }
   deselect() { this.sel = null; }
 

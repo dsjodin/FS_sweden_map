@@ -62,6 +62,19 @@ def test_ensam_bit_och_ordning():
     assert out[0][1].equals(roads[0][1])
 
 
+def test_ihopslagen_ersatter_alla_original():
+    """En väg som slagits ihop i byggeditorn ("ersatter" och "ersatter_fler") tar bort alla original i bygget."""
+    a, b, c = L([(0, 0), (10, 0)]), L([(20, 0), (30, 0)]), L([(0, 50), (30, 50)])
+    ida, idb = dr.feature_id("småväg", a), dr.feature_id("småväg", b)
+    ritad = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[0, 0], [30, 0]], "ersatter": ida, "ersatter_fler": [idb]}
+    assert dr.replaced_ids([ritad, {"kind": "bort", "ersatter": "x"}]) == {ida, idb, "x"}
+    osm = ([], [("småväg", a), ("småväg", b), ("småväg", c)], [], [], [], [])
+    ritad_geom = {**ritad, "geom": L([(0, 0), (30, 0)])}
+    out = dr.apply_land(osm, [ritad_geom], {})
+    kvar = [cls for cls, _ in out[1]]
+    assert kvar.count("småväg") == 1 and any(cls.startswith("ritad grusväg") for cls in kvar)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

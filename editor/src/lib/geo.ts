@@ -162,3 +162,20 @@ export function placeOnContour(b: Building, c: CatalogItem): Placed {
 }
 
 export const wrap180 = (a: number) => ((((a + 540) % 360) + 360) % 360) - 180;
+
+/** Två linjer som en: de ändar som ligger närmast varandra fogas ihop (linjerna vänds vid behov), och glappet
+ *  mellan dem blir en rak bit. Ändar närmare än 0,5 m räknas som samma punkt. gap är glappet i meter. */
+export function joinLines(a: Pt[], b: Pt[]): { pts: Pt[]; gap: number } {
+  const d = (p: Pt, q: Pt) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+  const A = a.length - 1, B = b.length - 1;
+  const ways: [number, () => Pt[]][] = [
+    [d(a[A], b[0]), () => [...a, ...b]],                              // a, sedan b
+    [d(a[A], b[B]), () => [...a, ...[...b].reverse()]],               // a, sedan b baklänges
+    [d(a[0], b[B]), () => [...b, ...a]],                              // b, sedan a
+    [d(a[0], b[0]), () => [...[...a].reverse(), ...b]],               // a baklänges, sedan b
+  ];
+  const [gap, make] = ways.reduce((best, w) => (w[0] < best[0] ? w : best));
+  const pts = make().map(p => [p[0], p[1]] as Pt);
+  const out = pts.filter((p, i) => i === 0 || d(p, pts[i - 1]) >= 0.5);
+  return { pts: out, gap: Math.round(gap * 10) / 10 };
+}

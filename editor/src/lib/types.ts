@@ -33,6 +33,7 @@ export interface Drawing {           // ritningar.json (scripts/drawings.py)
   art?: string; avstand?: number; sidor?: number; forskjutning?: number; jitter?: number;
   blandad?: boolean; seed?: number; kant?: number;
   ersatter?: string; vad?: string;
+  ersatter_fler?: string[];          // en ihopslagen väg eller ett vattendrag ersätter också dessa från datan
   halen?: Pt[][];                    // hål i en yta (en övertagen tomt eller gårdsplan)
   grodkod?: number | null; block?: string;   // ett övertaget fält behåller gröda och block
   grashojd?: GrassKind;              // gräsets höjd i spelet (gräs, tomt, gräshöjd)

@@ -151,7 +151,10 @@ från datan visas efter första bygget (`build/<namn>/vagar.json` och `vatten.js
 korsningarna: Topografi 10 och OSM delar en väg i många bitar, också där vägens uppgifter ändras, och bygget slår
 ihop bitar av samma klass där bara två bitar möts (`drawings.merge_roads`). Bitar du redan har tagit över eller tagit
 bort ligger kvar som de var. Därmed tar en övertagen väg hela sträckan mellan två korsningar, och den kan delas vid
-en punkt. Klicka på en väg eller ett vatten för att **ta över** den som en ritad kopia att ändra, eller ta bort den
+en punkt. Verktyget **Slå ihop** (<kbd>J</kbd>) slår ihop två vägar eller två vattendrag, ritade eller från datan:
+klicka på den första och sedan på den andra. De ändar som ligger närmast varandra fogas ihop, och ett glapp (högst
+200 m) blir en rak bit. Resultatet blir en ritad väg eller ett ritat vattendrag med den förstas inställningar, som
+ersätter alla original ("ersatter" och "ersatter_fler" i `ritningar.json`). Tar du bort det kommer originalen tillbaka. Klicka på en väg eller ett vatten för att **ta över** den som en ritad kopia att ändra, eller ta bort den
 helt. Tar du bort kopian kommer originalet tillbaka. Läget **Träd**
 sätter ut träd av vald art och storlek. Ritningarna sparas i
 `maps/<namn>/ritningar.json` och läggs ovanpå datan av `build_map.py`
@@ -239,6 +242,9 @@ python scripts/modeller.py --katalog             # prova alla byggnader i moddka
 
 Spelets marktexturer och trädmodeller hämtas från Windows-datorn: kör `tools/spel_export.ps1`,
 kopiera zip-filen till servern och kör `python scripts/speltexturer.py data/FS25_speltexturer.zip`.
+Spelets egna byggnader som kartan använder (spannmålsmottagningen, gårdshuset, maskinhallen och silon) och
+byggnader ur spelet i katalogen visas som spelets modeller när deras filer finns i `data/spel`. Med byggeditorn igång
+hämtar `spel_export.ps1 -Server ClaudeVM:8080` dem, hela byggnadens mapp, och då görs modellerna om direkt.
 Moddarnas modeller lånar ofta texturer ur spelet. `modeller.py` listar dem som saknas
 (`build/modeller/saknas.txt`), och med byggeditorn igång hämtar exportskriptet listan själv:
 `spel_export.ps1 -Server ClaudeVM:8080`. Kör sedan `python scripts/modeller.py --katalog --om` så att
