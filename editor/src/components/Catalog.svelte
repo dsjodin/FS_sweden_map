@@ -96,8 +96,8 @@
         {:else}<p class="muted">Inga träffar. Kör fordon_katalog.py om katalogen är tom.</p>{/each}
       {:else}
         {#each buildings.slice(0, LIMIT) as { c, s } (c.path)}
-          <button class="card" class:good={foot && !c.guess && s < 3} onclick={() => pickBuilding(c)} title={c.file}>
-            {#if c.thumb}<img src={c.thumb} alt="" loading="lazy" />{:else}<span class="ph"></span>{/if}
+          <button class="card" class:good={foot && !c.guess && s < 3} onclick={() => pickBuilding(c)} title={c.no_image ? `${c.file}\nIngen bild: ${c.no_image}` : c.file}>
+            {#if c.thumb}<img src={c.thumb} alt="" loading="lazy" />{:else}<span class="ph noimg">ingen bild</span>{/if}
             <b>{c.name}</b><span class="muted small">{c.mod || 'spelet'}{c.category ? ', ' + c.category : ''}</span>
             <span class="small">{c.guess ? 'mått saknas' : `${c.width} × ${c.length} m`}{foot && !c.guess ? `, ±${s.toFixed(1)} m` : ''}</span>
           </button>
@@ -125,6 +125,7 @@
   .card:hover { border-color: var(--accent); background: var(--accent-soft); }
   .card.good { border-color: var(--ok); }
   .card img, .ph { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 5px; background: var(--panel-2); margin-bottom: 4px; }
+  .noimg { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; }
   .card b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .more { padding: 0 16px 12px; }
 </style>

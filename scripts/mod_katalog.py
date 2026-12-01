@@ -325,16 +325,20 @@ def scan(z, mod, path_of, items, show_other=False, keep=None):
         if not info["name"] or info["name"].startswith("$l10n_"):   # spelets egna textnycklar
             info["name"] = PurePosixPath(name).stem
         img_name = find_image(z, name, info["image"].replace("$data/", "data/") if info["image"] else "")
-        thumb = None
-        if img_name:
+        thumb = no_image = None
+        if not info["image"]:
+            no_image = "ingen <image> i xml-filen"
+        elif not img_name:
+            no_image = f"{info['image']} finns inte i arkivet"
+        else:
             try:
                 im = Image.open(io.BytesIO(z.read(img_name))).convert("RGBA")
                 im.thumbnail((THUMB, THUMB))
                 thumb = f"img/{len(items):04d}.png"
                 im.save(OUT / thumb)
-            except Exception:   # noqa: BLE001 - okänt DDS-format: visa utan bild
-                thumb = None
-        items.append({**info, "mod": mod, "file": name, "path": path_of(name), "thumb": thumb})
+            except Exception as e:   # noqa: BLE001 - okänt DDS-format: visa utan bild
+                no_image = f"{img_name} kunde inte läsas ({type(e).__name__}: {e})"
+        items.append({**info, "mod": mod, "file": name, "path": path_of(name), "thumb": thumb, "no_image": no_image})
     return n_xml, n_found
 
 
@@ -420,7 +424,7 @@ def main():
             size += " (ur modellfilen)"
         text = " ".join(str(it[k] or "spelet") for k in ("name", "mod", "category", "file", "type")).lower()
         img = (f'<img src="{it["thumb"]}" loading="lazy" alt="">' if it["thumb"]
-               else '<div class="noimg">ingen bild</div>')
+               else f'<div class="noimg" title="{html.escape(it["no_image"] or "")}">ingen bild</div>')
         cards.append(
             f'<div class="card" data-text="{html.escape(text)}">{img}<div class="body">'
             f'<div class="name">{html.escape(it["name"] or PurePosixPath(it["file"]).stem)}</div>'
@@ -430,6 +434,16 @@ def main():
     (OUT / "index.html").write_text(PAGE.replace("__COUNT__", str(len(items))).replace("__MODS__", str(len(mods)))
                                     .replace("__CARDS__", "\n".join(cards)), encoding="utf-8")
     (OUT / "katalog.json").write_text(json.dumps(items, indent=1, ensure_ascii=False), encoding="utf-8")
+    missing = [i for i in items if i["no_image"]]
+    (OUT / "bilder_saknas.txt").write_text("".join(f"{i['path']}\t{i['no_image']}\n" for i in missing), encoding="utf-8")
+    if missing:
+        why = {}
+        for i in missing:
+            k = ("ingen <image>" if i["no_image"].startswith("ingen") else "bilden finns inte i arkivet"
+                 if i["no_image"].endswith("arkivet") else "bilden kunde inte läsas")
+            why[k] = why.get(k, 0) + 1
+        print(f"  {len(missing)} utan bild: " + ", ".join(f"{k} {v}" for k, v in sorted(why.items()))
+              + f". Varför per byggnad: {(OUT / 'bilder_saknas.txt').relative_to(ROOT)}")
     print(f"Skrev {OUT.relative_to(ROOT)}/index.html ({len(items)} byggnader, "
           f"{sum(1 for i in items if i['thumb'])} med bild)")
     return 0

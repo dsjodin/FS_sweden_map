@@ -9,6 +9,7 @@ export interface Building {          // Topografi 10:s byggnadskontur
 export interface CatalogItem {       // moddbyggnad, eller spelets byggnad med mod null (mod_katalog.py)
   path: string; mod: string | null; name: string; category?: string; file: string;
   width: number; length: number; guess?: boolean; thumb?: string | null;
+  no_image?: string | null;          // varför butiksbilden saknas (mod_katalog.py)
 }
 export interface Placed {            // placerad moddbyggnad (byggnader.json)
   ref: number | string; file: string; mod: string | null; name: string; thumb?: string | null;
