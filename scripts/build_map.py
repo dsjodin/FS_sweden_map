@@ -458,7 +458,7 @@ def build(project, args):
     osm = osm[:2] + (water.snap_lines(game, world, osm[2]),) + osm[3:]   # vattendragen till dikets botten
     drawings = drawn.load(project, world)                   # byggeditorns ritningar
     # Vägarna hela mellan korsningarna. Bitar som byggeditorn tagit över eller tagit bort behåller sina id.
-    taken = {d["ersatter"] for d in drawings if d.get("ersatter")}
+    taken = drawn.replaced_ids(drawings)
     roads = drawn.merge_roads(osm[1], taken)
     print(f"  Vägar: {len(osm[1])} bitar blev {len(roads)} vägar (delade i korsningar och där klassen byts)")
     osm = (osm[0], roads) + osm[2:]
@@ -478,7 +478,7 @@ def build(project, args):
     cut = obstacles(osm[1], osm[2], world, osm[0])
     skiften = load_skiften(project, world, cut)
     save_base_fields(project.build / "falt_bas.json", skiften, world)
-    replaced = {d["ersatter"] for d in drawings if d.get("ersatter")}    # fält som byggeditorn tagit över
+    replaced = drawn.replaced_ids(drawings)                 # fält som byggeditorn tagit över
     fields = drawn.apply_fields([t[:3] for t in skiften if t[3] not in replaced], drawings, cut,
                                 world.square(FIELD_EDGE), FIELD_SHRINK)      # ritade åkrar: konturen är gränsen
     properties = fastigheter.load(project, world)          # verkliga fastighetsgränser, om de finns

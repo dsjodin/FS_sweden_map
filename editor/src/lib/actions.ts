@@ -1,7 +1,7 @@
 // Åtgärder som verktygen, egenskapspanelen, tangentbordet och Claude delar. Varje åtgärd ändrar
 // tillståndet och avslutar med editor.commit(), så att det sparas och blir ett steg att ångra.
 import { api } from './api';
-import { bboxOf, curve, fit, inside, nearestOnSegment, overlaps, placeOnContour, startRot, wrap180 } from './geo';
+import { bboxOf, curve, fit, inside, joinLines, nearestOnSegment, overlaps, placeOnContour, startRot, wrap180 } from './geo';
 import { editor } from './state.svelte';
 import type { BaseField, Building, CatalogItem, Drawing, GenRoad, GenWater, LandArea, Pt } from './types';
 import { allVehicles, members, removeGroup, rotateGroup } from './vehicles';
@@ -12,7 +12,7 @@ import { isRemoved, toggleRemoved } from './sparfil';
 export const isNet = (d: Drawing) => d.kind === 'väg' || d.kind === 'vatten';
 export const isWaterLine = (d: Drawing) => d.kind === 'vatten' && !!editor.data?.waterLines[d.type || ''];
 export const isArea = (d: Drawing) => d.kind === 'yta' || d.kind === 'plantering' || (d.kind === 'vatten' && !isWaterLine(d));
-export const replacedIds = () => new Set(editor.drawings.filter(d => d.ersatter).map(d => d.ersatter!));
+export const replacedIds = () => new Set(editor.drawings.flatMap(d => [d.ersatter, ...(d.ersatter_fler || [])].filter(Boolean) as string[]));
 /** Punkten i en yta med hål. */
 export const insideArea = (p: Pt, pts: Pt[], halen?: Pt[][]) => inside(p, pts) && !(halen || []).some(h => inside(p, h));
 /** Fälten från bygget som inte tagits över eller tagits bort. */
@@ -196,6 +196,14 @@ export function snapPoint(p: Pt, exclude: Drawing | null, reach = 3): Pt {
 
 /** Ta över en väg eller ett vatten från datan som en ritad kopia. */
 export function adoptGen(what: 'väg' | 'vatten', f: GenRoad | GenWater): Drawing {
+  editor.drawings.push(genToDrawing(what, f));
+  const made = editor.drawings[editor.drawings.length - 1];
+  editor.sel = { kind: 'drawing', d: made, pt: -1 };
+  editor.commit('drawings');
+  return made;
+}
+/** En väg eller ett vatten från datan som en ritning (en kopia som ersätter originalet), utan att spara. */
+function genToDrawing(what: 'väg' | 'vatten', f: GenRoad | GenWater): Drawing {
   const d = editor.data!;
   let n: Drawing;
   if (what === 'väg') {
@@ -208,11 +216,50 @@ export function adoptGen(what: 'väg' | 'vatten', f: GenRoad | GenWater): Drawin
   } else {
     n = { kind: 'vatten', type: 'sjö', djup: d.waterAreas['sjö'] ?? 2, points: f.points.map(p => [...p] as Pt), ersatter: f.id };
   }
-  editor.drawings.push(n);
-  const made = editor.drawings[editor.drawings.length - 1];
+  return n;
+}
+
+// --- Slå ihop vägar och vattendrag ---------------------------------------------------------------------
+/** En väg eller ett vattendrag, ritad eller från datan, som kan slås ihop. */
+export type NetPart = { d: Drawing } | { what: 'väg' | 'vatten'; f: GenRoad | GenWater };
+const LINE_MAX_GAP = 200;      // m: längre glapp är troligen ett misstag
+
+/** Vad delen är för ihopslagning: väg, vattendrag, eller null (en vattenyta eller annat). */
+export function netKind(p: NetPart): 'väg' | 'vatten' | null {
+  if ('d' in p) return p.d.kind === 'väg' ? 'väg' : isWaterLine(p.d) ? 'vatten' : null;
+  return p.what === 'väg' ? 'väg' : (p.f as GenWater).linje ? 'vatten' : null;
+}
+/** Det valda som en del att slå ihop, eller null. */
+export function selectedNet(): NetPart | null {
+  const s = editor.sel;
+  if (s?.kind === 'drawing') return { d: s.d };
+  if (s?.kind === 'gen') return { what: s.what, f: s.f };
+  return null;
+}
+export const sameNet = (a: NetPart, b: NetPart) => ('d' in a && 'd' in b ? a.d === b.d : 'f' in a && 'f' in b && a.f.id === b.f.id);
+
+/** Slå ihop b med a till en ritad väg eller ett ritat vattendrag med a:s inställningar. Ändarna som ligger
+ *  närmast varandra fogas ihop, och ett glapp blir en rak bit. Det ihopslagna ersätter allt från datan som
+ *  delarna bestod av ("ersatter" och "ersatter_fler"). Returnerar ett felmeddelande, eller null. */
+export function joinNet(a: NetPart, b: NetPart): string | null {
+  const ka = netKind(a), kb = netKind(b);
+  if (!ka || !kb) return 'Bara vägar och vattendrag (inte sjöar och dammar) kan slås ihop.';
+  if (ka !== kb) return 'En väg och ett vattendrag kan inte slås ihop.';
+  if (sameNet(a, b)) return 'Välj en annan väg eller ett annat vattendrag.';
+  const da = 'd' in a ? a.d : genToDrawing(a.what, a.f), db = 'd' in b ? b.d : genToDrawing(b.what, b.f);
+  if (!da.points?.length || !db.points?.length) return 'Någon av dem saknar punkter.';
+  const { pts, gap } = joinLines(da.points, db.points);
+  if (gap > LINE_MAX_GAP) return `Ändarna ligger ${Math.round(gap)} m från varandra. Rita hellre en ny ${ka === 'väg' ? 'väg' : 'bit'} mellan dem.`;
+  const ids = [da.ersatter, ...(da.ersatter_fler || []), db.ersatter, ...(db.ersatter_fler || [])].filter(Boolean) as string[];
+  da.points = pts;
+  if (ids.length) { da.ersatter = ids[0]; if (ids.length > 1) da.ersatter_fler = ids.slice(1); else delete da.ersatter_fler; }
+  if ('d' in b) editor.drawings = editor.drawings.filter(x => x !== b.d);
+  if (!('d' in a)) editor.drawings.push(da);
+  const made = 'd' in a ? a.d : editor.drawings[editor.drawings.length - 1];
   editor.sel = { kind: 'drawing', d: made, pt: -1 };
   editor.commit('drawings');
-  return made;
+  editor.note(gap >= 0.5 ? `Ihopslagna. Glappet på ${gap.toLocaleString('sv-SE')} m fylls med en rak bit.` : 'Ihopslagna.');
+  return null;
 }
 
 export function removeGen(what: 'väg' | 'vatten', f: GenRoad | GenWater) {

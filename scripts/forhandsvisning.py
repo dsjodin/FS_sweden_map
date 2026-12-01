@@ -140,7 +140,7 @@ class Preview:
             lap("läsa underlaget")
             ds = drawn.parse(items, w)
             # Vägar och vatten som tas över målas inte av datans original: samma apply_land som bygget.
-            replaced = {d["ersatter"] for d in items if d.get("ersatter")}
+            replaced = drawn.replaced_ids(items)
             areas, roads, waterways = drawn.apply_land(self._data(replaced), ds, bm.ROAD_STYLE, bm.WATER_CUT,
                                                        replace=False)[:3]
             found = broar.crossings([(bm.ROAD_STYLE[c][1], ln) for c, ln in roads], waterways,

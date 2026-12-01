@@ -56,7 +56,10 @@
   <Section title="{sel.what === 'väg' ? 'Väg' : (f as GenWater).linje ? 'Vattendrag' : 'Vattenyta'} från datan">
     <div>{f.klass}{sel.what === 'väg' ? `, ${(D.roadStyle[f.klass] || ['', 4])[1]} m` : ''}</div>
     <div class="row"><button class="btn primary" onclick={() => adoptGen(sel.what, f)}>Ta över och ändra</button>
-      <button class="btn danger" onclick={() => removeGen(sel.what, f)}>Ta bort helt</button></div>
+      <button class="btn danger" onclick={() => removeGen(sel.what, f)}>Ta bort helt</button>
+      {#if sel.what === 'väg' || (f as GenWater).linje}
+        <button class="btn" class:on={editor.tool === 'ihopvag'} onclick={() => editor.setTool('ihopvag')}>Slå ihop med … (J)</button>{/if}</div>
+    {#if editor.tool === 'ihopvag'}<p class="small">Klicka på {sel.what === 'väg' ? 'vägen' : 'vattendraget'} som ska fogas till den här.</p>{/if}
     <p class="muted small">När du tar över blir den en ritad kopia, och bygget använder den i stället för originalet. Tar du bort kopian
       kommer originalet tillbaka.</p>
   </Section>
@@ -125,8 +128,14 @@
     <div class="row">
       {#if (d.kind === 'väg' || isWaterLine(d)) && pt > 0 && pt < (d.points?.length ?? 0) - 1}
         <button class="btn" onclick={() => splitAt(d, pt)}><Scissors size={14} />Dela vid punkten</button>{/if}
+      {#if d.kind === 'väg' || isWaterLine(d)}
+        <button class="btn" class:on={editor.tool === 'ihopvag'} onclick={() => editor.setTool('ihopvag')}>Slå ihop med … (J)</button>{/if}
       <button class="btn danger" onclick={deleteSelected}><Trash2 size={14} />{d.ersatter ? 'Ta bort ändringen' : 'Ta bort'}</button>
     </div>
+    {#if editor.tool === 'ihopvag'}<p class="small">Klicka på {d.kind === 'väg' ? 'vägen' : 'vattendraget'} som ska fogas till den här.
+      Närmaste ändar fogas ihop, och ett glapp blir en rak bit.</p>{/if}
+    {#if d.ersatter_fler?.length}<p class="muted small">Ihopslagen av {d.ersatter_fler.length + 1} från datan. Tar du bort den kommer de
+      tillbaka som de var.</p>{/if}
     <p class="muted small">Dra de stora punkterna, dra en liten punkt för att lägga till en ny, högerklicka (eller <kbd>Alt</kbd>+klicka) för att
       ta bort en punkt. Klicka på en punkt för att kunna dela där.</p>
   </Section>
