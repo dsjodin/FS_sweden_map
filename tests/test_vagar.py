@@ -75,6 +75,25 @@ def test_ihopslagen_ersatter_alla_original():
     assert kvar.count("småväg") == 1 and any(cls.startswith("ritad grusväg") for cls in kvar)
 
 
+def test_ritad_vag_ersatter_vagar_pa_samma_stalle():
+    """En ritad väg tar bort datans vägar som ligger på samma ställe även om "ersatter" pekar på ett id som inte
+    finns längre (som på användarens karta: länsvägen delad i tre bitar, och en väg två gånger med olika klass).
+    En väg som bara korsar den ritade vägen ligger kvar."""
+    from types import SimpleNamespace as NS
+    w = NS(e0=0.0, n0=0.0)
+    raw = [("länsväg", L([(-302.8, -606.2), (-293.7, -582.9)])), ("länsväg", L([(-293.7, -582.9), (-289.8, -574.3)])),
+           ("länsväg", L([(-289.8, -574.3), (-273.8, -538.2)])),
+           ("gårdsväg/infart", L([(-273.8, -538.2), (-302.8, -606.2)])),            # samma väg baklänges
+           ("småväg", L([(-320, -570), (-260, -580)]))]                            # korsar bara
+    ritad = {"kind": "väg", "type": "grusväg", "width": 3.5, "ersatter": "finns-inte",
+             "geom": L([(-302.8, -606.2), (-293.7, -582.9), (-293.3, -582.0), (-273.8, -538.2)])}
+    osm = ([], raw, [], [], [], [])
+    out = dr.apply_land(osm, [ritad], {})
+    kvar = [c for c, _ in out[1]]
+    assert kvar.count("länsväg") == 0 and "gårdsväg/infart" not in kvar and "småväg" in kvar, kvar
+    assert sum(c.startswith("ritad grusväg") for c in kvar) == 1
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

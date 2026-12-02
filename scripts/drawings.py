@@ -87,6 +87,8 @@ NO_TREES = "inga träd"
 GRASS_ONLY = "gräshöjd"
 HEIGHT_ONLY = "höjd"
 HOLME = "åkerholme"
+COINCIDE = 1.5                  # m utanför en ritad vägs kant där en väg från datan räknas som samma väg
+COINCIDE_SHARE = 0.9            # andel av datavägen som ska ligga där för att den ska tas bort
 HEIGHT_STROKE = "höjddrag"      # höjdpenseln: ett drag som höjer eller sänker marken längs vägen
 HEIGHT_CLONE = "höjdklon"       # klonpenseln: ett drag som kopierar höjden från en punkt bredvid
 STROKE_WIDTH = (2.0, 400.0)     # m, dragets bredd
@@ -363,6 +365,19 @@ def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
                                                                     if g.geom_type == "LineString"]
             new_roads += [(cls, p) for p in parts if p.length > 1]
         roads = new_roads
+    # En ritad väg ersätter datans vägar som ligger på samma ställe, även när "ersatter" inte träffar (datan har
+    # delats annorlunda sedan vägen togs över, eller har samma väg två gånger med olika klass). Annars ligger
+    # två vägar på varandra: dubbla trummor där en bäck korsar, och ett vägdike som korsar den andra vägen.
+    corridors = [d["geom"].buffer(road_width(d) / 2 + COINCIDE) for d in drawings if d["kind"] == "väg"]
+    if corridors:
+        tree = shapely.STRtree(corridors)
+        kept = []
+        for cls, line in roads:
+            near = tree.query(line)
+            if any(line.intersection(corridors[i]).length >= COINCIDE_SHARE * line.length for i in near):
+                continue
+            kept.append((cls, line))
+        roads = kept
     n_ditch = 0
     for d in drawings:
         if d["kind"] == "väg":
