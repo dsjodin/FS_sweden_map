@@ -808,9 +808,10 @@ def _convert_and_store(ref, key, dst):
 
 
 def map_game_files(project_dir):
-    """Spelets byggnader ($data/...) som kartan själv använder: byggnaderna vid spannmålsmottagningen
-    (start.json), spelets byggnader i byggnader.json och objekten ur sparfilen (placeringar.json). Då hämtar
-    spel_export.ps1 -Server deras modeller utan att 3D-vyn först måste ha försökt visa dem."""
+    """Spelets byggnader och maskiner ($data/...) som kartan själv använder: byggnaderna vid
+    spannmålsmottagningen (start.json), spelets byggnader i byggnader.json, objekten ur sparfilen
+    (placeringar.json) och maskinerna (fordon.xml, fordon_andringar.json). Då hämtar spel_export.ps1 -Server
+    deras modeller utan att 3D-vyn först måste ha försökt visa dem."""
     def load(name, empty):
         try:
             v = json.loads((Path(project_dir) / name).read_text(encoding="utf-8"))
@@ -820,6 +821,12 @@ def map_game_files(project_dir):
     files = [b.get("file") for b in load("start.json", {}).get("mottagning_byggnader") or [] if isinstance(b, dict)]
     files += [b.get("file") for b in load("byggnader.json", []) if isinstance(b, dict) and not b.get("mod")]
     files += [b.get("filename") for b in load("placeringar.json", []) if isinstance(b, dict)]
+    files += [b.get("file") for b in load("fordon_andringar.json", {}).get("nya") or [] if isinstance(b, dict)]
+    try:                                         # maskinerna i sparfilen (fordon.read läser samma fil)
+        root = ET.parse(Path(project_dir) / "fordon.xml").getroot()
+        files += [v.get("filename") for v in root.findall("vehicle")]
+    except (OSError, ET.ParseError):
+        pass
     refs = {("$" + f) if f.startswith("data/") else f for f in files if isinstance(f, str)}
     return sorted(r for r in refs if r.startswith("$data/"))
 

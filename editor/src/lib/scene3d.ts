@@ -142,7 +142,7 @@ function segIndex(lines: { pts: Pt[]; half: number; closed?: boolean }[], cx: nu
 }
 
 export interface Building3D { x: number; y: number; rot: number; w: number; l: number; file?: string }
-export interface Vehicle3D { x: number; y: number; rot: number; w: number; l: number }
+export interface Vehicle3D { x: number; y: number; rot: number; w: number; l: number; file?: string }
 export type Tree3D = [number, number, string];
 export interface Line3D { pts: Pt[]; color: number; closed?: boolean }
 export interface Overlay3D { lines: Line3D[]; points: { p: Pt; color: number }[] }
@@ -191,7 +191,7 @@ export class Scene3D {
   private modelReady = new Map<string, Part[] | null>();   // modeller som har kommit (eller saknas: null)
   private loader = new GLTFLoader();
   private modelInfo = { ok: 0, fel: new Set<string>(), asked: 0, done: 0 };
-  private bgen = 0; private tgen = 0;
+  private bgen = 0; private tgen = 0; private vgen = 0;
   private treeCenter: Pt | null = null; private treeBusy = false; private treePending = false;
   private treeList: Tree3D[] = [];
   private buildings: Building3D[] = [];
@@ -605,9 +605,10 @@ export class Scene3D {
     this.treeCenter = null; this.updateTrees(); this.buildBuildings(); this.buildVehicles(); this.buildOverlay(false); this.buildOverlay(true);
   }
 
-  /** Startgårdens maskiner som lådor med rätt mått (spelets fordon visas inte). */
+  /** Startgårdens maskiner: spelets eller moddens modell (scripts/modeller.py), och en låda med rätt mått tills
+   *  modellen har laddats eller om den saknas. */
   private buildVehicles() {
-    const g = this.group('vehicles'), list = this.vehicles;
+    const gen = ++this.vgen, g = this.group('vehicles'), list = this.vehicles;
     if (!list.length) return;
     const box = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
                                         new THREE.MeshLambertMaterial({ color: 0xe8c33a }), list.length);
@@ -616,6 +617,21 @@ export class Scene3D {
       q.setFromAxisAngle(up, (v.rot * Math.PI) / 180), new THREE.Vector3(v.w, Math.min(3.5, Math.max(1.5, v.w)), v.l))));
     box.castShadow = true;
     g.add(box);
+    const place = (v: Vehicle3D) => new THREE.Matrix4().compose(new THREE.Vector3(v.x, this.heightAt(v.x, v.y), -v.y),
+      new THREE.Quaternion().setFromAxisAngle(up, (v.rot * Math.PI) / 180), new THREE.Vector3(1, 1, 1));
+    const byFile = new Map<string, number[]>();
+    list.forEach((v, i) => { if (v.file) { if (!byFile.has(v.file)) byFile.set(v.file, []); byFile.get(v.file)!.push(i); } });
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (const [file, idx] of byFile) {
+      this.model('ref', file).then(parts => {
+        if (!parts || gen !== this.vgen) return;
+        this.instanced(parts, idx.map(i => place(list[i])), g);
+        idx.forEach(i => box.setMatrixAt(i, zero));
+        box.instanceMatrix.needsUpdate = true;
+        this.dirty = true;
+        this.showModelStatus();
+      });
+    }
   }
 
   /** Spelets och moddarnas modeller (GLB från scripts/modeller.py) som delar att rita med instansering. */

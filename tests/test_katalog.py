@@ -60,6 +60,11 @@ def test_kartans_spelbyggnader_till_saknas():
                                               "$data/placeables/shared/sellingStationGeneric/sellingStationGeneric.xml"]
         (Path(d) / "byggnader.json").write_text("{trasig")
         assert len(modeller.map_game_files(d)) == 2
+        (Path(d) / "fordon.xml").write_text('<vehicles><vehicle filename="data/vehicles/fendt/v700/v700.xml"/>'
+                                            '<vehicle filename="$moddir$Mod/x.xml"/></vehicles>')
+        (Path(d) / "fordon_andringar.json").write_text(json.dumps({"nya": [{"file": "data/vehicles/claas/c/c.xml"}]}))
+        got = modeller.map_game_files(d)
+        assert "$data/vehicles/fendt/v700/v700.xml" in got and "$data/vehicles/claas/c/c.xml" in got and len(got) == 4
 
 
 if __name__ == "__main__":
