@@ -59,7 +59,7 @@ export interface Start {             // start.json
 }
 /** En byggnad vid spannmålsmottagningen, i dess ram: dx längs ytans bredd, dy längs längden, rot relativt ytan. */
 export interface MillBuilding { file: string; mod: string | null; name: string; w: number; l: number; dx: number; dy: number; rot: number }
-export interface Field { nr: number; fruit: string; ha: number; poly: Pt[]; start?: boolean; mark_ha?: number; pris?: number }
+export interface Field { nr: number; fruit: string; ha: number; poly: Pt[]; halen?: Pt[][]; start?: boolean; mark_ha?: number; pris?: number }
 /** Fält-läget (maps/<namn>/faltandringar.json, scripts/faltandringar.py): punkter inne i fälten och delningslinjer. */
 export interface FieldEdits { groda: { punkt: Pt; groda: string }[]; dela: Pt[][]; sla_ihop: Pt[][] }
 /** En plats från senaste bygget (build/<namn>/platser.json). */
@@ -85,7 +85,7 @@ export interface GenRoad { id: string; klass: string; points: Pt[] }
 export interface GenWater { id: string; klass: string; linje: boolean; points: Pt[] }
 export interface Background { name: string; file: string; half: number }
 /** Fält från senaste bygget före ritningarna (falt_bas.json). Delar av samma skifte har samma id. */
-export interface BaseField { id: string; block: string; kod: number | null; groda: string; ha: number; poly: Pt[] }
+export interface BaseField { id: string; block: string; kod: number | null; groda: string; ha: number; poly: Pt[]; halen?: Pt[][] }
 /** Tomt eller gårdsplan från datan (markytor.json). */
 export interface LandArea { id: string; klass: 'tomt' | 'gårdsplan'; points: Pt[]; halen: Pt[][] }
 /** Kanterna för hela kartan (kanter.json), meter. */

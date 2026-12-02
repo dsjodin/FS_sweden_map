@@ -138,6 +138,11 @@ def test_akerholme_stansar_hal_i_falt():
     assert outline.geom_type == "Polygon" and not outline.interiors
     assert not outline.contains(Point(w.e0, w.n0)) and abs(outline.area - geom.area) < 0.2 * 45
     assert drawn.no_tree_zone(ds).is_empty                          # träden på holmen står kvar
+    import json
+    path = Path(tempfile.mkdtemp()) / "falt.json"
+    bm.save_fields_for_editor(path, out, w, 0)                      # byggeditorn ritar fältet med hålet
+    saved = json.loads(path.read_text(encoding="utf-8"))[0]
+    assert len(saved["halen"]) == 1 and all(abs(x) <= 10.5 and abs(y) <= 10.5 for x, y in saved["halen"][0])
 
 
 if __name__ == "__main__":

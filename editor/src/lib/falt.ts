@@ -15,14 +15,16 @@ export const fruitSv = (f: string | undefined) => FRUIT_SV[(f || '').toLowerCase
 export const money = (v: number) => Math.round(v).toLocaleString('sv-SE') + ' €';
 
 /** Grödan som valts för fältet i editorn, om någon. */
-export function cropOf(f: Field) { return editor.FE.groda.find(g => inside(g.punkt, f.poly)); }
+export function cropOf(f: Field) { return editor.FE.groda.find(g => inField(g.punkt, f)); }
+/** Punkten i fältet, inte i ett hål (en åkerholme). */
+export const inField = (p: Pt, f: Field) => inside(p, f.poly) && !(f.halen || []).some(h => inside(p, h));
 /** Grödan som fältet får: den valda, annars den från senaste bygget. Gemener, som falt.json. */
 export function fruitOf(f: Field): string { const o = cropOf(f); return o ? o.groda.toLowerCase() : f.fruit; }
 
 /** Välj gröda för fältet ('' = som i datan). at är en punkt inne i fältet. */
 export function setCrop(f: Field, fruit: string, at: Pt) {
-  editor.FE.groda = editor.FE.groda.filter(g => !inside(g.punkt, f.poly));
-  if (fruit) editor.FE.groda.push({ punkt: inside(at, f.poly) ? at : f.poly[0], groda: fruit });
+  editor.FE.groda = editor.FE.groda.filter(g => !inField(g.punkt, f));
+  if (fruit) editor.FE.groda.push({ punkt: inField(at, f) ? at : f.poly[0], groda: fruit });
   editor.commit('falt');
 }
 export function removeFieldEdit(what: 'dela' | 'sla_ihop', i: number) {

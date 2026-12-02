@@ -99,7 +99,7 @@ export function hitTest(p: Pt, tol: number): Hit | null {
         const d = editor.drawings[i];
         if (d.kind === 'yta' && d.points && insideArea(p, d.points, d.halen)) return { kind: 'drawing', d };
       }
-      for (const f of openFields()) if (inside(p, f.poly)) return { kind: 'genfield', f };
+      for (const f of openFields()) if (insideArea(p, f.poly, f.halen)) return { kind: 'genfield', f };
       for (const a of openLand()) if (insideArea(p, a.points, a.halen)) return { kind: 'genland', a };
       return null;
     }
@@ -153,14 +153,14 @@ export function hitTest(p: Pt, tol: number): Hit | null {
       const m = shownMill();
       if (m && inside(p, millCorners(m))) return { kind: 'mill' };
       if (editor.start.gard && inside(p, farmCorners(editor.start, ...editor.start.gard))) return { kind: 'farm' };
-      for (const f of data.fields) if (inside(p, f.poly)) return { kind: 'field', f };
+      for (const f of data.fields) if (insideArea(p, f.poly, f.halen)) return { kind: 'field', f };
       return null;
     }
     case 'falt': {
       const fe = editor.FE;
       for (let i = fe.dela.length - 1; i >= 0; i--) if (distToLine(p, fe.dela[i]) <= Math.max(tol, 2)) return { kind: 'fieldedit', what: 'dela', i };
       for (let i = fe.sla_ihop.length - 1; i >= 0; i--) if (distToLine(p, fe.sla_ihop[i]) <= Math.max(tol, 2)) return { kind: 'fieldedit', what: 'sla_ihop', i };
-      for (const f of data.fields) if (inside(p, f.poly)) return { kind: 'field', f };
+      for (const f of data.fields) if (insideArea(p, f.poly, f.halen)) return { kind: 'field', f };
       return null;
     }
     case 'fordon': {

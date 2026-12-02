@@ -163,7 +163,8 @@
     if (m === 'mala') {
       for (const d of editor.drawings) if (d.kind === 'yta' && d !== selD && d.type !== 'inga träd' && d.points)
         lines.push({ pts: d.points, color: 0xffffff, closed: true });
-      for (const f of openFields()) if (!(sel?.kind === 'genfield' && sel.id === f.id)) lines.push({ pts: f.poly, color: 0xd9822b, closed: true });
+      for (const f of openFields()) if (!(sel?.kind === 'genfield' && sel.id === f.id))
+        for (const r of [f.poly, ...(f.halen || [])]) lines.push({ pts: r, color: 0xd9822b, closed: true });
       for (const a of openLand()) if (!(sel?.kind === 'genland' && sel.a.id === a.id)) lines.push({ pts: a.points, color: 0xa5d66f, closed: true });
     }
     if (m === 'vag') for (const d of editor.drawings) if (isNet(d) && d !== selD && d.points)
@@ -175,7 +176,10 @@
       if (trig) lines.push({ pts: Array.from({ length: 24 }, (_, k) => [trig[0] + 6 * Math.cos(k * Math.PI / 12), trig[1] + 6 * Math.sin(k * Math.PI / 12)] as Pt),
                              color: 0xff6d00, closed: true });
       const own = s0.falt.length > 0;
-      for (const f of d0.fields) lines.push({ pts: f.poly, color: (own ? s0.falt.some(p => inside(p, f.poly)) : f.start) ? 0xe53935 : 0xffb347, closed: true });
+      for (const f of d0.fields) {
+        const color = (own ? s0.falt.some(p => inside(p, f.poly)) : f.start) ? 0xe53935 : 0xffb347;
+        for (const r of [f.poly, ...(f.halen || [])]) lines.push({ pts: r, color, closed: true });   // hålen (åkerholmar) också
+      }
     }
     return { lines, points: [] };
   }
