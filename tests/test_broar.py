@@ -43,6 +43,22 @@ def test_korsningar():
     assert [c["id"] for c in again] == [c["id"] for c in found]    # samma id varje gång
 
 
+def test_sicksack_vid_vagen_blir_en_korsning():
+    """Ett vattendrag som sicksackar över vägen (korsar den tre gånger på några meter) ger en trumma, med
+    vattnets riktning ur hela sträckan i stället för ur sicksacken."""
+    w = world()
+    road = LineString([(w.e0 - 100, w.n0), (w.e0 + 100, w.n0)])
+    e, n = w.e0, w.n0                                    # huvudriktning nord–syd, sicksack ±3 m kring vägen
+    stream = LineString([(e, n - 60), (e, n - 3), (e + 4, n + 1.5), (e - 2, n - 1.5), (e + 3, n + 3), (e + 1, n + 60)])
+    found = broar.crossings([(5.0, road)], [("vattendrag", stream)], [])
+    assert len(found) == 1, found
+    flow = found[0]["flow"] % 180
+    assert abs(flow - 90) < 15, flow                     # nord–syd, inte längs vägen
+    assert abs(found[0]["n"] - n) < 0.01 and abs(found[0]["e"] - e) < 4
+    twice = LineString([(e - 30, n - 50), (e - 30, n + 10), (e + 30, n + 10), (e + 30, n - 50)])
+    assert len(broar.crossings([(5.0, road)], [("vattendrag", twice)], [])) == 2     # 60 m isär: två
+
+
 def test_installningar():
     w = world()
     road, stream, lake = scene(w)
