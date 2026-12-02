@@ -109,7 +109,7 @@ def emit_foliage_system(layers_el):
             sub(fml, "FoliageType", name=t["name"], foliageXmlId=R.fid(t["foliage"]))
 
 
-def build_terrain(cfg, scene):
+def build_terrain(cfg, scene, emit_layers=None):
     t = sub(scene, "TerrainTransformGroup", name="terrain", static="true",
             collisionFilterGroup="0x100", collisionFilterMask="0xfffff9c3", nodeId=nid(),
             heightMapId=R.fid("data/map_dem.png"), patchSize="65", heightScale=HEIGHT_SCALE,
@@ -130,7 +130,7 @@ def build_terrain(cfg, scene):
     # CombinedLayers + 21 CombinedOverlayLayers) reproduced from base_terrain_layers.json (extracted from
     # base-game mapUS). The terrain shader/cache build REQUIRES this standard structure - a 1-layer terrain
     # crashes the cache build. Empty terrain: grass01 weight = full, every other layer = shared blank weight.
-    emit_layer_block(layers)
+    (emit_layers or emit_layer_block)(layers)
 
     # 3) terrainDetail - ground-state decals (blank density -> only value 0 shows)
     td = sub(layers, "DetailLayer", name="terrainDetail", densityMapId=R.fid("data/densityMap_ground.gdm"),
@@ -165,7 +165,7 @@ def build_terrain(cfg, scene):
                 sub(g, "Option", value=val, name=label)
 
 
-def build(cfg, out_i3d):
+def build(cfg, out_i3d, emit_layers=None):
     root = ET.Element("i3D", {
         "name": cfg.i3d, "version": "1.6",
         "xmlns:xsi": "http://www.w3.org/2001/XMLSchema-instance",
@@ -200,7 +200,7 @@ def build(cfg, out_i3d):
         lastShadowMapSplitBboxMax="1024,148,1024", range="10000", scattering="true")
     sub(scene, "Camera", name="persp", translation="0 60 0", rotation="-30 0 0", visibility="false",
         nodeId=nid(), fov="60", nearClip="0.1", farClip="10000", orthographicHeight="2200")
-    build_terrain(cfg, scene)
+    build_terrain(cfg, scene, emit_layers)
     if not cfg.micro_displacement:
         # Kill washboard/diamond corrugation on non-flat terrain WITHOUT breaking the tire-track/snow systems.
         # The corrugation comes from the PER-LAYER micro-tessellation attrs (`displacementMaxHeight` /

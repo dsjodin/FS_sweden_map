@@ -92,7 +92,7 @@ def land_shapes(project, world):
     except SystemExit as e:                  # osm.json saknas: editorn fungerar ändå, utan dessa varningar
         print(f"  Vägar och vatten saknas, så de varningarna blir inte av: {e}", file=sys.stderr)
         return {"roads": [], "water": [], "streams": []}
-    areas, roads, waterways = osm[0], osm[1], osm[2]
+    areas, roads, waterways = osm.areas, osm.roads, osm.waterways
     sq = world.square(-20)
 
     def rel(coords):

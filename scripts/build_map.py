@@ -62,7 +62,7 @@ import gen_configs  # noqa: E402
 import gen_data  # noqa: E402
 import gen_i3d  # noqa: E402
 import mapcfg  # noqa: E402
-from analyze_area import load_features  # noqa: E402
+from analyze_area import Land, load_features  # noqa: E402
 import fs25_objects as obj  # noqa: E402
 import landcover  # noqa: E402
 import water  # noqa: E402
@@ -368,7 +368,7 @@ def surrounding_fields(project, world):
 def ground_labels(osm, world, fields, res, overrides=()):
     """Etikettbild (index i GROUND) för marklagren, 1 pixel per meter. overrides = [(marklager, yta)]
     från byggeditorns ritningar målas över fält och skog, före vägarna."""
-    return paint_over(ground_base(osm[0], world, fields, res, osm[4]), osm[1], world, overrides)
+    return paint_over(ground_base(osm.areas, world, fields, res, osm.buildings), osm.roads, world, overrides)
 
 
 def ground_base(areas, world, fields, res, buildings=()):
@@ -457,27 +457,27 @@ def build(project, args):
     game, base, real_max = make_dem(project, world, args.floor)
     print("Fält och marklager ...")
     osm, sources = load_land(project, world)
-    osm = osm[:2] + (water.snap_lines(game, world, osm[2]),) + osm[3:]   # vattendragen till dikets botten
+    osm = osm._replace(waterways=water.snap_lines(game, world, osm.waterways))   # vattendragen till dikets botten
     drawings = drawn.load(project, world)                   # byggeditorns ritningar
     # Vägarna hela mellan korsningarna. Bitar som byggeditorn tagit över eller tagit bort behåller sina id.
     taken = drawn.replaced_ids(drawings)
-    roads = drawn.merge_roads(osm[1], taken)
-    print(f"  Vägar: {len(osm[1])} bitar blev {len(roads)} vägar (delade i korsningar och där klassen byts)")
-    osm = (osm[0], roads) + osm[2:]
+    roads = drawn.merge_roads(osm.roads, taken)
+    print(f"  Vägar: {len(osm.roads)} bitar blev {len(roads)} vägar (delade i korsningar och där klassen byts)")
+    osm = osm._replace(roads=roads)
     drawn.save_for_editor(project.build, osm, world)        # vägar och vatten att ta över i byggeditorn
     if drawings:
         print(f"  Ritningar från byggeditorn: {sum(d['kind'] == 'yta' for d in drawings)} ytor, "
               f"{sum(d['kind'] == 'väg' for d in drawings)} vägar, {sum(d['kind'] == 'vatten' for d in drawings)} vatten")
     osm = drawn.apply_land(osm, drawings, ROAD_STYLE, WATER_CUT)
     # Broar där vägarna korsar vatten (broar.py): bara geometrin nu, höjderna efter planeringen.
-    crossings = broar.crossings([(ROAD_STYLE[c][1], ln) for c, ln in osm[1]], osm[2],
-                                [p for c, g in osm[0] if c == "water" for p in water._polys(g) if p.area > 50])
+    crossings = broar.crossings([(ROAD_STYLE[c][1], ln) for c, ln in osm.roads], osm.waterways,
+                                [p for c, g in osm.areas if c == "water" for p in water._polys(g) if p.area > 50])
     bridge_items = broar.resolve(crossings, broar.load(project), world)
     bro = [b for b in bridge_items if b["typ"] == "bro"]
     trummor = [b for b in bridge_items if b["typ"] == "trumma"]
     if crossings:
         print(f"  Korsningar mellan väg och vatten: {len(crossings)}, varav {len(bro)} broar och {len(trummor)} trummor")
-    cut = obstacles(osm[1], osm[2], world, osm[0])
+    cut = obstacles(osm.roads, osm.waterways, world, osm.areas)
     skiften = load_skiften(project, world, cut)
     save_base_fields(project.build / "falt_bas.json", skiften, world)
     replaced = drawn.replaced_ids(drawings)                 # fält som byggeditorn tagit över
@@ -488,8 +488,8 @@ def build(project, args):
         fields = fastigheter.assign_fields(fields, properties, MIN_FIELD_HA)
         print(f"  Fastigheter: {len(properties)} inom kartan, {len(fields)} fält efter delning längs gränserna")
     fields = faltandringar.apply(fields, faltandringar.load(project, world), cut, MIN_FIELD_HA)   # Fält-läget
-    base_labels = ground_base(osm[0], world, fields, cfg.weight_res, osm[4])
-    labels = paint_over(base_labels, osm[1], world, drawn.overrides(drawings, osm[4]), [broar.footprint(b) for b in bro])
+    base_labels = ground_base(osm.areas, world, fields, cfg.weight_res, osm.buildings)
+    labels = paint_over(base_labels, osm.roads, world, drawn.overrides(drawings, osm.buildings), [broar.footprint(b) for b in bro])
 
     # Farmlands. FS25 tillåter bara ett fält per markområde ("There already exists field X on farmland Y",
     # fält nummer två och framåt försvinner), så varje fält blir ett eget markområde, med fält nummer N på
@@ -528,7 +528,7 @@ def build(project, args):
     n_named = len(fields) + len(lone)
 
     print("Gård, spannmålsmottagning och planering ...")
-    areas, roads, _ww, _rail, buildings, _pl = osm
+    areas, roads, buildings = osm.areas, osm.roads, osm.buildings
     field_union = unary_union([g.buffer(3) for g, _, _ in fields])
     inner = world.square(150)
     forests = [g for c, g in areas if c in landcover.FORESTS]
@@ -565,17 +565,17 @@ def build(project, args):
     _npy(preview_dir / "hojd_bas.npy", game)
     _png(preview_dir / "marklager_bas.png", base_labels)
     # Förhandsvisningen målar fälten själv (falt_bas.json), så att övertagna fält och ändrade kanter syns.
-    _png(preview_dir / "marklager_utan_falt.png", ground_base(osm[0], world, [], cfg.weight_res, osm[4]))
+    _png(preview_dir / "marklager_utan_falt.png", ground_base(osm.areas, world, [], cfg.weight_res, osm.buildings))
     drawn.write_atomic(preview_dir / "kanter.json", json.dumps(edges))
     sq = world.square(-50)
     drawn.write_atomic(preview_dir / "byggnader.json", json.dumps(
         [[[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in b.exterior.coords]
-         for b in osm[4] if b.geom_type == "Polygon" and b.intersects(sq)]))
+         for b in osm.buildings if b.geom_type == "Polygon" and b.intersects(sq)]))
     drawn.terrain(game, world, drawings)                    # höjd på ritade ytor (åkerholmar, kullar, planade ytor)
     drawn.roadbed(game, world, drawings)                    # vägbank och diken för ritade vägar
     broar.deck_heights(game, world, bro)                    # däcket i vägens höjd, över vattnet
     broar.ramps(game, world, bro)
-    water_meshes = water.build_water(game, world, areas, osm[2],   # sänker terrängen under vattnet
+    water_meshes = water.build_water(game, world, areas, osm.waterways,   # sänker terrängen under vattnet
                                      [(ROAD_STYLE[c][1], ln) for c, ln in roads], drawn.lake_depths(drawings),
                                      [broar.opening(b) for b in bro], [m for b in trummor for m in broar.mouths(b)],
                                      broar.culvert_plan(game, world, trummor), [broar.body(b) for b in trummor])
@@ -603,7 +603,7 @@ def build(project, args):
     labels[mask_of([s_.box.buffer(YARD_APRON, join_style="mitre") if s_.name.startswith("byggnad") else s_.box for s_ in sites
                     if not (own_yard and s_ is farm) and not (s_.name.startswith("byggnad") and s_.width * s_.length < SMALL_SITE)],
                    world, labels.shape[0]) & free] = idx_yard
-    for layer, geom in drawn.overrides(drawings, osm[4]):
+    for layer, geom in drawn.overrides(drawings, osm.buildings):
         labels[mask_of([geom], world, labels.shape[0]) & on_site] = GROUND_NAMES.index(layer)
     _png(preview_dir / "gardsplaner.png", np.where(labels != before_yard, labels, 255))
     spawn_pt = Point(*farm.at(-15, min(38, farm.length / 2 - 2)))   # framför gårdshuset
@@ -670,7 +670,6 @@ def build(project, args):
         for C in LD["CombinedOverlayLayer"]:
             sub(layers_el, "CombinedOverlayLayer", **C)
 
-    gen_i3d.emit_layer_block = emit_layer_block
     # Miljöbyggnader (byggeditorn): fasta modeller i kartans i3d med egen skala, inte placeables (miljobyggnader.py)
     static = [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]]) for site, pl in edited if pl["miljo"]]
     static_refs = miljobyggnader.install(maps_dir, static)
@@ -678,7 +677,7 @@ def build(project, args):
         print(f"  Miljöbyggnader: {sum(miljobyggnader.item_key(it) in static_refs for it in static)} av {len(static)} "
               "fasta i kartan")
     i3d_path = maps_dir / cfg.i3d
-    local_files = gen_i3d.build(cfg, str(i3d_path))
+    local_files = gen_i3d.build(cfg, str(i3d_path), emit_layers=emit_layer_block)
     add_fields_to_i3d(i3d_path, fields, world, height_at, spawn_pt, trees, farm, water_meshes, (bro + trummor, bridge_meshes),
                       (static, static_refs))
 
@@ -704,7 +703,7 @@ def build(project, args):
     static_boxes = [site.box for site, pl in edited if pl["miljo"] and miljobyggnader.item_key(pl) in static_refs]
     no_plants = on_road | mask_of(static_boxes, world, N) if static_boxes else on_road
     paint_vegetation(data_dir / "densityMap_fruits.gdm", fields, labels, lawns, roads,
-                     world, N, osm[2], [g for c, g in areas if c == "water"], no_plants, drawn.grass_areas(drawings))
+                     world, N, osm.waterways, [g for c, g in areas if c == "water"], no_plants, drawn.grass_areas(drawings))
     paint_bushes(data_dir / "densityMap_groundFoliage.gdm", areas, world, N, no_plants)
     no_build = no_build_mask(osm, world, cfg.il_res["placementCollision"])
     if static_boxes:
@@ -788,7 +787,7 @@ def build(project, args):
 def load_land(project, world):
     """OSM-data där Lantmäteriets data ersätter det som finns: marktyper från Marktäcke
     (eller Topografi 10), vattendrag, vägar och byggnader från Topografi 10.
-    Returnerar (osm-tupeln från load_features, källrader till modDesc)."""
+    Returnerar (Land, källrader till modDesc)."""
     osm_path = project.raw / "osm.json"
     if not osm_path.exists():
         sys.exit(f"Hittar inte {project.rel(osm_path)}. Kör fetch_osm.py först "
@@ -824,7 +823,7 @@ def load_land(project, world):
         print("  Vägar, vattendrag och byggnader från OSM (Topografi 10 saknas i data/topografi10/)")
     sources = [f"{s}, © Lantmäteriet, bearbetad, CC BY 4.0." for s in lm_sources]
     sources.append(", ".join(osm_parts).capitalize() + ": © OpenStreetMap-bidragsgivare, ODbL.")
-    return (areas, roads, waterways, rail, buildings, places), sources
+    return Land(areas, roads, waterways, rail, buildings, places), sources
 
 
 def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm, water_meshes=(), bridges=((), ()),
@@ -890,7 +889,7 @@ def info_transform(world, res):
 def no_build_mask(osm, world, res):
     """Spärrat för byggen (placementCollision): vägar, vatten, diken och järnväg."""
     from rasterio.features import rasterize
-    areas, roads, waterways, rail = osm[0], osm[1], osm[2], osm[3]
+    areas, roads, waterways, rail = osm.areas, osm.roads, osm.waterways, osm.rail
     sq = world.square(-50)
     geoms = [line.buffer(ROAD_STYLE[cls][1] / 2 + 1) for cls, line in roads if line.intersects(sq)]
     geoms += [g for c, g in areas if c == "water" and g.intersects(sq)]
@@ -948,7 +947,7 @@ def extend_farmlands(farm, no_build, world, osm):
     f = 2                                                   # grövre rutnät för spridningen
     small = spread(farm[::f, ::f].copy(), int(FARMLAND_REACH / (world.size / res * f)))
     grown = np.repeat(np.repeat(small, f, axis=0), f, axis=1)[:res, :res]
-    town = [g for c, g in osm[0] if c == "residential"]
+    town = [g for c, g in osm.areas if c == "residential"]
     blocked = no_build.copy()
     if town:
         blocked |= rasterize(((g, 1) for g in town), out_shape=farm.shape,
@@ -963,8 +962,8 @@ def price_scales(farm, fields, osm, world):
     res = farm.shape[0]
     tr = info_transform(world, res)
     kind = np.zeros(farm.shape, np.uint8)                   # 0 = övrigt (öppen mark, vägar, vatten)
-    for k, geoms in ((1, [g for c, g in osm[0] if c in landcover.FORESTS]),
-                     (2, [g for c, g in osm[0] if c in ("farmyard", "residential")]),
+    for k, geoms in ((1, [g for c, g in osm.areas if c in landcover.FORESTS]),
+                     (2, [g for c, g in osm.areas if c in ("farmyard", "residential")]),
                      (3, [g for g, _, _ in fields])):
         if geoms:
             kind[rasterize(((g, 1) for g in geoms), out_shape=farm.shape, transform=tr, dtype="uint8") > 0] = k
@@ -1134,7 +1133,7 @@ def fill_farmlands(farm, world, osm, first_id, max_id=254):
     if not empty.any():
         return out, 0
     tr = info_transform(world, res)
-    areas, roads, waterways = osm[0], osm[1], osm[2]
+    areas, roads, waterways = osm.areas, osm.roads, osm.waterways
     sq = world.square(-50)
     edges = [ln for _, ln in roads + waterways if ln.intersects(sq)]
     edges += [g.boundary for c, g in areas if c in landcover.FORESTS + ("residential", "water") and g.intersects(sq)]
