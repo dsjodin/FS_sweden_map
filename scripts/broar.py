@@ -45,6 +45,7 @@ PIPE_OUT = 0.6           # m som röret sticker ut i diket på var sida
 MOUTH = 0.3              # m utanför vägkanten där diket börjar vid en trumma
 PIPE_FILL = 0.35         # andel av trummans höjd som ligger under vattenytan
 SEARCH = 15.0            # m ut längs vattnet där dikets (ravinens) botten söks vid en trumma
+HUG = 6.0                # m från vägkanten: vattendrag som följer vägen så nära mellan två korsningar blir en trumma
 REACH = 12.0             # m som röret högst förlängs genom en vägbank, ut till slänten
 CULVERT_RAMP = 15.0      # m väg från trumman ned till terrängen, där vägen höjs över röret
 RAILS = ("stal", "tra", "sten", "inga")
@@ -74,15 +75,42 @@ def _dir(line, d):
     return v / (np.linalg.norm(v) or 1.0)
 
 
-def _groups(ds, gap):
-    """Lägen längs vattendraget (sorterade) i grupper där grannarna ligger närmare än gap: [(första, sista)]."""
+def _groups(ds, gap, hugs=lambda a, b: False):
+    """Lägen längs vattendraget (sorterade) i grupper: grannar som ligger närmare än gap, eller där hugs(a, b)
+    säger att vattendraget håller sig intill vägen hela vägen mellan dem. [(första, sista)]."""
     out = []
     for d in ds:
-        if out and d - out[-1][1] < gap:
+        if out and (d - out[-1][1] < gap or hugs(out[-1][1], d)):
             out[-1][1] = d
         else:
             out.append([d, d])
     return [tuple(g) for g in out]
+
+
+def _hugs(road, ww, width):
+    """hugs för _groups: ligger vattendraget mellan a och b (m längs det) hela tiden inom HUG m från vägkanten?
+    Då är det samma korsning, även om vattnet följer vägen en bit innan det går under den."""
+    def test(a, b):
+        steps = np.arange(a, b, 1.0)
+        return bool(len(steps)) and all(road.distance(ww.interpolate(s)) <= width / 2 + HUG for s in steps)
+    return test
+
+
+def _ends(road, ww, d0, d1, edge, limit=40.0):
+    """Var vattendraget når vägkanten (edge m från vägens mitt) före korsningen d0 och lämnar den efter d1, längs
+    vattendraget, som punkter (np.array). None om det inte går (vattendraget slutar vid vägen, eller följer vägen
+    längre än limit m)."""
+    def walk(d, step):
+        for k in range(1, int(limit / abs(step)) + 1):
+            s = d + k * step
+            if s < 0 or s > ww.length:
+                return None
+            q = ww.interpolate(s)
+            if road.distance(q) >= edge:
+                return np.array([q.x, q.y])
+        return None
+    a, b = walk(d0, -0.5), walk(d1, 0.5)
+    return None if a is None or b is None or np.linalg.norm(b - a) < 0.5 else (a, b)
 
 
 def _flow_dir(line, d0, d1, reach):
@@ -110,13 +138,22 @@ def crossings(roads, waterways, water_polys):
             pts = [p for p in shapely.get_parts(road.intersection(ww)) if p.geom_type == "Point"]
             # Ett vattendrag som sicksackar vid vägen korsar den flera gånger på några meter: en korsning, med
             # vattnets riktning ur en längre sträcka (annars pekar den nästan längs vägen och röret blir snett)
-            for d0, d1 in _groups(sorted(ww.project(p) for p in pts), max(width + 2 * END, 8.0)):
-                mid = ww.interpolate((d0 + d1) / 2)
-                at = road.interpolate(road.project(mid))
-                u = _dir(road, road.project(at))
-                v = _flow_dir(ww, d0, d1, width / 2 + SEARCH / 2)
+            for d0, d1 in _groups(sorted(ww.project(p) for p in pts), max(width + 2 * END, 8.0), _hugs(road, ww, width)):
+                ends = _ends(road, ww, d0, d1, width / 2 + MOUTH)
+                if ends is not None:          # röret från där vattnet når vägkanten till där det lämnar den
+                    p_in, p_out = ends
+                    at, v = (p_in + p_out) / 2, (p_out - p_in) / np.linalg.norm(p_out - p_in)
+                    pipe = float(np.linalg.norm(p_out - p_in)) / 2
+                else:
+                    mid = ww.interpolate((d0 + d1) / 2)
+                    q = road.interpolate(road.project(mid))
+                    at, v, pipe = np.array([q.x, q.y]), _flow_dir(ww, d0, d1, width / 2 + SEARCH / 2), None
+                u = _dir(road, road.project(Point(*at)))
                 sin = abs(u[0] * v[1] - u[1] * v[0])
-                out.append(_crossing(at.x, at.y, u, ditch / max(sin, 0.35), width, kind, v, w))
+                c = _crossing(at[0], at[1], u, ditch / max(sin, 0.35), width, kind, v, w)
+                if pipe is not None:
+                    c["ror"] = pipe
+                out.append(c)
         for poly in water_polys:
             if not road.intersects(poly):
                 continue
@@ -191,7 +228,8 @@ def _pipe_axis(b):
     a, f = math.radians(b["angle"]), math.radians(b["flow"])
     u, w = np.array([math.cos(a), math.sin(a)]), np.array([math.cos(f), math.sin(f)])
     sin = max(abs(u[0] * w[1] - u[1] * w[0]), 0.35)
-    return np.array([b["e"], b["n"]]), w, (b["road"] / 2 + MOUTH) / sin + PIPE_OUT, sin
+    half = max((b["road"] / 2 + MOUTH) / sin, float(b.get("ror") or 0)) + PIPE_OUT    # "ror": vattnet följer vägen en bit
+    return np.array([b["e"], b["n"]]), w, half, sin
 
 
 def mouths(b):
@@ -200,7 +238,8 @@ def mouths(b):
     a = math.radians(b["angle"])
     u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
     c = np.array([b["e"], b["n"]])
-    t = b["span"] / 2 + 1.0
+    _c, w, half, sin = _pipe_axis(b)
+    t = max(b["span"] / 2, half * abs(float(u @ w)) + b["span"] * sin / 2) + 1.0     # ut till rörets ändar
     s0, s1 = b["road"] / 2 + MOUTH, b["road"] / 2 + water.ROAD_GAP + 1.0
     return [Polygon([c + u * t + v * s * s0, c - u * t + v * s * s0, c - u * t + v * s * s1, c + u * t + v * s * s1])
             for s in (-1, 1)]
@@ -269,7 +308,7 @@ def culvert_road(game, world, items):
         a = math.radians(b["angle"])
         u = np.array([math.cos(a), math.sin(a)])
         b["h"] = max(float(water._sample(game, world, c[0], c[1])), b["z"] + D / 2 + _wall(b) + PIPE_COVER)
-        flat = D / sin / 2 + 1.0                                 # plant över röret, längs vägen
+        flat = max(D / sin / 2, half * abs(float(u @ w)) + D / 2) + 1.0   # plant över hela röret, längs vägen
         road = b["road"] / 2 + 1.0
         ditch = b["span"] * sin / 2                              # rännans halva bredd
         r = math.hypot(flat + CULVERT_RAMP, road + SIDE) + upp
@@ -604,6 +643,7 @@ def for_editor(items, meshes, world):
             "id": b["id"], "x": round(b["e"] - world.e0, 2), "y": round(b["n"] - world.n0, 2), "angle": round(b["angle"], 2),
             "span": round(b["span"], 2), "road": b["road"], "water": b["water"], "h": round(b.get("h", 0.0), 2),
             "flow": round(b.get("flow", b["angle"] + 90), 2), "wide": round(b.get("wide", 0.0), 2),
+            "ror": round(float(b.get("ror") or 0), 2),
             **{k: b[k] for k in DEFAULTS},
             "mesh": [[name, [[round(p[0] - world.e0, 3), round(p[1] - world.n0, 3), round(p[2], 3)] for p in verts],
                       [[round(c, 3) for c in nn] for nn in normals], tris] for name, verts, normals, _uv, tris in parts],

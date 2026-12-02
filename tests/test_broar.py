@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import numpy as np
-from shapely.geometry import LineString, box
+from shapely.geometry import Point, LineString, box
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -44,19 +44,47 @@ def test_korsningar():
 
 
 def test_sicksack_vid_vagen_blir_en_korsning():
-    """Ett vattendrag som sicksackar över vägen (korsar den tre gånger på några meter) ger en trumma, med
-    vattnets riktning ur hela sträckan i stället för ur sicksacken."""
+    """Ett vattendrag som sicksackar över vägen, eller följer vägen en bit innan det går under den, ger en
+    trumma, och röret når från där vattnet kommer fram till vägkanten till där det lämnar den (annars fyller
+    vägbanken glappet och diket når aldrig röret)."""
+    import numpy as np
     w = world()
     road = LineString([(w.e0 - 100, w.n0), (w.e0 + 100, w.n0)])
-    e, n = w.e0, w.n0                                    # huvudriktning nord–syd, sicksack ±3 m kring vägen
-    stream = LineString([(e, n - 60), (e, n - 3), (e + 4, n + 1.5), (e - 2, n - 1.5), (e + 3, n + 3), (e + 1, n + 60)])
-    found = broar.crossings([(5.0, road)], [("vattendrag", stream)], [])
-    assert len(found) == 1, found
-    flow = found[0]["flow"] % 180
-    assert abs(flow - 90) < 15, flow                     # nord–syd, inte längs vägen
-    assert abs(found[0]["n"] - n) < 0.01 and abs(found[0]["e"] - e) < 4
+    e, n = w.e0, w.n0
+    zigzag = LineString([(e, n - 60), (e, n - 3), (e + 4, n + 1.5), (e - 2, n - 1.5), (e + 3, n + 3), (e + 1, n + 60)])
+    # som på användarens karta: kommer söderifrån, korsar, följer vägen 18 m, korsar tillbaka och igen, norrut
+    hug = LineString([(e - 10, n - 60), (e - 10, n - 2), (e - 6, n + 2), (e + 12, n + 2.5), (e + 14, n - 2),
+                      (e + 17, n - 2), (e + 19, n + 3), (e + 19, n + 60)])
+    for stream in (zigzag, hug):
+        found = broar.crossings([(5.0, road)], [("vattendrag", stream)], [])
+        assert len(found) == 1, found
+        b = broar.resolve(found, [{"x": found[0]["e"] - w.e0, "y": found[0]["n"] - w.n0, "typ": "trumma"}], w)[0]
+        c, axis, half, _sin = broar._pipe_axis(b)
+        for end in (c - axis * half, c + axis * half):                       # båda ändarna vid vattnet
+            assert stream.distance(Point(*end)) < 1.0 and road.distance(Point(*end)) > 2.5, (end - c, half)
+        for m in broar.mouths(b):                                             # dikena når fram till ändarna
+            assert any(m.distance(Point(*end)) < 1.0 for end in (c - axis * half, c + axis * half)), m
     twice = LineString([(e - 30, n - 50), (e - 30, n + 10), (e + 30, n + 10), (e + 30, n - 50)])
     assert len(broar.crossings([(5.0, road)], [("vattendrag", twice)], [])) == 2     # 60 m isär: två
+    # Hela kedjan för hug-fallet: vattnet når fram till rörets båda ändar, och vägen täcker röret
+    size = SIZE // 2 + 1
+    game = np.full((size, size), 30.0, np.float32)
+    found = broar.crossings([(5.0, road)], [("vattendrag", hug)], [])
+    tr = broar.culverts(found, [{"x": found[0]["e"] - e, "y": found[0]["n"] - n, "typ": "trumma"}], w)
+    plan = broar.culvert_plan(game, w, tr)
+    meshes = water.build_water(game, w, [], [("vattendrag", hug)], [(5.0, road)], mouths=broar.mouths(tr[0]),
+                               levels=plan, closed=[broar.body(tr[0])])
+    c, axis, half, _sin = broar._pipe_axis(tr[0])
+    verts = np.array([p[:2] for _nm, vv, _f in meshes for p in vv])
+    for end in (c - axis * half, c + axis * half):
+        assert np.hypot(*(verts - end).T).min() < 2.0, end - c         # vattenremsan fram till röret
+    broar.culvert_water(tr, meshes, game, w)
+    broar.culvert_road(game, w, tr)
+    D = tr[0]["diameter"]
+    for k in np.linspace(-0.8, 0.8, 9):                                  # vägen täcker röret längs hela vägen
+        q = c + axis * half * k
+        if road.distance(Point(*q)) < 2.5:
+            assert float(water._sample(game, w, *q)) >= tr[0]["z"] + D / 2 + broar.PIPE_COVER - 0.15, k
 
 
 def test_installningar():
