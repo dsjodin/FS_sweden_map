@@ -75,6 +75,42 @@ def _dir(line, d):
     return v / (np.linalg.norm(v) or 1.0)
 
 
+JOIN = 2.0               # m: vattendragsdelar vars ändar ligger så nära varandra fogas ihop (joined_waterways)
+
+
+def joined_waterways(waterways):
+    """Vattendragen med delarna fogade där de möts. Kartdatan delar ofta en bäck vid en väg (en linje slutar vid
+    vägen och nästa börjar där), och då korsar varje del vägen för sig: två halva trummor. Ändar inom JOIN m
+    flyttas först till sin gemensamma mitt, sedan fogas delar av samma klass där exakt två möts
+    (drawings.merge_roads). Bara för att hitta korsningarna; vattnet byggs av originalen."""
+    import drawings
+    ends = []                                     # [(punkt, delens nummer, 0 = början / -1 = slutet)]
+    for i, (_k, ln) in enumerate(waterways):
+        if ln.geom_type == "LineString" and len(ln.coords) >= 2:
+            ends += [(np.array(ln.coords[0][:2]), i, 0), (np.array(ln.coords[-1][:2]), i, -1)]
+    moved = {}
+    used = [False] * len(ends)
+    for a in range(len(ends)):
+        if used[a]:
+            continue
+        group = [b for b in range(a, len(ends)) if not used[b] and np.linalg.norm(ends[b][0] - ends[a][0]) <= JOIN]
+        if len(group) < 2:
+            continue
+        mid = np.mean([ends[b][0] for b in group], axis=0)
+        for b in group:
+            used[b] = True
+            moved[(ends[b][1], ends[b][2])] = (float(mid[0]), float(mid[1]))
+    snapped = []
+    for i, (k, ln) in enumerate(waterways):
+        if (i, 0) in moved or (i, -1) in moved:
+            cs = [c[:2] for c in ln.coords]
+            cs[0] = moved.get((i, 0), cs[0])
+            cs[-1] = moved.get((i, -1), cs[-1])
+            ln = LineString(cs)
+        snapped.append((k, ln))
+    return drawings.merge_roads(snapped)
+
+
 def _groups(ds, gap, hugs=lambda a, b: False):
     """Lägen längs vattendraget (sorterade) i grupper: grannar som ligger närmare än gap, eller där hugs(a, b)
     säger att vattendraget håller sig intill vägen hela vägen mellan dem. [(första, sista)]."""
@@ -127,6 +163,7 @@ def crossings(roads, waterways, water_polys):
     [polygon], i SWEREF: [{id, e, n, angle (grader moturs från öster, vägens riktning), span (m vatten
     längs vägen), road (vägens bredd), water (klass)}]."""
     out = []
+    waterways = joined_waterways(waterways)
     for width, road in roads:
         if road.length < 2:
             continue

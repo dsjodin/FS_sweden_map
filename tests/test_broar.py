@@ -56,7 +56,7 @@ def test_sicksack_vid_vagen_blir_en_korsning():
     hug = LineString([(e - 10, n - 60), (e - 10, n - 2), (e - 6, n + 2), (e + 12, n + 2.5), (e + 14, n - 2),
                       (e + 17, n - 2), (e + 19, n + 3), (e + 19, n + 60)])
     for stream in (zigzag, hug):
-        found = broar.crossings([(5.0, road)], [("vattendrag", stream)], [])
+        found = found_hug = broar.crossings([(5.0, road)], [("vattendrag", stream)], [])
         assert len(found) == 1, found
         b = broar.resolve(found, [{"x": found[0]["e"] - w.e0, "y": found[0]["n"] - w.n0, "typ": "trumma"}], w)[0]
         c, axis, half, _sin = broar._pipe_axis(b)
@@ -66,6 +66,12 @@ def test_sicksack_vid_vagen_blir_en_korsning():
             assert any(m.distance(Point(*end)) < 1.0 for end in (c - axis * half, c + axis * half)), m
     twice = LineString([(e - 30, n - 50), (e - 30, n + 10), (e + 30, n + 10), (e + 30, n - 50)])
     assert len(broar.crossings([(5.0, road)], [("vattendrag", twice)], [])) == 2     # 60 m isär: två
+    # Kartdatan delar bäcken vid vägen: två linjer som möts (1 m glapp) mitt i sicksacken. En trumma ändå.
+    split_a = LineString([(e - 10, n - 60), (e - 10, n - 2), (e - 6, n + 2), (e + 4, n + 2.3)])
+    split_b = LineString([(e + 4.8, n + 2.4), (e + 12, n + 2.5), (e + 14, n - 2), (e + 17, n - 2), (e + 19, n + 3),
+                          (e + 19, n + 60)])
+    parts = broar.crossings([(5.0, road)], [("vattendrag", split_a), ("vattendrag", split_b)], [])
+    assert len(parts) == 1 and abs(parts[0]["ror"] - found_hug[0]["ror"]) < 1.0, parts
     # Hela kedjan för hug-fallet: vattnet når fram till rörets båda ändar, och vägen täcker röret
     size = SIZE // 2 + 1
     game = np.full((size, size), 30.0, np.float32)
