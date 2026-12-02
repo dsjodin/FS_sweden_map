@@ -285,12 +285,13 @@ def main():
 
     def generated_trees():
         """Träden från senaste bygget (build_map.py), i meter från kartans mitt, med art och storlek
-        (t.ex. "spruce_var01_stage03"), för att visa i editorn."""
+        (t.ex. "spruce_var01_stage03") och vridning, för att visa i editorn."""
         path = project.build / "trad_placerade.json"
         if not path.exists():
             return []
         t = json.loads(path.read_text(encoding="utf-8"))
-        return [[round(t_[0] - world.e0, 1), round(t_[1] - world.n0, 1), t_[2] if len(t_) > 2 else ""]
+        return [[round(t_[0] - world.e0, 1), round(t_[1] - world.n0, 1), t_[2] if len(t_) > 2 else "",
+                 t_[3] if len(t_) > 3 else None]          # vridningen i spelet (fs25_objects.tree_rotation)
                 for t_ in t["skog"] + t["utanfor"]]
     def build_json(name):
         """build/<namn>/<name> från senaste bygget (vagar.json, vatten.json), annars en tom lista."""

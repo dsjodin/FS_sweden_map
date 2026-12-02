@@ -143,7 +143,7 @@ export function down(ev: PointerEv): boolean {
       return true;
     }
     case 'gentree': {
-      const d = adoptGenTree(hit.x, hit.y, hit.stage);            // dra direkt, eller klicka för att byta art
+      const d = adoptGenTree(hit.x, hit.y, hit.stage, hit.rot);            // dra direkt, eller klicka för att byta art
       drag = { move: q => { d.points![0] = round(q); }, end: () => editor.commit('drawings') };
       return true;
     }

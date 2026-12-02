@@ -1,7 +1,7 @@
 // Geometrin i editorn ska räkna exakt som bygget i Python (scripts/drawings.py).
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
-import { corners, curve, fit, inside, mulberry32, startRot, treesOf } from '../src/lib/geo';
+import { corners, curve, fit, inside, mulberry32, startRot, treesOf, treeTurn } from '../src/lib/geo';
 import type { Drawing, TreeType } from '../src/lib/types';
 
 const ROOT = new URL('../../', import.meta.url).pathname;
@@ -16,6 +16,12 @@ describe('samma som Python', () => {
     const r = mulberry32(42), js = [r(), r(), r(), r()];
     const py = python('import drawings as d\nr = d.mulberry32(42)\nprint(json.dumps([r() for _ in range(4)]))', null);
     js.forEach((v, i) => expect(v).toBeCloseTo(py[i], 12));
+  });
+
+  it('treeTurn = fs25_objects.tree_turn', () => {
+    const pts: [number, number][] = [[0, 0], [12.3, -45.6], [-1500.2, 987.1], [-0.1, -0.1], [2047.9, -2047.9]];
+    const py = python('import fs25_objects as o\nprint(json.dumps([o.tree_turn(x, y) for x, y in json.loads(sys.stdin.read())]))', pts);
+    pts.forEach(([x, y], i) => expect(treeTurn(x, y)).toBeCloseTo(py[i], 6));
   });
 
   it('curve = drawings.spline', () => {

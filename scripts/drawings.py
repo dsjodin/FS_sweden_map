@@ -634,8 +634,9 @@ def no_tree_zone(drawings):
 
 def trees(drawings, tree_file, world=None):
     """Utsatta träd, trädrader och planteringar som (e, n, steg, fil) i samma form som
-    fs25_objects.tree_points."""
+    fs25_objects.tree_points. Ett utsatt träd med "vridning" (grader, spelets y-vridning) får den som femte värde."""
     out = [(d["geom"].x, d["geom"].y, d["type"], tree_file(d["art"], d["type"]))
+           + ((float(d["vridning"]),) if d.get("vridning") is not None else ())
            for d in drawings if d["kind"] == "träd"]
     rows = [d for d in drawings if d["kind"] in ("trädrad", "plantering")]
     if rows and world is not None:

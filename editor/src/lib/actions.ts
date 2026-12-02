@@ -1,7 +1,7 @@
 // Åtgärder som verktygen, egenskapspanelen, tangentbordet och Claude delar. Varje åtgärd ändrar
 // tillståndet och avslutar med editor.commit(), så att det sparas och blir ett steg att ångra.
 import { api } from './api';
-import { bboxOf, curve, fit, inside, joinLines, nearestOnSegment, overlaps, placeOnContour, startRot, wrap180 } from './geo';
+import { bboxOf, curve, fit, inside, joinLines, nearestOnSegment, overlaps, placeOnContour, startRot, treeTurn, wrap180 } from './geo';
 import { editor } from './state.svelte';
 import type { BaseField, Building, CatalogItem, Drawing, GenRoad, GenWater, LandArea, Pt } from './types';
 import { allVehicles, members, removeGroup, rotateGroup } from './vehicles';
@@ -44,7 +44,15 @@ export function rotateSelected(deg: number) {
   else if (s?.kind === 'vehicle') { rotateGroup(editor.data!, editor.VE, s.id, deg); editor.commit('vehicles'); }
   else if (s?.kind === 'mill') rotateMill(deg);
   else if (s?.kind === 'millbuilding') rotateMillBuilding(s.i, deg);
+  else if (s?.kind === 'drawing' && s.d.kind === 'träd' && s.d.points) rotateTree(s.d, deg);
   else if (editor.mode === 'start' && editor.start.gard) { editor.start.vridning = wrap180(editor.start.vridning + deg); editor.commit('start'); }
+}
+
+/** Vrid ett utsatt träd (spelets y-vridning, som byggnaderna), så att grenarna hamnar där de ska. */
+export function rotateTree(d: Drawing, deg: number) {
+  const [x, y] = d.points![0];
+  d.vridning = Math.round(wrap180((d.vridning ?? treeTurn(x, y)) + deg) * 10) / 10;
+  editor.commit('drawings');
 }
 
 export function nudge(dx: number, dy: number) {
@@ -333,9 +341,10 @@ export function removeGenTree(x: number, y: number) {
 }
 
 /** Ett träd från bygget blir ett utsatt träd som går att flytta och byta art på. */
-export function adoptGenTree(x: number, y: number, stage: string): Drawing {
+export function adoptGenTree(x: number, y: number, stage: string, rot?: number): Drawing {
   editor.drawings.push({ kind: 'yta', type: 'inga träd', points: square(x, y) });
-  editor.drawings.push({ kind: 'träd', type: stage, art: stage.split('_')[0], points: [[x, y]] });
+  editor.drawings.push({ kind: 'träd', type: stage, art: stage.split('_')[0], points: [[x, y]],    // samma vridning som i spelet
+                         vridning: Math.round(wrap180(rot ?? treeTurn(x, y)) * 10) / 10 });
   const d = editor.drawings[editor.drawings.length - 1];
   editor.sel = { kind: 'drawing', d, pt: -1 };
   return d;

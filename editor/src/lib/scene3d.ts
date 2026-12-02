@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { treeTurn } from './geo';
 import type { GrassKind, PreviewMeta, Pt, TextureInfo } from './types';
 
 const CONIFERS = /^(spruce|pinus|lodgepole)/;
@@ -143,7 +144,7 @@ function segIndex(lines: { pts: Pt[]; half: number; closed?: boolean }[], cx: nu
 
 export interface Building3D { x: number; y: number; rot: number; w: number; l: number; file?: string; scale?: [number, number, number] }
 export interface Vehicle3D { x: number; y: number; rot: number; w: number; l: number; file?: string }
-export type Tree3D = [number, number, string];
+export type Tree3D = [number, number, string, number?];      // x, y, storlek, vridning (grader)
 export interface Line3D { pts: Pt[]; color: number; closed?: boolean }
 export interface Overlay3D { lines: Line3D[]; points: { p: Pt; color: number }[] }
 
@@ -711,8 +712,8 @@ export class Scene3D {
       for (const st of stages) {
         const parts = has(st);
         if (!parts) continue;
-        const mats = near.filter(tr => tr[2] === st).map(([x, y]) => {
-          const turn = ((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1) * Math.PI * 2;   // fast slumpvridning per träd
+        const mats = near.filter(tr => tr[2] === st).map(([x, y, , rot]) => {
+          const turn = ((rot ?? treeTurn(x, y)) * Math.PI) / 180;                      // som i spelet (tree_turn)
           return new THREE.Matrix4().compose(p.set(x, this.heightAt(x, y), -y), q.setFromAxisAngle(up, turn), one);
         });
         this.instanced(parts, mats, g);
