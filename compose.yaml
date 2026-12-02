@@ -5,7 +5,7 @@ services:
     build: .
     image: fs-sweden-map
     ports:
-      - "${PORT:-8080}:8080"
+      - "${BIND:-0.0.0.0}:${PORT:-8080}:8080"     # BIND i .env: bara ett nätverkskort, t.ex. 127.0.0.1
     # Filerna som skapas får din användare, inte root (sätt UID och GID i .env om de inte är 1000).
     user: "${UID:-1000}:${GID:-1000}"
     volumes:
