@@ -74,6 +74,26 @@ def _dir(line, d):
     return v / (np.linalg.norm(v) or 1.0)
 
 
+def _groups(ds, gap):
+    """Lägen längs vattendraget (sorterade) i grupper där grannarna ligger närmare än gap: [(första, sista)]."""
+    out = []
+    for d in ds:
+        if out and d - out[-1][1] < gap:
+            out[-1][1] = d
+        else:
+            out.append([d, d])
+    return [tuple(g) for g in out]
+
+
+def _flow_dir(line, d0, d1, reach):
+    """Vattnets riktning (enhetsvektor) över sträckan reach m före d0 till reach m efter d1 längs linjen."""
+    a = np.array(line.interpolate(max(d0 - reach, 0)).coords[0])
+    b = np.array(line.interpolate(min(d1 + reach, line.length)).coords[0])
+    v = b - a
+    n = np.linalg.norm(v)
+    return v / n if n > 1e-6 else _dir(line, d0)
+
+
 def crossings(roads, waterways, water_polys):
     """Korsningar mellan vägar [(bredd, linje)] och vattendrag [(klass, linje)] eller vattenytor
     [polygon], i SWEREF: [{id, e, n, angle (grader moturs från öster, vägens riktning), span (m vatten
@@ -87,14 +107,16 @@ def crossings(roads, waterways, water_polys):
                 continue
             w = water.STREAM_PARAMS.get(kind, (water.STREAM_WIDTH, water.STREAM_DEPTH))[0]
             ditch = 2 * water.CUT_RINGS[-1][0] * w / water.STREAM_WIDTH          # rännans hela bredd
-            for p in shapely.get_parts(road.intersection(ww)):
-                if p.geom_type != "Point":
-                    continue
-                d = road.project(p)
-                u = _dir(road, d)
-                v = _dir(ww, ww.project(p))
+            pts = [p for p in shapely.get_parts(road.intersection(ww)) if p.geom_type == "Point"]
+            # Ett vattendrag som sicksackar vid vägen korsar den flera gånger på några meter: en korsning, med
+            # vattnets riktning ur en längre sträcka (annars pekar den nästan längs vägen och röret blir snett)
+            for d0, d1 in _groups(sorted(ww.project(p) for p in pts), max(width + 2 * END, 8.0)):
+                mid = ww.interpolate((d0 + d1) / 2)
+                at = road.interpolate(road.project(mid))
+                u = _dir(road, road.project(at))
+                v = _flow_dir(ww, d0, d1, width / 2 + SEARCH / 2)
                 sin = abs(u[0] * v[1] - u[1] * v[0])
-                out.append(_crossing(p.x, p.y, u, ditch / max(sin, 0.35), width, kind, v, w))
+                out.append(_crossing(at.x, at.y, u, ditch / max(sin, 0.35), width, kind, v, w))
         for poly in water_polys:
             if not road.intersects(poly):
                 continue
