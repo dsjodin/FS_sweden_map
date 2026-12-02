@@ -852,7 +852,45 @@ def material_list(ref):
             rgb = tuple(farger.linear_to_srgb(v) for v in lin)
         out.append({"id": m.get("materialId"), "namn": m.get("name") or "", "textur": PurePosixPath(fn).stem if fn else None,
                     "farg": farger.hex_of(rgb)})
+    area = material_areas(src, i3d_ref, root)
+    if area:                                     # störst yta först (fasaden), osynliga material bort
+        total = sum(area.values()) or 1.0
+        for mat in out:
+            mat["andel"] = round(area.get(mat["id"], 0.0) / total, 4)
+        out = sorted((mat for mat in out if mat["andel"] > 0), key=lambda mat: -mat["andel"])
     _materials[ref] = out
+    return out
+
+
+def material_areas(src, i3d_ref, root):
+    """{materialId: m² yta} för det som syns av modellen (som convert: LOD 0, inga dolda delar eller
+    kollisioner), eller {} om formerna inte går att läsa."""
+    shapes_el = root.find("Shapes")
+    ext = shapes_el.get("externalShapesFile") if shapes_el is not None else None
+    scene = root.find("Scene")
+    if not ext or scene is None:
+        return {}
+    try:
+        _v, shapes, _err = decode_shapes(src.read(Source.join(i3d_ref, ext)))
+    except (ModelError, OSError, ValueError):
+        return {}
+    found = visible_shapes(scene)
+    if not any(sid in shapes for sid, _, _ in found):
+        found = visible_shapes(scene, show_hidden=True)
+    out = {}
+    for sid, mat_ids, mtx in found:
+        s = shapes.get(sid)
+        if s is None or not len(s["idx"]):
+            continue
+        pos = s["pos"].astype(np.float64) @ mtx[:3, :3].T
+        for k, (first, count) in enumerate(s["parts"] or [[0, len(s["idx"])]]):
+            tri = s["idx"][first:first + count]
+            tri = tri[: len(tri) // 3 * 3].reshape(-1, 3)
+            if not len(tri):
+                continue
+            a, b, c = pos[tri[:, 0]], pos[tri[:, 1]], pos[tri[:, 2]]
+            mid = str(mat_ids[k] if k < len(mat_ids) else (mat_ids[-1] if mat_ids else ""))
+            out[mid] = out.get(mid, 0.0) + float(np.linalg.norm(np.cross(b - a, c - a), axis=1).sum() / 2)
     return out
 
 
