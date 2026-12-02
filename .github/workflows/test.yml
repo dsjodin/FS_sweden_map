@@ -19,8 +19,8 @@ jobs:
         with:
           python-version: "3.12"                   # samma som Dockerfile
           cache: pip
-          cache-dependency-path: requirements.txt
-      - run: pip install -r requirements.txt pytest
+          cache-dependency-path: requirements.lock
+      - run: pip install -r requirements.lock pytest
       - run: pytest -q tests/
       - run: python tests/test_modeller.py        # skript utan test_-funktioner
       - run: python tests/test_ps1.py
@@ -37,8 +37,8 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements.txt
-      - run: pip install -r ../requirements.txt
+          cache-dependency-path: requirements.lock
+      - run: pip install -r ../requirements.lock
       - uses: actions/setup-node@v4
         with:
           node-version: "22"                       # samma som Dockerfile

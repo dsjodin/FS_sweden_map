@@ -266,7 +266,7 @@ förslag som ritas lila och streckade i kartan, och inget ändras förrän du go
 godkännande är ett steg att ångra. **Föreslå byggnader** låter Claude välja moddbyggnad till varje
 kontur utan byggnad utifrån ändamål och storlek, med en uppskattad kostnad innan det körs. Det
 kräver paketet `anthropic` i projektets venv (`source .venv/bin/activate` och sedan
-`pip install -r requirements.txt`, se `docs/installation.md`) och en API-nyckel i
+`pip install -r requirements.lock`, se `docs/installation.md`) och en API-nyckel i
 `ANTHROPIC_API_KEY`. Starta `byggeditor.py` i samma venv, annars döljs funktionen. Claude får fälten, Topografi 10:s byggnader,
 vägarna och vattnet, moddkatalogen och dina ritningar, men aldrig ortofotot eller
 fastighetsbeteckningar (se `scripts/claude_editor.py` och `tests/test_claude_editor.py`).
@@ -375,7 +375,7 @@ build/<namn>/           färdiga filer per karta (checkas inte in)
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 ```
 
 Eller med Docker, där byggeditorn, skripten och avkodaren för modellfilerna följer med

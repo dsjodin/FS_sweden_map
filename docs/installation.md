@@ -27,7 +27,7 @@ git checkout claude/sweet-darwin-u1j646   # tills arbetet är ihopslaget med mai
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 ```
 
 `rasterio` levereras med GDAL inbyggt, så inga GDAL-paket från apt behövs.

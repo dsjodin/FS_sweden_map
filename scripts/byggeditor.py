@@ -355,7 +355,7 @@ def main():
         import importlib.util
         import os
         if importlib.util.find_spec("anthropic") is None:
-            return False, "Python-paketet anthropic saknas: pip install -r requirements.txt"
+            return False, "Python-paketet anthropic saknas: pip install -r requirements.lock"
         if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") \
                 or (Path.home() / ".config" / "anthropic").exists():
             return True, ""
