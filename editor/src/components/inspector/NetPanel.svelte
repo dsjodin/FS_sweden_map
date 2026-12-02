@@ -1,7 +1,7 @@
 <script lang="ts">
   import Scissors from '@lucide/svelte/icons/scissors';
   import Trash2 from '@lucide/svelte/icons/trash-2';
-  import { adoptGen, deleteSelected, isNet, isWaterLine, removeGen, splitAt } from '../../lib/actions';
+  import { adoptGen, deleteSelected, ditchProfile, isNet, isWaterLine, removeGen, splitAt } from '../../lib/actions';
   import { ROAD, VERGE } from '../../lib/legend';
   import { editor } from '../../lib/state.svelte';
   import type { Drawing, GenWater } from '../../lib/types';
@@ -94,6 +94,9 @@
     {#if d.dike}
       <div class="row indent"><Num label="Bredd" value={d.dike.bredd} min={0.5} max={6} step={0.5} width={54} onchange={v => set(x => { x.dike!.bredd = v; })} />
         <Num label="Djup" value={d.dike.djup} min={0.1} max={3} step={0.1} unit="m" width={54} onchange={v => set(x => { x.dike!.djup = v; })} /></div>
+      {@const dp = ditchProfile(d)}
+      {#if dp}<p class="muted small">Höjdkartan har 2 m mellan punkterna, så diket grävs med {(2 * dp.floor).toFixed(1)} m plan botten
+        {dp.mid.toFixed(1)} m från vägens mitt och slänter ut till {(2 * dp.outer).toFixed(1)} m bredd. Smalare blir gropar i spelet.</p>{/if}
     {/if}
   </Section>
   <Section title="Vägbank">
