@@ -368,6 +368,7 @@ def main():
              "/js/claude_panel.js": (ROOT / "tools" / "claude_panel.js", "text/javascript; charset=utf-8"),
              "/prev/index.png": (preview.dir / "nu_index.png", "image/png"),
              "/prev/marklager.png": (preview.dir / "nu_marklager.png", "image/png"),
+             "/prev/hojdandring.png": (preview.dir / "nu_hojdandring.png", "image/png"),
              "/prev/hojd.bin": (preview.dir / "nu_hojd.bin", "application/octet-stream"),
              "/bg/ortofoto.jpg": (out / "ortofoto.jpg", "image/jpeg"),
              "/bg/overview.png": (overview, "image/png"),

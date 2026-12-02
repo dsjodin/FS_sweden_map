@@ -36,7 +36,7 @@ export interface Drawing {           // ritningar.json (scripts/drawings.py)
     | 'höjdklon';                    // klonpenseln: kopierar höjden från kalla (dx, dy) m bort, med styrka 0–1 (drawings.clone)
   type?: string; points?: Pt[];
   width?: number; profil?: string; kurva?: number; vagren?: Vagren; dike?: Dike; vagbank?: Vagbank;
-  bredd?: number; djup?: number; meter?: number; kalla?: Pt; styrka?: number;
+  bredd?: number; djup?: number; meter?: number; kalla?: Pt; styrka?: number; forma?: boolean;
   art?: string; avstand?: number; sidor?: number; forskjutning?: number; jitter?: number;
   blandad?: boolean; seed?: number; kant?: number;
   ersatter?: string; vad?: string;
@@ -137,6 +137,7 @@ export interface PreviewMeta {
   ok: boolean; version: number; ms: number; n: number; cell: number; size: number; labelRes: number;
   layers: string[]; water: [string, [number, number, number][], [number, number, number][]][];
   tider?: Record<string, number>;   // ms per del (forhandsvisning.py)
+  hojdandring?: [number, number];   // största sänkning och höjning av ritade ytor, höjddrag och kloner, m
   broar?: Bridge[];
 }
 export interface TextureInfo { files: string[]; unitSize: Record<string, number>; layers: string[]; colors: Record<string, number[]> }

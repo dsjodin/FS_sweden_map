@@ -3,6 +3,7 @@
   import { adoptField, adoptLand, deleteSelected, removeField, removeLand } from '../../lib/actions';
   import { AREA, AREA_HELP, GRASS, GRASS_TYPES, TERRAIN, TERRAIN_NEW } from '../../lib/legend';
   import { KANTER, editor } from '../../lib/state.svelte';
+  import { ui } from '../../lib/ui.svelte';
   import type { GrassKind, Kanter, TerrainForm, Terrang } from '../../lib/types';
   import Num from '../Num.svelte';
   import Section from '../Section.svelte';
@@ -98,6 +99,7 @@
       <Num label="Höjd" value={stroke.meter} min={-30} max={30} step={0.25} unit="m"
         onchange={v => { if (v) { stroke.meter = v; editor.commit('drawings'); } }} /></div>
     <div class="row"><button class="btn danger" onclick={deleteSelected}><Trash2 size={14} />Ta bort</button></div>
+    {@render change()}
     <p class="muted small">Positiv höjd höjer marken, negativ sänker. Dra draget för att flytta det, eller flytta med piltangenterna.</p>
   </Section>
 {/if}
@@ -108,8 +110,12 @@
         onchange={v => { klon.bredd = v; editor.commit('drawings'); }} />
       <Num label="Styrka" value={Math.round((klon.styrka ?? 1) * 100)} min={10} max={100} step={5} unit="%"
         onchange={v => { klon.styrka = v / 100; editor.commit('drawings'); }} /></div>
+    <label class="check"><input type="checkbox" checked={!!klon.forma}
+      onchange={e => { if ((e.target as HTMLInputElement).checked) klon.forma = true; else delete klon.forma; editor.commit('drawings'); }} />
+      Bara formen (behåll markens nivå)</label>
     <div class="row"><button class="btn danger" onclick={deleteSelected}><Trash2 size={14} />Ta bort</button></div>
-    <p class="muted small">Kopierar höjden från {dist(klon.kalla)} m bort (den streckade linjen). Dra klonen för att flytta den: källan
+    {@render change()}
+    <p class="muted small">Kopierar {klon.forma ? 'formen' : 'höjden'} från {dist(klon.kalla)} m bort (den streckade linjen). Dra klonen för att flytta den: källan
       följer med på samma avstånd.</p>
   </Section>
 {/if}
@@ -119,11 +125,15 @@
     <Slider label="Bredd" value={cb.bredd} min={2} max={100} format={v => v + ' m'} oninput={v => (cb.bredd = v)} onchange={v => (cb.bredd = v)} />
     <Slider label="Styrka" value={Math.round(cb.styrka * 100)} min={10} max={100} step={5} format={v => v + ' %'}
             oninput={v => (cb.styrka = v / 100)} onchange={v => (cb.styrka = v / 100)} />
+    <label class="check"><input type="checkbox" bind:checked={cb.forma} />Bara formen (behåll markens nivå)</label>
     <p class="small">{#if !cb.source}<b>Alt+klicka</b> där höjden ska kopieras ifrån.
       {:else if !cb.offset}Källan är vald. Dra där höjden ska hamna: källan följer draget på samma avstånd.
       {:else}Kopierar från {dist(cb.offset)} m bort (den streckade ringen). <kbd>Alt</kbd>+klicka för att välja en ny källa.{/if}</p>
-    <p class="muted small">Målet får källans höjd i meter, fullt mitt på draget och mjukt ut mot kanterna. Med lägre styrka blandas
-      källan med den mark som finns. Förhandsvisningen och 3D-vyn visar den nya höjden en stund efter draget.</p>
+    {@render change()}
+    <p class="muted small">{cb.forma ? 'Målet får källans form (kullar och sänkor) på sin egen nivå, så att draget inte blir en ränna där källan ligger lägre.'
+      : 'Målet får källans höjd i meter. Ligger källan lägre än målet blir draget en ränna: välj då Bara formen.'} Fullt mitt på
+      draget och mjukt ut mot kanterna, och med lägre styrka blandas källan med den mark som finns. Ringen visar penselns bredd,
+      och i Mark-läget visar kartan sänkt mark blå och höjd mark brun när förhandsvisningen är klar.</p>
   </Section>
 {/if}
 
@@ -134,9 +144,17 @@
             oninput={v => (hb.meter = v)} onchange={v => (hb.meter = v)} />
     <p class="muted small">Dra med musen: marken höjs längs draget, mest i mitten och mjukt ut mot kanterna. Håll <kbd>Shift</kbd> när du
       börjar för att sänka. Flera drag på samma ställe läggs på varandra, och ett klick utan att dra gör en rund kulle eller grop.
-      Förhandsvisningen och 3D-vyn visar den nya höjden en stund efter draget.</p>
+      Ringen visar penselns bredd, och i Mark-läget visar kartan sänkt mark blå och höjd mark brun när förhandsvisningen är klar.</p>
+    {@render change()}
   </Section>
 {/if}
+
+{#snippet change()}
+  {@const c = ui.preview?.hojdandring}
+  {#if c && (c[0] < -0.05 || c[1] > 0.05)}
+    <p class="small">Höjdändringar i kartan: {c[0].toLocaleString('sv-SE')} … +{c[1].toLocaleString('sv-SE')} m{c[0] < -1.5 ? '. Djupa sänkor kan bli raviner i spelet.' : ''}</p>
+  {/if}
+{/snippet}
 
 <Section title={editor.tool === 'pensel' ? 'Pensel' : editor.tool === 'yta' ? 'Rita yta' : 'Ny yta'}>
   <div class="types">

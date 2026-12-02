@@ -17,6 +17,7 @@
     ['foot', 'Verkliga byggnader'], ['placed', 'Placerade byggnader'], ['areas', 'Ritade ytor'], ['land', 'Fält och tomter från bygget'], ['net', 'Vägar och vatten'],
     ['trees', 'Utsatta träd och rader'], ['genTrees', 'Träd från bygget'], ['start', 'Startgård och fält'], ['vehicles', 'Maskiner'],
     ['sparfil', 'Objekt från sparfilen'], ['falt', 'Fältens grödor (Fält)'], ['warn', 'Varningar'],
+    ['hojdandring', 'Höjdändringar (Mark)'],
   ];
   const n = $derived({
     foot: editor.data?.buildings.length ?? 0, placed: editor.placed.length,
@@ -27,6 +28,7 @@
     genTrees: editor.data?.genTrees.length ?? 0, start: editor.data?.fields.length ?? 0, vehicles: editor.data?.vehicles.length ?? 0,
     sparfil: editor.data?.placements?.length ?? 0, falt: editor.FE.groda.length + editor.FE.dela.length + editor.FE.sla_ihop.length,
     warn: currentWarnings().length,
+    hojdandring: editor.drawings.filter(d => d.kind === 'höjddrag' || d.kind === 'höjdklon' || (d.kind === 'yta' && d.terrang)).length,
   } as Record<string, number>);
   function toggle(l: Layer) { ui.layers[l] = !ui.layers[l]; ui.persist(); }
 </script>

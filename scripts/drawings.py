@@ -509,7 +509,8 @@ def terrain(game, world, drawings):
             stroke(game, world, d["geom"], float(d.get("bredd") or 0), float(d.get("meter") or 0))
         elif d["kind"] == HEIGHT_CLONE:
             dx, dy = (float(v) for v in d["kalla"])
-            clone(game, world, d["geom"], float(d.get("bredd") or 0), dx, dy, float(d.get("styrka", 1) or 0))
+            clone(game, world, d["geom"], float(d.get("bredd") or 0), dx, dy, float(d.get("styrka", 1) or 0),
+                  bool(d.get("forma")))
 
 
 def _brush(game, world, geom, bredd):
@@ -557,16 +558,32 @@ def sample(game, world, e, n_):
             + (game[r0 + 1, c0] * (1 - fc) + game[r0 + 1, c0 + 1] * fc) * fr)
 
 
-def clone(game, world, geom, bredd, dx, dy, styrka=1.0):
+def _blur(a, k):
+    """Medelvärde i en k × k-ruta (k udda), kanterna utsträckta."""
+    p = k // 2
+    out = np.pad(np.asarray(a, float), p, mode="edge")
+    for axis in (0, 1):
+        c = np.cumsum(np.insert(out, 0, 0, axis=axis), axis=axis)
+        out = (np.take(c, range(k, c.shape[axis]), axis=axis) - np.take(c, range(0, c.shape[axis] - k), axis=axis)) / k
+    return out
+
+
+def clone(game, world, geom, bredd, dx, dy, styrka=1.0, forma=False):
     """En klon: höjden från (dx, dy) meter bort kopieras till geom (linje eller punkt), fullt mitt på draget och
     mjukt ut mot halva bredden, med styrka 0–1. Källans höjder läses innan något skrivs, så att en klon som
-    överlappar sin egen källa inte kopierar sig själv."""
+    överlappar sin egen källa inte kopierar sig själv. forma: bara formen kopieras, källans detaljer (höjden minus
+    dess utjämnade nivå över penselns bredd) läggs på målets utjämnade nivå; annars blir draget en ränna där
+    källan ligger lägre än målet."""
     styrka = max(0.0, min(1.0, styrka))
     b = _brush(game, world, geom, bredd) if styrka else None
     if b is None:
         return
     rows, cols, ex, ny, w = b
     src = sample(game, world, ex + dx, ny + dy)
+    if forma:                                    # källans detaljer på målets lokala nivå (utjämnad över penseln)
+        upp = world.size / (game.shape[0] - 1)
+        k = max(3, 2 * int(round(max(bredd, STROKE_WIDTH[0]) / 2 / upp)) + 1)
+        src = src - _blur(src, k) + _blur(game[rows, cols].astype(float), k)
     a = w * styrka
     game[rows, cols] = game[rows, cols] * (1 - a) + src * a
 
