@@ -80,7 +80,7 @@ export const api = {
   textures: () => fetch('api/texturer').then(r => json<TextureInfo>(r)),
   buildStart: () => post('api/build', {}),
   materials: (ref: string) => fetch('api/material?ref=' + encodeURIComponent(ref))
-    .then(r => json<{ ok: boolean; fel?: string; material?: { id: string; namn: string; textur: string | null; farg: string }[] }>(r)),
+    .then(r => json<{ ok: boolean; fel?: string; material?: { id: string; namn: string; textur: string | null; farg: string; andel?: number }[] }>(r)),
   mapFile: () => fetch('api/karta').then(r => json<MapFile>(r)),
   buildStatus: () => fetch('api/build').then(r => json<{ running: boolean; log: string }>(r)),
   claudeStatus: () => fetch('api/claude').then(r => json<ClaudeStatus>(r)),

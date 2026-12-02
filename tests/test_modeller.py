@@ -212,6 +212,8 @@ def main(out=None):
     mats = {m["namn"]: m for m in modeller.material_list("$moddir$FS25_TestLada/placeable/lada.xml")}
     assert mats["tak"]["textur"] is None and mats["vagg"]["textur"] == "vagg_diffuse", mats
     assert mats["vagg"]["farg"] == "#96281e", mats["vagg"]                 # texturens medelfärg (150, 40, 30)
+    order = list(modeller.material_list("$moddir$FS25_TestLada/placeable/lada.xml"))
+    assert order[0]["namn"] == "vagg" and order[0]["andel"] > order[-1]["andel"] > 0, order   # störst yta först
     col = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml", {"10": "#f0f0e6", "12": "#202020"})
     assert col["ok"] and col["fil"] != rep["fil"], col
     gc = glb_json(modeller.OUT / col["fil"])

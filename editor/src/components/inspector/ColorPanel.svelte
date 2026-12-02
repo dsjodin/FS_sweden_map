@@ -8,7 +8,7 @@
   import Section from '../Section.svelte';
 
   let { p }: { p: Placed } = $props();
-  type Mat = { id: string; namn: string; textur: string | null; farg: string };
+  type Mat = { id: string; namn: string; textur: string | null; farg: string; andel?: number };
   const cache = new Map<string, Promise<{ ok: boolean; fel?: string; material?: Mat[] }>>();
   let mats = $state<Mat[]>([]);
   let error = $state('');
@@ -44,7 +44,8 @@
   {#if loading && !mats.length}<p class="muted small">Läser modellens material …</p>
   {:else if error}<p class="muted small">Materialen gick inte att läsa: {error}</p>
   {:else}
-    <p class="muted small">Klicka på ett material och välj färg. Med textur (brädor, puts) blir mönstret kvar i den nya färgen.
+    <p class="muted small">Materialen med störst yta står först, oftast fasaden. Klicka på ett material och välj färg. Med textur
+      (brädor, puts) blir mönstret kvar i den nya färgen.
       {#if p.file.startsWith('$data')}Spelets egna byggnader får inte färgerna i spelet än, bara här.{/if}</p>
     <div class="mats">
       {#each mats as m (m.id)}
@@ -52,6 +53,7 @@
         <div class="mat" class:on={active === m.id}>
           <button class="name" onclick={() => (active = active === m.id ? null : m.id)} title={label(m)}>
             <span class="sw" style:background={own || m.farg}></span><span class="txt">{label(m)}</span>
+            {#if m.andel !== undefined}<span class="pct">{m.andel >= 0.01 ? Math.round(m.andel * 100) : '<1'} %</span>{/if}
           </button>
           <input type="color" value={own || m.farg} onchange={e => setColor(m.id, (e.target as HTMLInputElement).value)} title="Egen färg" />
           {#if own}<button class="btn icon" onclick={() => setColor(m.id, null)} title="Modellens färg"><RotateCcw size={13} /></button>{/if}
@@ -76,6 +78,7 @@
   .name { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; border: 0; background: transparent; cursor: pointer;
           text-align: left; padding: 3px 0; color: var(--text); }
   .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+  .pct { margin-left: auto; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; flex: none; }
   .sw { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--line); flex: none; }
   input[type='color'] { width: 30px; height: 24px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; }
   .presets { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 4px 8px 28px; }
