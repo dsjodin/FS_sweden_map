@@ -29,7 +29,7 @@ SPLIT_SHARE = 0.25     # ... och minst så stor del av fältet
 
 
 def path(project):
-    return ROOT / "data" / project.name / "fastigheter.geojson"
+    return project.root / "data" / project.name / "fastigheter.geojson"
 
 
 def polygons(geom):

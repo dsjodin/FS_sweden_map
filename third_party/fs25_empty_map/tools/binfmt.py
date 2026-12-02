@@ -24,7 +24,7 @@ def flat_dem(path, size_px, value, undulation=300, wavelength_px=96):
         arr = np.clip(value + (np.sin(xx * w) + np.cos(yy * w)) * (undulation / 2), 0, 65535).astype(np.uint16)
     else:
         arr = np.full((size_px, size_px), value, np.uint16)
-    Image.fromarray(arr, mode="I;16").save(path)
+    Image.fromarray(arr).save(path)                     # uint16 blir I;16 (Pillow 13 vägrar mode="I;16")
 
 
 # ---- Weights: 8-bit grayscale ground-layer weight (docs/41_weights.md) ---------------------------------------

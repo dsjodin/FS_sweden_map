@@ -29,22 +29,23 @@ to_sweref = Transformer.from_crs("EPSG:4326", "EPSG:3006", always_xy=True).trans
 class MapProject:
     name: str
     config: dict
+    root: Path = ROOT                 # repots rot; testerna bygger kartor i en tillfällig mapp
 
     @property
     def dir(self):
-        return MAPS / self.name
+        return self.root / "maps" / self.name
 
     @property
     def raw(self):
-        return ROOT / "data" / self.name / "raw"
+        return self.root / "data" / self.name / "raw"
 
     @property
     def lm(self):
-        return ROOT / "data" / self.name / "lm"
+        return self.root / "data" / self.name / "lm"
 
     @property
     def build(self):
-        return ROOT / "build" / self.name
+        return self.root / "build" / self.name
 
     @property
     def size(self):
@@ -55,7 +56,7 @@ class MapProject:
 
     def rel(self, path):
         """Sökväg relativt repots rot, för utskrifter."""
-        return Path(path).resolve().relative_to(ROOT)
+        return Path(path).resolve().relative_to(self.root.resolve())
 
 
 def list_maps():
