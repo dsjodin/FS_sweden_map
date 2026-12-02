@@ -178,6 +178,60 @@ def test_trumma():
     assert "plat" in {m for m, *_ in broar.mesh(plat, ground)} and plat["diameter"] == 1.6
 
 
+def test_trumma_vagen_hel_och_mynningarna_fria():
+    """Höjdkartan har en punkt var 2:a meter, och en punkt på marken vägs ihop med punkterna upp till en ruta bort.
+    Som vid x -289, y -572 på tysslinge: en väg utan vägbank går ned i en ravin där bäcken korsar den. Trumman
+    fyller svackan, vägbanan över röret har inga gropar (gropen vid mynningen och diket når inte in bland
+    vägbanans punkter) och ligger minst PIPE_COVER över röret, och marken strax innanför och utanför båda
+    mynningarna ligger under rörets topp, med vattnet fram till ändarna. Var rutnätet än hamnar."""
+    import shapely
+    w = world()
+    e, n = w.e0, w.n0
+    size = SIZE // 2 + 1
+    upp = w.size / (size - 1)
+    xs = w.e0 - w.half + np.arange(size) * upp
+    ys = w.n0 + w.half - np.arange(size) * upp
+    gx, gy = np.meshgrid(xs, ys)
+    pts = shapely.points(gx.ravel(), gy.ravel())
+    for deg in (0.0, 35.0):                                     # vägen i rutnätet och snett över det
+        ua = np.radians(deg)
+        u = np.array([np.cos(ua), np.sin(ua)])
+        road = LineString([(e - 100 * u[0], n - 100 * u[1]), (e + 100 * u[0], n + 100 * u[1])])
+        for D in (0.6, 1.0, 2.0, 3.0):
+            for dx in (0.0, 0.7, 1.4):
+                at = np.array([e, n]) + u * (30 + dx)
+                fa = ua + np.radians(57)                        # bäcken snett under vägen
+                f = np.array([np.cos(fa), np.sin(fa)])
+                stream = LineString([tuple(at - f * 100), tuple(at + f * 100)])
+                dist = shapely.distance(stream, pts).reshape(gx.shape)
+                game = (31.0 - 2.0 * np.clip(1 - dist / 4.0, 0, 1)).astype(np.float32)   # ravinen, 2 m djup
+                found = broar.crossings([(6.0, road)], [("vattendrag", stream)], [])
+                assert len(found) == 1, found
+                tr = broar.culverts(found, [{"x": found[0]["e"] - e, "y": found[0]["n"] - n, "typ": "trumma",
+                                             "diameter": D}], w)
+                plan = broar.culvert_plan(game, w, tr)
+                meshes = water.build_water(game, w, [], [("vattendrag", stream)], [(6.0, road)],
+                                           mouths=broar.mouths(tr[0]), levels=plan, closed=[broar.body(tr[0])])
+                broar.culvert_water(tr, meshes, game, w)
+                broar.culvert_road(game, w, tr)
+                b = tr[0]
+                c, axis, half, sin = broar._pipe_axis(b)
+                top = b["z"] + D / 2
+                at_ = lambda p: float(water._sample(game, w, *p))
+                verts = np.array([p[:2] for _nm, vv, _f in meshes for p in vv])
+                for sgn, end in ((-1, b["ends"][0][0]), (1, b["ends"][0][1])):
+                    near = [at_(c + axis * sgn * t) for t in np.arange(end - broar.MOUTH_CLEAR, end + 1.01, 0.25)]
+                    assert max(near) < top, (deg, D, dx, sgn, max(near), top)          # mynningen syns
+                    assert np.hypot(*(verts - (c + axis * sgn * end)).T).min() < 2.0     # vattnet fram till änden
+                v = np.array([-u[1], u[0]])
+                surf = [(at_(c + u * t + v * q), abs(float((u * t + v * q) @ np.array([-axis[1], axis[0]]))))
+                        for t in np.arange(-15, 15.01, 0.5) for q in np.arange(-2.75, 2.76, 0.5)]
+                lowest = min(z for z, _d in surf)
+                assert lowest >= 31.0 - 0.05, (deg, D, dx, lowest)                     # inga gropar, svackan fylld
+                over = min(z for z, d in surf if d < D / 2 + 0.3)
+                assert over >= top + broar._wall(b) + broar.PIPE_COVER - 0.05, (deg, D, dx, over, top)
+
+
 def test_modellen():
     w = world()
     road, stream, _ = scene(w)
