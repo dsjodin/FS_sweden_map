@@ -674,7 +674,8 @@ def build(project, args):
     static = [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]]) for site, pl in edited if pl["miljo"]]
     static_refs = miljobyggnader.install(maps_dir, static)
     if static:
-        print(f"  Miljöbyggnader: {sum(it['filename'] in static_refs for it in static)} av {len(static)} fasta i kartan")
+        print(f"  Miljöbyggnader: {sum(miljobyggnader.item_key(it) in static_refs for it in static)} av {len(static)} "
+              "fasta i kartan")
     i3d_path = maps_dir / cfg.i3d
     local_files = gen_i3d.build(cfg, str(i3d_path))
     add_fields_to_i3d(i3d_path, fields, world, height_at, spawn_pt, trees, farm, water_meshes, (bro + trummor, bridge_meshes),
@@ -699,7 +700,7 @@ def build(project, args):
     binfmt.paint_gdm(str(data_dir / "densityMap_ground.gdm"), N, ground_arr, 11, 1, 0)
     lawns = ([farm.box] if own_yard else []) + [g for c, g in areas if c == "residential"]     # tomterna
     # Under miljöbyggnaderna: ingen växtlighet och inga byggen (en placeable rensar själv, en fast modell inte)
-    static_boxes = [site.box for site, pl in edited if pl["miljo"] and pl["filename"] in static_refs]
+    static_boxes = [site.box for site, pl in edited if pl["miljo"] and miljobyggnader.item_key(pl) in static_refs]
     no_plants = on_road | mask_of(static_boxes, world, N) if static_boxes else on_road
     paint_vegetation(data_dir / "densityMap_fruits.gdm", fields, labels, lawns, roads,
                      world, N, osm[2], [g for c, g in areas if c == "water"], no_plants, drawn.grass_areas(drawings))
@@ -745,7 +746,7 @@ def build(project, args):
             for i in range(1, n_named + n_other + 1) if ha[i] > 0), encoding="utf-8")
     placements = load_placements(project) + [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]])
                                              for site, pl in edited
-                                             if not (pl["miljo"] and pl["filename"] in static_refs)] \
+                                             if not (pl["miljo"] and miljobyggnader.item_key(pl) in static_refs)] \
         + broar.placements(bro, world) \
         + obj.mill_buildings(mill, chosen["mottagning_byggnader"], world)   # byggnader vid spannmålsmottagningen
     obj.write_placeables(maps_dir / "placeables.xml", farm, mill, world, placements, chosen["byggnader"])
@@ -1156,7 +1157,8 @@ def load_editor_buildings(project, world):
         site = obj.Site(f"byggnad{i}", world.e0 + b["x"], world.n0 + b["y"], b["w"] + 0.5, b["l"] + 0.5, b["rot"])
         out.append((site, {"filename": b["file"], "position": [b["x"], 0.0, -b["y"]],
                            "rotation": [0.0, b["rot"], 0.0], "mod": b.get("mod"),
-                           "miljo": bool(b.get("miljo")), "skala": b.get("skala")}))   # miljobyggnader.py
+                           "miljo": bool(b.get("miljo")), "skala": b.get("skala"),
+                           "farger": b.get("farger") if b.get("miljo") else None}))   # miljobyggnader.py
     print(f"  Byggnader från byggeditorn: {len(out)}")
     return out
 

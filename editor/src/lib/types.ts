@@ -18,6 +18,8 @@ export interface Placed {            // placerad moddbyggnad (byggnader.json)
   miljo?: boolean;
   /** Skala på bredd, höjd och längd för en miljöbyggnad; w och l är redan skalade. */
   skala?: [number, number, number];
+  /** Egna färger per material för en miljöbyggnad: materialId → "#rrggbb" (farger.py). */
+  farger?: Record<string, string>;
 }
 export interface Vagren { bredd: number; typ: string }
 export interface Dike { bredd: number; djup: number }

@@ -10,6 +10,7 @@
   import Num from '../Num.svelte';
   import Section from '../Section.svelte';
   import WarningList from '../WarningList.svelte';
+  import ColorPanel from './ColorPanel.svelte';
   import type { Placed } from '../../lib/types';
   import { isRemoved, placements, sgInfo, toggleRemoved } from '../../lib/sparfil';
 
@@ -23,7 +24,7 @@
     else {
       const [sx, , sz] = p.skala || [1, 1, 1];
       p.w = Math.round((p.w / sx) * 10) / 10; p.l = Math.round((p.l / sz) * 10) / 10;
-      delete p.miljo; delete p.skala;
+      delete p.miljo; delete p.skala; delete p.farger;
     }
     editor.commit('placed');
   }
@@ -61,9 +62,10 @@
       <p class="muted small">Byggnaden läggs fast i kartan i stället för som byggnad i spelet: den syns och går inte att köra igenom,
         men kan inte köpas, säljas eller användas. Olika skala på bredd och längd sträcker texturerna, så håll skillnaden liten.</p>
     {:else}
-      <p class="muted small">För hus som bara ska finnas i landskapet. Då kan bredd, längd och höjd skalas.</p>
+      <p class="muted small">För hus som bara ska finnas i landskapet. Då kan bredd, längd och höjd skalas, och materialen färgas.</p>
     {/if}
   </Section>
+  {#if p.miljo}<ColorPanel {p} />{/if}
   <Section title="Vridning {p.rot.toFixed(0)}°">
     <div class="row">
       {#each [-90, -5, -1] as d (d)}<button class="btn" onclick={() => rotateSelected(d)}><RotateCcw size={14} />{-d}°</button>{/each}

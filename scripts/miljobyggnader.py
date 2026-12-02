@@ -10,6 +10,10 @@ ReferenceNoden pekar på byggnadens i3d-fil:
 - moddarnas: i3d-filen och filerna den pekar på (former, texturer, shaders) kopieras in i kartan under
   maps/miljo/<modd>/, med samma sökvägar som i modden, så att i3d-filens relativa sökvägar fortsätter att gälla.
   Modden blir då inget beroende för kartan.
+
+Egna färger ("farger": {materialId: "#rrggbb"}, farger.py) ger en egen kopia av i3d-filen per färgval,
+<namn>_f<nyckel>.i3d i samma mapp, med de omfärgade texturerna bredvid originalen. Spelets byggnader kan inte
+färgas än (de kopieras inte in).
 """
 import re
 import shutil
@@ -17,6 +21,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path, PurePosixPath
 
+import farger
 import modeller
 from area import ROOT
 
@@ -90,20 +95,52 @@ def _copy_mod_model(src, ref, maps_dir):
     return f"{DIR}/{mod}/{rel}", missing
 
 
+def item_key(it):
+    """Nyckeln för en miljöbyggnad i install(): filen, och färgvalet om det finns."""
+    ck = farger.key(it.get("farger"))
+    return it["filename"] + ("|" + ck if ck else "")
+
+
+def _colored_variant(src, ref, rel_i3d, colors, maps_dir):
+    """En kopia av moddens i3d (redan inkopierad som rel_i3d under maps/) med färgerna, och de omfärgade
+    texturerna bredvid originalen. Returnerar den nya i3d-filens sökväg relativt maps/."""
+    root = ET.fromstring(src.read(ref))
+    folder = Path(maps_dir) / PurePosixPath(rel_i3d).parent
+    for name, img in farger.apply(root, colors, lambda fn: modeller.read_texture(src, ref, fn), farger.copy_name):
+        dest = folder / name
+        if ".." in PurePosixPath(name).parts:
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(farger.dds(img))
+    stem = PurePosixPath(rel_i3d)
+    out = str(stem.with_name(f"{stem.stem}_f{farger.key(colors)}.i3d"))
+    ET.ElementTree(root).write(Path(maps_dir) / out, encoding="iso-8859-1", xml_declaration=True)
+    return out
+
+
 def install(maps_dir, items):
-    """Gör i3d-filerna klara för miljöbyggnaderna [{"filename", ...}]. Returnerar {filename: sökväg i kartans
-    i3d} för de som gick; de andra skrivs ut och blir vanliga byggnader (anroparen)."""
+    """Gör i3d-filerna klara för miljöbyggnaderna [{"filename", "farger"?, ...}]. Returnerar {item_key: sökväg i
+    kartans i3d} för de som gick; de andra skrivs ut och blir vanliga byggnader (anroparen)."""
     shutil.rmtree(Path(maps_dir) / DIR, ignore_errors=True)
-    out = {}
-    for file in sorted({it["filename"] for it in items}):
+    out, copied = {}, {}
+    for it in sorted(items, key=item_key):
+        k, file = item_key(it), it["filename"]
+        if k in out:
+            continue
         try:
             ref = i3d_ref(file)
             if ref.startswith("$data"):
-                out[file] = ref
+                if farger.key(it.get("farger")):
+                    print(f"  Miljöbyggnad {file}: spelets byggnader kan inte färgas än, får sina vanliga färger")
+                out[k] = ref
             elif ref.startswith("$moddir$"):
-                out[file], missing = _copy_mod_model(modeller.Source(ref), ref, maps_dir)
-                if missing:
-                    print(f"  Miljöbyggnad {file}: {missing} filer som modellen pekar på saknas i modden")
+                src = modeller.Source(ref)
+                if file not in copied:
+                    copied[file], missing = _copy_mod_model(src, ref, maps_dir)
+                    if missing:
+                        print(f"  Miljöbyggnad {file}: {missing} filer som modellen pekar på saknas i modden")
+                ck = farger.key(it.get("farger"))
+                out[k] = _colored_variant(src, ref, copied[file], it["farger"], maps_dir) if ck else copied[file]
             else:
                 raise modeller.ModelError(f"okänd sökväg {ref}")
         except (modeller.ModelError, ET.ParseError, OSError) as e:
@@ -118,11 +155,11 @@ def add_to_i3d(root, items, refs, world, nid, add_file):
         return
     group = ET.SubElement(root.find("Scene"), "TransformGroup", {"name": "miljobyggnader", "nodeId": nid()})
     for it in items:
-        if it["filename"] not in refs:
+        if item_key(it) not in refs:
             continue
         x, y, z = it["position"]
         sx, sy, sz = it.get("skala") or (1, 1, 1)
         ET.SubElement(group, "ReferenceNode", {
             "name": PurePosixPath(it["filename"]).stem, "translation": f"{x:.2f} {y:.3f} {z:.2f}",
             "rotation": " ".join(f"{v:g}" for v in it["rotation"]), "scale": f"{sx:g} {sy:g} {sz:g}",
-            "referenceId": add_file(refs[it["filename"]]), "nodeId": nid()})
+            "referenceId": add_file(refs[item_key(it)]), "nodeId": nid()})

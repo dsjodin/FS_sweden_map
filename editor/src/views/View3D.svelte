@@ -62,7 +62,8 @@
 
   // --- Objekten och det som ritas, ur tillståndet -----------------------------------------------
   function buildings(): Building3D[] {
-    return editor.placed.map((p): Building3D => ({ x: p.x, y: p.y, rot: p.rot, w: p.w, l: p.l, file: p.file, scale: p.miljo ? p.skala : undefined }))
+    return editor.placed.map((p): Building3D => ({ x: p.x, y: p.y, rot: p.rot, w: p.w, l: p.l, file: p.file, scale: p.miljo ? p.skala : undefined,
+      colors: p.miljo ? p.farger : undefined }))
       .concat(builtBuildings());                   // mottagningen och spelets gårdsbyggnader, som bygget sätter ut
   }
   /** Spelets fordon står som data/vehicles/… i sparfilen; modellerna hämtas som $data/…. */

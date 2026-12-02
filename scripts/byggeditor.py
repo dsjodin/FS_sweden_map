@@ -469,11 +469,22 @@ def main():
                 ref = q.get("ref", [""])[0] if path == "/api/modell" else tree_ref(q.get("stage", [""])[0])
                 if not ref:
                     return self.send(400, b'{"ok": false, "fel": "ingen modell"}')
-                rep = modeller.ensure(ref)
+                try:                                     # egna färger på en miljöbyggnad (farger.py): {"id": "#rrggbb"}
+                    colors = json.loads(q.get("farger", ["{}"])[0]) if path == "/api/modell" else None
+                except ValueError:
+                    colors = None
+                rep = modeller.ensure(ref, colors if isinstance(colors, dict) else None)
                 glb = modeller.OUT / rep["fil"]
                 version = int(glb.stat().st_mtime) if glb.exists() else 0      # ny URL när filen görs om
                 return self.send(200, json.dumps({**rep, "url": f"modell/{rep['fil']}?v={version}"},
                                                  ensure_ascii=False).encode())
+            if path == "/api/material":                  # modellens material för färgvalet (modeller.material_list)
+                ref = parse_qs(urlparse(self.path).query).get("ref", [""])[0]
+                try:
+                    return self.send(200, json.dumps({"ok": True, "material": modeller.material_list(ref)},
+                                                     ensure_ascii=False).encode())
+                except (modeller.ModelError, ValueError, OSError, SyntaxError) as e:      # SyntaxError: trasig XML
+                    return self.send(200, json.dumps({"ok": False, "fel": str(e)}, ensure_ascii=False).encode())
             if path.startswith("/modell/"):
                 f = modeller.OUT / Path(path).name
                 if f.suffix == ".glb" and f.exists():

@@ -208,6 +208,19 @@ def main(out=None):
     assert "utskärning: R" in mtext, mtext
     again = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")     # ur cachen
     assert again["fil"] == rep["fil"]
+    # Egna färger (farger.py): egen GLB-fil, väggens textur omfärgad och takets färg ändrad
+    mats = {m["namn"]: m for m in modeller.material_list("$moddir$FS25_TestLada/placeable/lada.xml")}
+    assert mats["tak"]["textur"] is None and mats["vagg"]["textur"] == "vagg_diffuse", mats
+    assert mats["vagg"]["farg"] == "#96281e", mats["vagg"]                 # texturens medelfärg (150, 40, 30)
+    col = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml", {"10": "#f0f0e6", "12": "#202020"})
+    assert col["ok"] and col["fil"] != rep["fil"], col
+    gc = glb_json(modeller.OUT / col["fil"])
+    assert any(abs(m["pbrMetallicRoughness"]["baseColorFactor"][0] - 0.0144) < 1e-3 for m in gc["materials"]), gc["materials"]
+    bin_ = (modeller.OUT / col["fil"]).read_bytes()
+    view = gc["bufferViews"][gc["images"][0]["bufferView"]]
+    start = 20 + struct.unpack("<I", bin_[12:16])[0] + 8 + view["byteOffset"]
+    wall = Image.open(io.BytesIO(bin_[start:start + view["byteLength"]])).convert("RGB")
+    assert min(wall.getpixel((5, 5))) > 200, wall.getpixel((5, 5))          # vit vägg i stället för röd
     bad = modeller.ensure("$moddir$FS25_Saknas/a.xml")
     assert not bad["ok"] and "saknas" in bad["fel"], bad
     if out:
