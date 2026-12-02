@@ -287,7 +287,8 @@ export function adoptField(id: string): Drawing[] {
   const parts = (editor.data?.fieldsBase || []).filter(f => f.id === id);
   if (!parts.length) return [];
   for (const f of parts)
-    editor.drawings.push({ kind: 'yta', type: 'åker', points: f.poly.map(p => [...p] as Pt), ersatter: id, grodkod: f.kod, block: f.block });
+    editor.drawings.push({ kind: 'yta', type: 'åker', points: f.poly.map(p => [...p] as Pt), ersatter: id, grodkod: f.kod, block: f.block,
+                           ...(f.halen?.length ? { halen: f.halen.map(h => h.map(p => [...p] as Pt)) } : {}) });
   editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - parts.length], pt: -1 };
   editor.commit('drawings');
   if (parts.length > 1) editor.note(`Skiftet har ${parts.length} delar (vägar eller vatten delar det). Alla togs över.`);

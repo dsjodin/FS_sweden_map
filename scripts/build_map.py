@@ -345,7 +345,8 @@ def save_base_fields(path, skiften, world):
     path.write_text(json.dumps([
         {"id": sid, "block": block, "kod": code, "groda": (obj.CROP_FRUIT.get(code) or "plöjt").lower(),
          "ha": round(geom.area / 10_000, 1),
-         "poly": [[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in geom.simplify(0.5).exterior.coords][:-1]}
+         "poly": [[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in geom.simplify(0.5).exterior.coords][:-1],
+         "halen": _holes(geom.simplify(0.5), world)}
         for geom, block, code, sid in skiften], ensure_ascii=False), encoding="utf-8")
 
 
@@ -1001,8 +1002,15 @@ def save_fields_for_editor(path, fields, world, n_start, land=None):
         {"nr": i, "fruit": (obj.fruit_of(code) or "plöjt").lower(), "ha": round(geom.area / 10_000, 1),
          "start": i <= n_start,
          **({"mark_ha": round(float(land[i][0]), 1), "pris": round(float(land[i][1]))} if i in land else {}),
-         "poly": [[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in geom.simplify(1).exterior.coords]}
+         "poly": [[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in geom.simplify(1).exterior.coords],
+         "halen": _holes(geom.simplify(1), world)}                  # åkerholmar och annat som skurits ur fältet
         for i, (geom, _block, code) in enumerate(fields, 1)]), encoding="utf-8")
+
+
+def _holes(geom, world):
+    """Hålen i ett fält i meter från kartans mitt, för byggeditorn."""
+    return [[[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in ring.coords][:-1]
+            for ring in getattr(geom, "interiors", [])]
 
 
 def save_sites_for_editor(path, farm, mill, chosen_mill, world):

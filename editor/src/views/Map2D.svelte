@@ -248,7 +248,7 @@
     }
     for (const f of openFields()) {
       const isSel = sel?.kind === 'genfield' && sel.id === f.id;
-      L.polygon(f.poly.map(ll), { renderer: canvas, interactive: false, color: isSel ? SEL : FIELD, weight: isSel ? 3 : on ? 1.5 : 1,
+      L.polygon([f.poly.map(ll), ...(f.halen || []).map(h => h.map(ll))], { renderer: canvas, interactive: false, color: isSel ? SEL : FIELD, weight: isSel ? 3 : on ? 1.5 : 1,
         opacity: on ? 0.9 : 0.4, fillColor: FIELD, fillOpacity: on ? 0.12 : 0.03 }).addTo(g);
     }
   });
@@ -356,7 +356,7 @@
     const s = editor.start, own = s.falt.length > 0, on = editor.mode === 'start';
     if (on) for (const f of editor.data!.fields) {
       const chosen = own ? s.falt.some(p => inside(p, f.poly)) : !!f.start;
-      L.polygon(f.poly.map(ll), { renderer: canvas, interactive: false, color: chosen ? '#e53935' : '#ffb347', weight: chosen ? 2.5 : 1,
+      L.polygon([f.poly.map(ll), ...(f.halen || []).map(h => h.map(ll))], { renderer: canvas, interactive: false, color: chosen ? '#e53935' : '#ffb347', weight: chosen ? 2.5 : 1,
         dashArray: chosen && !own ? '5 4' : undefined, fillColor: '#e53935', fillOpacity: chosen ? 0.35 : 0.04 }).addTo(g);
     }
     if (s.gard) L.polygon(farmCorners(s, ...s.gard).map(ll), { renderer: canvas, interactive: false, color: '#ffd400', weight: 3,
@@ -387,7 +387,7 @@
     void JSON.stringify(fe);
     for (const f of editor.data!.fields) {
       const isSel = sel?.kind === 'field' && sel.f.nr === f.nr;
-      L.polygon(f.poly.map(ll), { renderer: canvas, interactive: false, color: isSel ? SEL : '#4a3018', weight: isSel ? 3 : 1,
+      L.polygon([f.poly.map(ll), ...(f.halen || []).map(h => h.map(ll))], { renderer: canvas, interactive: false, color: isSel ? SEL : '#4a3018', weight: isSel ? 3 : 1,
         fillColor: FRUIT_COLOR[fruitOf(f)] || '#9e9e9e', fillOpacity: cropOf(f) ? 0.75 : 0.55 }).addTo(g);
     }
     const isEdit = (what: string, i: number) => sel?.kind === 'fieldedit' && sel.what === what && sel.i === i;
