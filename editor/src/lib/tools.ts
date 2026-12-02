@@ -229,7 +229,7 @@ export function click(ev: PointerEv) {
   if (['yta', 'väg', 'vatten', 'trädrad', 'plantering'].includes(t)) {
     if (!editor.current) editor.current = t === 'yta' ? { kind: 'yta', type: editor.opts.areaType, points: [],
                                                           ...(editor.opts.areaType === 'gräshöjd' ? { grashojd: editor.opts.grassKind } : {}),
-                                                          ...(editor.opts.areaType === 'höjd' ? { terrang: { ...TERRAIN_NEW } } : {}) }
+                                                          ...(['höjd', 'åkerholme'].includes(editor.opts.areaType) ? { terrang: { ...TERRAIN_NEW } } : {}) }
       : t === 'väg' ? newRoad() : t === 'vatten' ? newWater() : newPlanting(t as 'trädrad' | 'plantering');
     editor.current.points!.push(t === 'väg' ? snapPoint(p, null) : p);
     return;

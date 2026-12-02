@@ -129,7 +129,7 @@ export async function finishBrush(pts: Pt[], erase: boolean) {
     const rest = editor.drawings.filter(d => !targets.includes(d));
     rest.splice(Math.min(at, rest.length), 0, ...res.polygons.map(p => ({ kind: 'yta' as const, type, points: p,
                                                                          ...(grashojd ? { grashojd } : {}),
-                                                                         ...(type === 'höjd' ? { terrang: { ...(targets[0]?.terrang || TERRAIN_NEW) } } : {}) })));
+                                                                         ...(type === 'höjd' || type === 'åkerholme' ? { terrang: { ...(targets[0]?.terrang || TERRAIN_NEW) } } : {}) })));
     editor.drawings = rest; editor.sel = null; editor.commit('drawings');
   } catch (e) { editor.note('Penseln: ' + (e as Error).message, 'fel'); }
 }
