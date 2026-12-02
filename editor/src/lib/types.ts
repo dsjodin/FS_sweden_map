@@ -129,6 +129,7 @@ export interface Bridge {
   id: string; x: number; y: number; angle: number; span: number; road: number; water: string; h: number;
   typ: 'bro' | 'trumma' | 'vagbank'; variant: 'betong' | 'tra' | 'sten' | 'modd' | 'plat'; modell: string | null;
   flow: number; wide: number; diameter: number | null;   // vattnets riktning (grader) och bredd, trummans rör
+  ror?: number;                      // halva rörets längd när vattnet följer vägen en bit (broar._ends), m
   langd: number; bredd: number; hojd: number; racken: 'stal' | 'tra' | 'sten' | 'inga'; skift: number; vridning: number; lyft: number;
   mesh: [string, [number, number, number][], [number, number, number][], [number, number, number][]][];
 }

@@ -41,7 +41,8 @@ export function shape(b: Bridge) {
 export function pipe(b: Bridge) {
   const s = settingsFor(b), vrid = s?.vridning ?? 0, flow = b.flow - b.vridning + vrid, road = b.angle - b.vridning + vrid;
   const sin = Math.max(Math.abs(Math.sin(((flow - road) * Math.PI) / 180)), 0.35);
-  return { length: 2 * ((b.road / 2 + MOUTH) / sin + PIPE_OUT), diameter: s?.diameter ?? b.diameter ?? 1, flow };
+  // ror: vattnet följer vägen en bit, så röret går från där det når vägkanten till där det lämnar den (broar._pipe_axis)
+  return { length: 2 * (Math.max((b.road / 2 + MOUTH) / sin, b.ror || 0) + PIPE_OUT), diameter: s?.diameter ?? b.diameter ?? 1, flow };
 }
 
 export function rect(b: Bridge): Pt[] {
