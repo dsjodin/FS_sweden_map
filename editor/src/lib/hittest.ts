@@ -3,6 +3,9 @@
 // (meter) en punkt eller linje ska vara, efter vyns skala.
 import { genParts, insideArea, isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from './actions';
 import { corners, curve, distToLine, farmCorners, inside, nearestOnSegment, treeRadius, treesOf, treeTurn } from './geo';
+
+/** Ytan av en polygon, m². */
+const polyArea = (pts: Pt[]) => Math.abs(pts.reduce((s, [x, y], i) => { const [u, v] = pts[(i + 1) % pts.length]; return s + x * v - u * y; }, 0)) / 2;
 import { noTreeTest } from './plain.svelte';
 import { editor } from './state.svelte';
 import type { BaseField, Bridge, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt, SavegamePlacement } from './types';
@@ -95,10 +98,15 @@ export function hitTest(p: Pt, tol: number): Hit | null {
         const dist = d.points.length === 1 ? Math.hypot(p[0] - d.points[0][0], p[1] - d.points[0][1]) : distToLine(p, d.points);
         if (dist <= Math.max((d.bredd || 0) / 2, tol)) return { kind: 'drawing', d };
       }
-      for (let i = editor.drawings.length - 1; i >= 0; i--) {
-        const d = editor.drawings[i];
-        if (d.kind === 'yta' && d.points && insideArea(p, d.points, d.halen)) return { kind: 'drawing', d };
+      // Den minsta ytan under muspekaren, så att en åkerholme eller en yta inne i ett fält går att välja även om
+      // fältet ritades eller togs över efter den
+      let best: Drawing | null = null, bestArea = Infinity;
+      for (const d of editor.drawings) {
+        if (d.kind !== 'yta' || !d.points || !insideArea(p, d.points, d.halen)) continue;
+        const a = polyArea(d.points);
+        if (a <= bestArea) { best = d; bestArea = a; }
       }
+      if (best) return { kind: 'drawing', d: best };
       for (const f of openFields()) if (insideArea(p, f.poly, f.halen)) return { kind: 'genfield', f };
       for (const a of openLand()) if (insideArea(p, a.points, a.halen)) return { kind: 'genland', a };
       return null;
