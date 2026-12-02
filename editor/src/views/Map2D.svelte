@@ -121,6 +121,16 @@
       orthoOver = L.imageOverlay(o.file, [[-o.half, -o.half], [o.half, o.half]], { pane: 'stod', opacity: ui.orthoOpacity }).addTo(map);
   });
 
+  // Höjdändringarna i Mark-läget (forhandsvisning.delta_image): sänkt mark blå, höjd brun, starkare ju mer
+  let deltaOver: L.ImageOverlay | null = null;
+  $effect(() => {
+    if (!ready) return;
+    const v = ui.version, half = editor.data!.half;
+    deltaOver?.remove(); deltaOver = null;
+    if (ui.layers.hojdandring && editor.mode === 'mala' && ui.preview)
+      deltaOver = L.imageOverlay(`prev/hojdandring.png?v=${v}`, [[-half, -half], [half, half]], { pane: 'stod', opacity: 0.85 }).addTo(map);
+  });
+
   // --- Verkliga byggnader och placerade byggnader ----------------------------------------------
   $effect(() => {
     if (!ready) return;
@@ -207,6 +217,10 @@
   $effect(() => {
     if (!ready) return;
     const g = group('klon'), canvas = rend('klon'); g.clearLayers();
+    if (editor.tool === 'hojdpensel' && editor.cursor) {      // höjdpenselns bredd vid muspekaren
+      L.circle(ll(editor.cursor), { renderer: canvas, interactive: false, radius: editor.opts.heightBrush.bredd / 2,
+        color: '#8d6e63', weight: 1.5, fill: false }).addTo(g);
+    }
     if (editor.tool !== 'hojdklon') return;
     const cb = editor.opts.cloneBrush, c = editor.cursor, r = cb.bredd / 2;
     void ui.zoom;

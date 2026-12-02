@@ -5,7 +5,7 @@ import type { MapFile, PreviewMeta } from './types';
 
 export type Base = 'marklager' | 'overview' | 'ortofoto' | 'markomraden' | 'preview' | 'none';
 export type Layer = 'foot' | 'areas' | 'land' | 'net' | 'placed' | 'trees' | 'genTrees' | 'vehicles' | 'start' | 'ortho'
-  | 'sparfil' | 'falt' | 'warn';
+  | 'sparfil' | 'falt' | 'warn' | 'hojdandring';
 
 function stored<T>(key: string, fallback: T): T {
   try { const v = localStorage.getItem('byggeditor2.' + key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; }
@@ -15,7 +15,7 @@ function store(key: string, v: unknown) { try { localStorage.setItem('byggeditor
 class UI {
   base = $state<Base>(stored('base', 'preview'));
   layers = $state<Record<Layer, boolean>>({ foot: true, areas: true, land: true, net: true, placed: true, trees: true, genTrees: true,
-                                            vehicles: true, start: true, ortho: false, sparfil: true, falt: true, warn: true,
+                                            vehicles: true, start: true, ortho: false, sparfil: true, falt: true, warn: true, hojdandring: true,
                                             ...stored('layers', {}) });
   orthoOpacity = $state<number>(stored('orthoOpacity', 0.4));
   theme = $state<'ljust' | 'mörkt' | 'system'>(stored('theme', 'system'));

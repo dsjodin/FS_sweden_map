@@ -4,12 +4,12 @@
   import { builtBuildings, millTriggerPoint } from '../lib/falt';
   import House from '@lucide/svelte/icons/house';
   import { onMount } from 'svelte';
-  import { isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
+  import { isArea, isHeightDrawing, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
   import { plain } from '../lib/plain.svelte';
   import { allBridges, rect } from '../lib/bridges';
   import { api } from '../lib/api';
   import { describeHit } from '../lib/describe';
-  import { corners, curve, farmCorners, inside } from '../lib/geo';
+  import { corners, curve, farmCorners, inside, offsetLine } from '../lib/geo';
   import { allTrees, handles, hitTest } from '../lib/hittest';
   import { Scene3D, type Building3D, type Line3D, type Pointer3D } from '../lib/scene3d';
   import { editor } from '../lib/state.svelte';
@@ -73,15 +73,49 @@
     return allVehicles(d, editor.VE).map(v => { const p = pose(v, editor.VE), i = vehInfo(d, v.file); return { x: p.x, y: p.y, rot: p.rot, w: i.w, l: i.l, file: gameFile(v.file) }; });
   }
   /** Det som dras i och ritas just nu: ändras vid varje musrörelse, så det är litet. */
+  // Höjd- och klonpenseln: penselns ring och draget som ett band med penselns bredd (inte bara en linje)
+  const BRUSH = 0x7e57c2, RAISE = 0x8d6e63, LOWER = 0x3b6fd9;
+  function ring([x, y]: Pt, r: number): Pt[] {
+    return Array.from({ length: 36 }, (_, i) => [x + r * Math.cos((i * Math.PI) / 18), y + r * Math.sin((i * Math.PI) / 18)] as Pt);
+  }
+  function band(pts: Pt[], r: number, color: number, lines: Line3D[]) {
+    if (pts.length >= 2) for (const s of [r, -r]) lines.push({ pts: offsetLine(pts, s), color });
+    lines.push({ pts: ring(pts[0], r), color, closed: true });
+    if (pts.length >= 2) lines.push({ pts: ring(pts[pts.length - 1], r), color, closed: true });
+  }
+  function brushOverlay(lines: Line3D[]) {
+    const t = editor.tool, cur = editor.cursor;
+    if (t !== 'hojdpensel' && t !== 'hojdklon') return;
+    const hb = editor.opts.heightBrush, cb = editor.opts.cloneBrush;
+    const r = (t === 'hojdklon' ? cb.bredd : hb.bredd) / 2;
+    const color = t === 'hojdklon' ? BRUSH : editor.stroke?.erase ? LOWER : RAISE;
+    if (cur) lines.push({ pts: ring(cur, r), color, closed: true });
+    if (t === 'hojdklon') {                                  // varifrån höjden tas
+      const at: Pt | null = cb.offset && cur ? [cur[0] + cb.offset[0], cur[1] + cb.offset[1]] : !cb.offset ? cb.source : null;
+      if (at) lines.push({ pts: ring(at, r), color: 0xffffff, closed: true });
+      if (cb.source) {
+        const [x, y] = cb.source, k = Math.max(r, 4);
+        lines.push({ pts: [[x - k, y], [x + k, y]], color: BRUSH }, { pts: [[x, y - k], [x, y + k]], color: BRUSH });
+      }
+    }
+    if (editor.stroke?.pts.length) band(editor.stroke.pts, r, color, lines);
+  }
+
   function overlayLive() {
     const lines: Line3D[] = [], points: { p: Pt; color: number }[] = [];
     const c = editor.current, st = editor.stroke, sel = editor.sel, m = editor.mode;
+    brushOverlay(lines);
     if (c?.points?.length) {
       lines.push({ pts: c.kind === 'yta' || c.kind === 'plantering' ? c.points : curve(c.points, c.kurva), color: EDIT, closed: isArea(c) });
       c.points.forEach(p => points.push({ p, color: EDIT }));
     }
-    if (st) lines.push({ pts: st.pts, color: st.erase ? 0xe53935 : editor.tool === 'lasso' ? SEL : EDIT, closed: editor.tool === 'lasso' });
-    if (sel?.kind === 'drawing' && sel.d.points) {
+    if (st && editor.tool !== 'hojdpensel' && editor.tool !== 'hojdklon')
+      lines.push({ pts: st.pts, color: st.erase ? 0xe53935 : editor.tool === 'lasso' ? SEL : EDIT, closed: editor.tool === 'lasso' });
+    if (sel?.kind === 'drawing' && sel.d.points && isHeightDrawing(sel.d)) {   // valt drag: bandet, och klonens källa
+      const d = sel.d;
+      band(d.points!, (d.bredd || 2) / 2, SEL, lines);
+      if (d.kind === 'höjdklon' && d.kalla) lines.push({ pts: d.points!.map(q => [q[0] + d.kalla![0], q[1] + d.kalla![1]] as Pt), color: BRUSH });
+    } else if (sel?.kind === 'drawing' && sel.d.points) {
       const d = sel.d;
       lines.push({ pts: isNet(d) ? curve(d.points!, d.kurva) : d.points!, color: SEL, closed: isArea(d) });
       if (d.kind !== 'träd' && d.kind !== 'höjddrag' && d.kind !== 'höjdklon') {      // höjdpenselns drag har inga punkter att dra i

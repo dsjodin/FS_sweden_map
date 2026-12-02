@@ -90,6 +90,37 @@ def test_vagdiken_som_vattendiken():
     assert at(*(np.array([-30, -27.5]) + side)) < 29.8                                 # rännan under remsan
 
 
+def test_klon_bara_formen_ger_ingen_ranna():
+    """Källan ligger 2 m lägre än målet: en vanlig klon kopierar höjden och gör en 2 m djup ränna, med "forma"
+    kopieras bara formen (en kulle på 1 m) och nivån blir kvar."""
+    w = world()
+    n = SIZE // 2 + 1
+    base = np.full((n, n), 32.0, np.float32)
+    at_ = lambda g, x, y: float(water._sample(g, w, w.e0 + x, w.n0 + y))   # noqa: E731
+    base[:, : n // 2] = 30.0                                              # västra halvan 2 m lägre
+    r, c = n // 2 + 10, n // 4                                            # en kulle i källan
+    base[r - 1:r + 2, c - 1:c + 2] += 1.0
+    kulle = (c * 2 - SIZE / 2, SIZE / 2 - r * 2)                           # kullens läge i meter
+    target = (kulle[0] + 90, kulle[1])                                    # mitt på den höga sidan
+    for forma, expect in ((False, 31.0), (True, 33.0)):
+        game = base.copy()
+        ds = drawn.parse([{"kind": "höjdklon", "points": [list(target)], "bredd": 12, "kalla": [-90, 0], "styrka": 1,
+                           "forma": forma}], w)
+        drawn.terrain(game, w, ds)
+        top = at_(game, *target)
+        assert abs(top - expect) < 0.4, (forma, top)
+        if forma:
+            assert abs(at_(game, target[0] + 5, target[1]) - 32.0) < 0.5      # kanten på målets nivå
+
+
+def test_hojdandringens_bild():
+    import forhandsvisning as fv
+    img = fv.delta_image(np.array([[-1.0, 0.0, 0.5]], np.float32))
+    assert img[0, 0, 2] > img[0, 0, 0] and img[0, 0, 3] == 255             # sänkt: blått, full färg vid 1 m
+    assert img[0, 1, 3] == 0                                                # oförändrat: genomskinligt
+    assert img[0, 2, 0] > img[0, 2, 2] and 80 < img[0, 2, 3] < 255           # höjt: brunt, halvstarkt
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

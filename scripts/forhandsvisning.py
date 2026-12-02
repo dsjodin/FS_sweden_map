@@ -39,6 +39,18 @@ class Busy(RuntimeError):
     """Underlaget går inte att läsa just nu, oftast för att bygget skriver det."""
 
 
+def delta_image(delta, full=1.0, below=0.05):
+    """Höjdändringen som RGBA-bild: sänkning blå, höjning brun, genomskinlig under below m och full färg vid
+    full m (norr uppåt, som höjdkartan)."""
+    a = np.clip((np.abs(delta) - below) / max(full - below, 1e-6), 0, 1)
+    img = np.zeros(delta.shape + (4,), np.uint8)
+    down = delta < 0
+    img[down, :3] = (40, 90, 230)
+    img[~down, :3] = (170, 100, 40)
+    img[..., 3] = np.where(np.abs(delta) < below, 0, np.round(80 + 175 * a)).astype(np.uint8)
+    return img
+
+
 class Preview:
     def __init__(self, project, world):
         self.project, self.world = project, world
@@ -163,6 +175,9 @@ class Preview:
             lap("marklager")
             game = h0.copy()
             drawn.terrain(game, w, ds)
+            delta = game - h0                     # ritade ytor, höjddrag och kloner (inte vägbankar och vatten)
+            Image.fromarray(delta_image(delta)).save(self.dir / "nu_hojdandring.png", compress_level=1)
+            change = [round(float(delta.min()), 2), round(float(delta.max()), 2)]
             drawn.roadbed(game, w, ds)
             broar.deck_heights(game, w, bro)
             broar.ramps(game, w, bro)
@@ -191,7 +206,7 @@ class Preview:
                    for name, verts, faces in meshes]
             return {"ok": True, "version": self.version, "ms": round((time.time() - t0) * 1000),
                     "n": int(h.shape[0]), "cell": cell, "size": w.size, "labelRes": int(labels.shape[0]),
-                    "layers": bm.GROUND_NAMES, "water": rel, "tider": tider,
+                    "layers": bm.GROUND_NAMES, "water": rel, "tider": tider, "hojdandring": change,
                     "broar": broar.for_editor(all_bridges, [bmesh.get(b["id"], []) for b in all_bridges], w)}
 
     def window(self, x, y, r):

@@ -142,7 +142,8 @@ export function finishCloneStroke(pts: Pt[]) {
   const cb = editor.opts.cloneBrush;
   if (!pts.length || !cb.source) return;
   cb.offset ||= [Math.round((cb.source[0] - pts[0][0]) * 10) / 10, Math.round((cb.source[1] - pts[0][1]) * 10) / 10];
-  editor.drawings.push({ kind: 'höjdklon', points: pts, bredd: cb.bredd, kalla: [...cb.offset] as Pt, styrka: cb.styrka });
+  editor.drawings.push({ kind: 'höjdklon', points: pts, bredd: cb.bredd, kalla: [...cb.offset] as Pt, styrka: cb.styrka,
+                         ...(cb.forma ? { forma: true } : {}) });
   editor.commit('drawings');
 }
 
