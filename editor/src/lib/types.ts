@@ -138,3 +138,9 @@ export interface ClaudeStatus {
   available?: boolean; why?: string; running: boolean; error?: string | null; log: string[]; answer?: string;
   proposals: Proposal[]; usage?: { input: number; output: number; cache_read: number; cache_write: number }; usd?: number;
 }
+
+/** Kartans zip-fil från senaste bygget och dess moddberoenden (byggeditor.py /api/karta, kartfil.py). */
+export interface MapFile {
+  finns: boolean; namn: string; storlek: number; tid: string | null; bygger: boolean;
+  beroenden: { namn: string; finns: boolean }[];
+}

@@ -4,7 +4,7 @@
 // servern vägrar (409) om filen har ändrats någon annanstans sedan vi läste den, till exempel i en annan
 // flik. Då sparas inget mer härifrån, och editorn ber om en omladdning (onConflict), så att inget skrivs över.
 import type {
-  BridgeSettings, ClaudeStatus, Data, Drawing, FieldEdits, Kanter, Placed, PreviewMeta, RemovedPlacement, Start, TextureInfo,
+  BridgeSettings, ClaudeStatus, Data, Drawing, FieldEdits, Kanter, MapFile, Placed, PreviewMeta, RemovedPlacement, Start, TextureInfo,
   VehicleEdits,
 } from './types';
 
@@ -79,6 +79,7 @@ export const api = {
     post('api/preview', { drawings, kanter, broar }).then(r => json<PreviewMeta>(r)),
   textures: () => fetch('api/texturer').then(r => json<TextureInfo>(r)),
   buildStart: () => post('api/build', {}),
+  mapFile: () => fetch('api/karta').then(r => json<MapFile>(r)),
   buildStatus: () => fetch('api/build').then(r => json<{ running: boolean; log: string }>(r)),
   claudeStatus: () => fetch('api/claude').then(r => json<ClaudeStatus>(r)),
   claude: (path: string, body: unknown) => post(path, body).then(r => json<any>(r)),

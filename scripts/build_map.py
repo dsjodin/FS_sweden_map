@@ -746,10 +746,12 @@ def build(project, args):
         sys.exit(f"Filer som i3d-filen pekar på saknas: {missing}")
 
     zip_path = project.build / f"{mod_name}.zip"
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
+    tmp_path = zip_path.with_name(zip_path.name + ".tmp")   # byts mot den gamla först när den är klar, så att
+    with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as z:   # byggeditorns nedladdning aldrig får en halv fil
         for p in sorted(mod_dir.rglob("*")):
             if p.is_file():
                 z.write(p, p.relative_to(mod_dir))
+    tmp_path.replace(zip_path)
 
     owned_ha = ha[1:n_start + 1].sum()
     print(f"\n{title}: {len(fields)} fält i {n_named + n_other} markområden, terräng {base:.1f}–{real_max:.1f} m ö.h.")

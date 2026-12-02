@@ -2,6 +2,7 @@
   // Verktygsfältet: lägena, lägets verktyg, ångra och gör om, 2D/3D, Claude, tema, hjälp och Bygg.
   import Box from '@lucide/svelte/icons/box';
   import CircleHelp from '@lucide/svelte/icons/circle-help';
+  import Download from '@lucide/svelte/icons/download';
   import Hammer from '@lucide/svelte/icons/hammer';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import MapIcon from '@lucide/svelte/icons/map';
@@ -54,6 +55,10 @@
       </button>
       <button class="btn icon" onclick={() => (ui.shortcutsOpen = true)} title="Kortkommandon (?)"><CircleHelp size={16} /></button>
     </div>
+    <button class="btn build" disabled={ui.building || !ui.mapFile?.finns} onclick={() => (ui.downloadOpen = true)}
+            title={ui.mapFile?.finns ? `Ladda ner ${ui.mapFile.namn}.zip för att prova i FS25` : 'Bygg kartan först'}>
+      <Download size={16} />Ladda ner
+    </button>
     <button class="btn primary build" disabled={ui.building} onclick={() => ui.build()} title="Spara allt och bygg kartan (Ctrl+B)">
       {#if ui.building}<LoaderCircle size={16} class="spin" />Bygger …{:else}<Hammer size={16} />Bygg kartan{/if}
     </button>

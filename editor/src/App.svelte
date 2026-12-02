@@ -9,6 +9,7 @@
   import StatusBar from './components/StatusBar.svelte';
   import Toasts from './components/Toasts.svelte';
   import Toolbar from './components/Toolbar.svelte';
+  import DownloadPanel from './components/DownloadPanel.svelte';
   import { api } from './lib/api';
   import { claude } from './lib/claude.svelte';
   import { onKey } from './lib/keys';
@@ -47,6 +48,7 @@
     editor.onDrawingsChanged = () => ui.schedulePreview();
     editor.onChanged = () => view3d?.refresh();
     ui.onPreview = m => view3d?.preview(m);
+    ui.refreshMapFile();
     ui.onBuilt = async () => { await load().catch(() => {}); ui.version++; ui.runPreview(); view3d?.reload(); };
     claude.view = () => (editor.view === '3d' && view3d?.bounds()) || map2d?.bounds() || [0, 0, 0, 0];
     claude.show = pts => { if (editor.view === '3d') view3d?.lookAt(pts[0]); else map2d?.show(pts); };
@@ -79,6 +81,7 @@
     <StatusBar />
   </div>
   <Catalog />
+  <DownloadPanel />
   <Shortcuts />
   <Toasts />
 {/if}
