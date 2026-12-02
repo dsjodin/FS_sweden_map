@@ -121,6 +121,25 @@ def test_hojdandringens_bild():
     assert img[0, 2, 0] > img[0, 2, 2] and 80 < img[0, 2, 3] < 255           # höjt: brunt, halvstarkt
 
 
+def test_akerholme_stansar_hal_i_falt():
+    """En åkerholme skär ett hål i fältet, och fältets kontur i kartan går runt hålet via en smal skåra
+    (spelets kontur kan inte ha hål, och spelet sår grödan inom den vid nytt spel)."""
+    import fs25_objects as obj
+    from shapely.geometry import Point, box
+    w = world()
+    field = box(w.e0 - 50, w.n0 - 50, w.e0 + 50, w.n0 + 50)
+    holme = {"kind": "yta", "type": "åkerholme", "points": [[-10, -10], [10, -10], [10, 10], [-10, 10]],
+             "terrang": {"form": "kulle", "meter": 2, "kant": 4}}
+    ds = drawn.parse([holme], w)
+    out = drawn.apply_fields([(field, "b1", "1")], ds, field.buffer(0).difference(field), w.square(5), 0.0)
+    geom = out[0][0]
+    assert len(geom.interiors) == 1 and not geom.contains(Point(w.e0, w.n0))
+    outline = obj.field_outline(geom)
+    assert outline.geom_type == "Polygon" and not outline.interiors
+    assert not outline.contains(Point(w.e0, w.n0)) and abs(outline.area - geom.area) < 0.2 * 45
+    assert drawn.no_tree_zone(ds).is_empty                          # träden på holmen står kvar
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

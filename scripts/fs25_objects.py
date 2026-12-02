@@ -413,6 +413,30 @@ def fruit_of(code):
     return CROP_FRUIT.get(code)
 
 
+SLIT = 0.2          # m, skåran från fältets kant in till ett hål (field_outline)
+
+
+def field_outline(geom):
+    """Fältets kontur som en enkel polygon utan hål, för kartans polygonPoints. Spelets fältkontur kan inte ha
+    hål, och spelet sår grödan ur fields.xml inom konturen vid nytt spel: ett hål (en åkerholme) får därför en
+    smal skåra från närmaste punkt på kanten, så att konturen går in, runt hålet och ut igen. Fält i flera delar:
+    den största."""
+    from shapely.geometry import LineString
+    from shapely.ops import nearest_points
+    poly = max(geom.geoms, key=lambda g: g.area) if geom.geom_type == "MultiPolygon" else geom
+    for _ in range(50):                          # ett hål i taget, tills inga är kvar
+        if poly.geom_type != "Polygon" or not poly.interiors:
+            break
+        hole = LineString(poly.interiors[0].coords)
+        a, b = nearest_points(LineString(poly.exterior.coords), hole)
+        d = math.hypot(b.x - a.x, b.y - a.y) or 1e-6
+        ux, uy = (b.x - a.x) / d, (b.y - a.y) / d
+        slit = LineString([(a.x - ux, a.y - uy), (b.x + ux, b.y + uy)]).buffer(SLIT / 2, cap_style="flat")
+        rest = poly.difference(slit)
+        poly = max(rest.geoms, key=lambda g: g.area) if rest.geom_type == "MultiPolygon" else rest
+    return poly
+
+
 def write_fields_xml(path, fields):
     """Grödor vid nytt spel: verklig gröda skördeklar, övrigt plöjt."""
     rows = ['<?xml version="1.0" encoding="utf-8" standalone="no" ?>', "<map>", "    <fields>"]

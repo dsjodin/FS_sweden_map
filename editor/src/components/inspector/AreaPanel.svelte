@@ -56,7 +56,9 @@
 {#if sel}
   <Section title={sel.ersatter?.startsWith('skifte:') ? 'Övertaget fält' : sel.ersatter ? 'Övertagen yta' : 'Vald yta'}>
     <div class="row">
-      <select value={sel.type} onchange={e => { sel.type = (e.target as HTMLSelectElement).value; editor.commit('drawings'); }}>
+      <select value={sel.type} onchange={e => { sel.type = (e.target as HTMLSelectElement).value;
+        if (sel.type === 'åkerholme' && !sel.terrang) sel.terrang = { ...TERRAIN_NEW };      // holmen får en kulle
+        editor.commit('drawings'); }}>
         {#each types as t (t)}<option>{t}</option>{/each}
       </select>
       <button class="btn danger" onclick={deleteSelected}><Trash2 size={14} />{sel.ersatter ? 'Ta bort ändringen' : 'Ta bort'}</button>

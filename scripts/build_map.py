@@ -851,7 +851,7 @@ def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm,
         fid = nid()
         field = sub(group, "TransformGroup", name=f"field{i}", translation=f"{cx:.2f} {cy:.2f} {cz:.2f}", nodeId=fid)
         pp = sub(field, "TransformGroup", name="polygonPoints", nodeId=nid())
-        for e, n in list(geom.exterior.coords)[:-1]:
+        for e, n in list(obj.field_outline(geom).exterior.coords)[:-1]:     # hål (åkerholmar) som skåror
             px, pz = world.xz(e, n)
             sub(pp, "TransformGroup", name="p", translation=f"{px - cx:.2f} 0 {pz - cz:.2f}", nodeId=nid())
         sub(field, "TransformGroup", name="nameIndicator", translation="0 0 0", nodeId=nid())

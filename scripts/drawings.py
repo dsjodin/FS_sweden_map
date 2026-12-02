@@ -77,7 +77,8 @@ from shapely.ops import unary_union
 import water
 
 AREA_LAYER = {"gräs": "grass01", "åker": "mudDark01", "gårdsplan": "gravelSmall01",
-              "asfaltyta": "asphalt01", "skog": "forestLeaves01", "sudda vägar": "grass01", "tomt": "grass01"}
+              "asfaltyta": "asphalt01", "skog": "forestLeaves01", "sudda vägar": "grass01", "tomt": "grass01",
+              "åkerholme": "grass01"}         # åkerholme: gräs med kulle (terrang), skärs ur fälten, träden står kvar
 TOMT_GRUS = 3.0                                              # m grus runt byggnaderna på en tomt
 LAND_CLASSES = {"residential": "tomt", "farmyard": "gårdsplan"}   # markytor från datan som kan tas över
 ROAD_LAYER = {"grusväg": "gravel01", "asfaltväg": "asphalt01"}
@@ -641,12 +642,12 @@ def roadbed(game, world, drawings):
 def grass_areas(drawings):
     """[(yta, gräshöjd)] i ritordning: ytorna "gräshöjd" och gräs- och tomtytor med "grashojd"."""
     return [(d["geom"], d["grashojd"]) for d in drawings
-            if d["kind"] == "yta" and d.get("grashojd") and (d["type"] in ("gräs", "tomt", GRASS_ONLY))]
+            if d["kind"] == "yta" and d.get("grashojd") and (d["type"] in ("gräs", "tomt", "åkerholme", GRASS_ONLY))]
 
 
 def no_tree_zone(drawings):
-    """Där de automatiska träden inte ska stå. Tomter behåller sina träd (trädgårdar)."""
-    return unary_union(areas_of(drawings, (GROUND_TYPES - {"skog", "tomt"}) | {NO_TREES}))
+    """Där de automatiska träden inte ska stå. Tomter och åkerholmar behåller sina träd."""
+    return unary_union(areas_of(drawings, (GROUND_TYPES - {"skog", "tomt", "åkerholme"}) | {NO_TREES}))
 
 
 def trees(drawings, tree_file, world=None):
