@@ -32,6 +32,7 @@ LAKE_DEPTH = 1.5         # m från vattenytan ned till botten i sjöar och åar
 SHORE_SEARCH = 3         # px (á 2 m) runt en strandpunkt där lägsta terrängen blir vattenytan
 FLIP = False             # vänd trianglarna om vattnet bara syns underifrån
 STREAM_PARAMS = {}       # vattendragsklass -> (bredd, djup) för byggeditorns ritade åar och bäckar (drawings.py)
+ROAD_DITCH_PARENT = {}   # vattendragsklass -> vägens linje, för diken längs ritade vägar (drawings.road_ditches)
 
 
 def _grid(world, n):
@@ -111,6 +112,22 @@ def road_banks(game, world, transform, water_polys, roads, open_zone=None):
             game[m] = np.maximum(game[m], level)
 
 
+def _other_roads_zone(line, parent, roads, bridges=(), mouths=(), closed=()):
+    """Som road_zone i build_water, men utan vägen som diket går längs (parent): annars tar vägens egen zon,
+    som når ROAD_GAP utanför vägkanten, bort hela diket. Andra vägar som når diket ger trumma där de korsar."""
+    reach = line.buffer(ROAD_GAP + 20)
+    near = [ln.buffer(w / 2 + ROAD_GAP) for w, ln in roads
+            if ln is not parent and not ln.equals(parent) and ln.intersects(reach)]
+    zone = shapely.union_all(near) if near else None
+    if zone is not None and bridges:
+        zone = zone.difference(shapely.union_all(list(bridges)))
+    if zone is not None and mouths:
+        zone = zone.difference(shapely.union_all(list(mouths)))
+    if closed:
+        zone = shapely.union_all([zone] + list(closed)) if zone is not None else shapely.union_all(list(closed))
+    return zone
+
+
 def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges=(), mouths=(), levels=(), closed=()):
     """Sänker terrängen (game, spelets höjder) under vattnet och returnerar vattenytorna som
     [(namn, vertices [(e, n, höjd)], trianglar [(i, j, k)])]. roads = [(bredd, linje)]:
@@ -173,7 +190,12 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
     surface = shapely.union_all(water_polys).buffer(1.0) if water_polys else None
     for i, (kind, line) in enumerate(waterways):
         geom = line.intersection(inner)
-        if road_zone is not None:
+        parent = ROAD_DITCH_PARENT.get(kind)
+        if parent is not None:                   # dike längs en väg: bara andra vägar som korsar ger trumma
+            zone = _other_roads_zone(line, parent, roads, bridges, mouths, closed)
+            if zone is not None:
+                geom = geom.difference(zone)
+        elif road_zone is not None:
             geom = geom.difference(road_zone)    # trumma under vägen
         if surface is not None:
             geom = geom.difference(surface)

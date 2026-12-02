@@ -14,6 +14,10 @@ export interface CatalogItem {       // moddbyggnad, eller spelets byggnad med m
 export interface Placed {            // placerad moddbyggnad (byggnader.json)
   ref: number | string; file: string; mod: string | null; name: string; thumb?: string | null;
   w: number; l: number; x: number; y: number; rot: number;
+  /** Miljöbyggnad: fast modell i kartans i3d, utan funktion i spelet, som kan skalas (miljobyggnader.py). */
+  miljo?: boolean;
+  /** Skala på bredd, höjd och längd för en miljöbyggnad; w och l är redan skalade. */
+  skala?: [number, number, number];
 }
 export interface Vagren { bredd: number; typ: string }
 export interface Dike { bredd: number; djup: number }

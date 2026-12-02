@@ -10,12 +10,32 @@
   import Num from '../Num.svelte';
   import Section from '../Section.svelte';
   import WarningList from '../WarningList.svelte';
+  import type { Placed } from '../../lib/types';
   import { isRemoved, placements, sgInfo, toggleRemoved } from '../../lib/sparfil';
 
   const sel = $derived(editor.sel);
   const best = $derived(sel?.kind === 'foot'
     ? catalogMatches().map(c => ({ c, s: fit(sel.b, c) })).sort((a, z) => a.s - z.s).slice(0, 6) : []);
   const onContour = $derived(sel?.kind === 'foot' ? editor.placed.find(p => p.ref === sel.b.id) : undefined);
+  /** Miljöbyggnad på eller av. Av: skalan tas bort och måtten går tillbaka till modellens. */
+  function setMiljo(p: Placed, on: boolean) {
+    if (on) p.miljo = true;
+    else {
+      const [sx, , sz] = p.skala || [1, 1, 1];
+      p.w = Math.round((p.w / sx) * 10) / 10; p.l = Math.round((p.l / sz) * 10) / 10;
+      delete p.miljo; delete p.skala;
+    }
+    editor.commit('placed');
+  }
+  /** Skala på en axel (0 bredd, 1 höjd, 2 längd); rutans mått följer med. */
+  function setScale(p: Placed, axis: 0 | 1 | 2, v: number) {
+    const sk: [number, number, number] = [...(p.skala || [1, 1, 1])] as [number, number, number];
+    if (axis === 0) p.w = Math.round((p.w / sk[0]) * v * 10) / 10;
+    if (axis === 2) p.l = Math.round((p.l / sk[2]) * v * 10) / 10;
+    sk[axis] = v;
+    p.skala = sk;
+    editor.commit('placed');
+  }
   const open = $derived(editor.data ? editor.data.buildings.filter(b => !editor.placed.some(p => p.ref === b.id)).length : 0);
 </script>
 
@@ -28,7 +48,21 @@
     </div>
     <div class="row"><Num label="Bredd" value={p.w} min={1} step={0.5} unit="m" onchange={v => { p.w = v; editor.commit('placed'); }} />
       <Num label="Längd" value={p.l} min={1} step={0.5} unit="m" onchange={v => { p.l = v; editor.commit('placed'); }} /></div>
-    <p class="muted small">Måtten används för att planera marken och rita rutan. Ändra dem om moddens mått saknades.</p>
+    <p class="muted small">Måtten används för att planera marken och rita rutan.{p.miljo ? ' De följer skalan nedan.' : ' Ändra dem om moddens mått saknades.'}</p>
+  </Section>
+  <Section title="Miljöbyggnad">
+    <label class="check"><input type="checkbox" checked={!!p.miljo} onchange={e => setMiljo(p, (e.target as HTMLInputElement).checked)} />
+      Bara för utseendet, kan skalas</label>
+    {#if p.miljo}
+      {@const sk = p.skala || [1, 1, 1]}
+      <div class="row"><Num label="Bredd" value={Math.round(sk[0] * 100)} min={30} max={300} step={5} unit="%" width={54} onchange={v => setScale(p, 0, v / 100)} />
+        <Num label="Längd" value={Math.round(sk[2] * 100)} min={30} max={300} step={5} unit="%" width={54} onchange={v => setScale(p, 2, v / 100)} />
+        <Num label="Höjd" value={Math.round(sk[1] * 100)} min={30} max={300} step={5} unit="%" width={54} onchange={v => setScale(p, 1, v / 100)} /></div>
+      <p class="muted small">Byggnaden läggs fast i kartan i stället för som byggnad i spelet: den syns och går inte att köra igenom,
+        men kan inte köpas, säljas eller användas. Olika skala på bredd och längd sträcker texturerna, så håll skillnaden liten.</p>
+    {:else}
+      <p class="muted small">För hus som bara ska finnas i landskapet. Då kan bredd, längd och höjd skalas.</p>
+    {/if}
   </Section>
   <Section title="Vridning {p.rot.toFixed(0)}°">
     <div class="row">

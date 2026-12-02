@@ -60,28 +60,34 @@ def test_annan_yta_och_utan_terrang():
     assert "höjd" not in drawn.GROUND_TYPES               # ytan höjd ändrar inte marken
 
 
-def test_dike_langs_vag_ar_sammanhangande():
-    """Ett dike på 1,5 m längs en diagonal väg blir en ränna med hela djupet, inte gropar (höjdkartan har 2 m
-    rutor), och vägbanan ligger kvar plan ut till kanten."""
-    for verge in (0, 1, 3):
-        w = world()
-        n = SIZE // 2 + 1
-        game = np.full((n, n), 30.0, np.float32)
-        d = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[-60, -50], [60, 40]],
-             "dike": {"bredd": 1.5, "djup": 0.5}, "vagren": {"bredd": verge, "typ": "gräs"}}
-        ds = drawn.parse([d], w)
-        drawn.roadbed(game, w, ds)
-        mid, floor, outer = drawn.ditch_profile(ds[0])
-        assert mid - outer >= 2 + 1 - 1e-9 and mid - 0.75 >= 2 + verge      # utanför vägen och vägrenen
-        at = lambda x, y: float(water._sample(game, w, w.e0 + x, w.n0 + y))   # noqa: E731
-        dirn = np.array([120.0, 90.0]) / 150                                  # vägens riktning
-        nrm = np.array([-dirn[1], dirn[0]])
-        for s in np.arange(-40, 40, 0.7):                                      # tvärsnitt längs vägen
-            c = np.array([0.0, -5.0]) + s * dirn                               # vägens mitt ligger i (0, -5)
-            for side in (1, -1):
-                bottom = min(at(*(c + side * k * nrm)) for k in np.arange(mid - floor, mid + floor + 0.01, 0.25))
-                assert bottom < 29.55, f"diket för grunt vid {s:.1f} m ({30 - bottom:.2f} m)"
-                assert min(at(*(c + side * k * nrm)) for k in np.arange(0, 2.01, 0.25)) > 29.98, "vägbanan sänkt"
+def test_vagdiken_som_vattendiken():
+    """Dikena längs en ritad väg blir vattendiken (drawings.road_ditches): en remsa med dikets bredd på var sida,
+    utanför vägrenen, som vägens egen zon inte tar bort. En annan väg som korsar ger trumma (ingen remsa där)."""
+    w = world()
+    n = SIZE // 2 + 1
+    game = np.full((n, n), 30.0, np.float32)
+    d = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[-60, -50], [60, 40]],
+         "dike": {"bredd": 1.2, "djup": 0.5}, "vagren": {"bredd": 1, "typ": "gräs"}}
+    cross = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[-40, 40], [40, -50]]}
+    ds = drawn.parse([d, cross], w)
+    osm = drawn.apply_land(([], [], [], [], [], []), ds, dict(bm.ROAD_STYLE), dict(bm.WATER_CUT))
+    ditches = [(k, ln) for k, ln in osm[2] if k.startswith("vägdike")]
+    assert len(ditches) == 2 and all(water.STREAM_PARAMS[k] == (1.2, 0.5) for k, _ in ditches)
+    road = ds[0]["geom"]
+    for _, ln in ditches:                                    # mitten 2 + 1 + 0,6 m från vägens mitt
+        assert abs(road.distance(ln.interpolate(0.5, normalized=True)) - 3.6) < 0.05
+    roads = [(4.0, ln) for c, ln in osm[1]]
+    drawn.roadbed(game, w, ds)
+    meshes = water.build_water(game, w, osm[0], osm[2], roads)
+    strips = [m for m in meshes if m[0].startswith("stream")]
+    assert len(strips) >= 4                                  # två diken, delade där den andra vägen korsar
+    for _, verts, _ in strips:                               # remsan är dikets bredd
+        v = np.array(verts)
+        assert abs(np.hypot(*(v[0, :2] - v[1, :2])) - 1.2) < 0.01
+    at = lambda x, y: float(water._sample(game, w, w.e0 + x, w.n0 + y))   # noqa: E731
+    assert min(at(x, y) for x, y in ((-30, -27.5), (30, 17.5), (0, -5))) > 29.99      # vägbanan orörd
+    side = np.array([-90.0, 120.0]) / 150 * 3.6
+    assert at(*(np.array([-30, -27.5]) + side)) < 29.8                                 # rännan under remsan
 
 
 if __name__ == "__main__":
