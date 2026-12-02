@@ -1,8 +1,10 @@
 <script lang="ts">
   import Dices from '@lucide/svelte/icons/dices';
   import Trash2 from '@lucide/svelte/icons/trash-2';
-  import { deleteSelected } from '../../lib/actions';
-  import { treesOf } from '../../lib/geo';
+  import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
+  import RotateCw from '@lucide/svelte/icons/rotate-cw';
+  import { deleteSelected, rotateTree } from '../../lib/actions';
+  import { treesOf, treeTurn } from '../../lib/geo';
   import { editor } from '../../lib/state.svelte';
   import type { Drawing } from '../../lib/types';
   import Num from '../Num.svelte';
@@ -38,6 +40,18 @@
       <button class="btn danger icon" onclick={deleteSelected} title="Ta bort (Delete)"><Trash2 size={14} /></button>
     </div>
     <p class="muted small">Dra trädet för att flytta det. Piltangenterna flyttar 0,5 m.</p>
+  </Section>
+  {@const rot = d.vridning ?? treeTurn(d.points![0][0], d.points![0][1])}
+  <Section title="Vridning {rot.toFixed(0)}°">
+    <div class="row">
+      {#each [-90, -15] as v (v)}<button class="btn" onclick={() => rotateTree(d, v)}><RotateCcw size={14} />{-v}°</button>{/each}
+      {#each [15, 90] as v (v)}<button class="btn" onclick={() => rotateTree(d, v)}><RotateCw size={14} />{v}°</button>{/each}
+    </div>
+    <div class="row"><Num label="Vridning" value={Math.round(rot)} min={-180} max={180} step={5} unit="°"
+      onchange={v => rotateTree(d, v - rot)} /></div>
+    <p class="muted small">Vrid trädet så att grenarna hamnar där de ska. <kbd>Q</kbd>/<kbd>E</kbd> vrider 1° (med <kbd>Shift</kbd> 15°).
+      Trädet står likadant i spelet som i 3D-vyn. Enskilda grenar går inte att ta bort, eftersom alla träd av samma art och
+      storlek delar spelets modell, men en annan variant eller storlek ger andra grenar.</p>
   </Section>
 {:else if d}
   {@const row = d.kind === 'trädrad'}

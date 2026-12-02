@@ -126,6 +126,13 @@ export function treesOf(d: Drawing, treeTypes: TreeType[]): [number, number, str
 }
 
 /** Trädets radie i meter efter storleken (stage01 … stage06). */
+/** Ett träds vridning i grader (spelets y-vridning) ur läget i meter från kartans mitt, avrundat till 0,1 m.
+ *  Samma formel som bygget (fs25_objects.tree_turn), så att träden står likadant i 3D-vyn och i spelet. */
+export function treeTurn(x: number, y: number): number {
+  const r = (v: number) => Math.round(v * 10) / 10;
+  return ((Math.sin(r(x) * 12.9898 + r(y) * 78.233) * 43758.5453) % 1) * 360;
+}
+
 export function treeRadius(stage: string): number {
   const m = /stage0*(\d+)/.exec(stage || '');
   return 1.5 + (m ? +m[1] : 3) * 0.9;

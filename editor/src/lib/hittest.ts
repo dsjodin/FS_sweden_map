@@ -2,7 +2,7 @@
 // 2D-kartan och 3D-vyn (som först träffar modeller och annars punkten på marken). tol = hur nära
 // (meter) en punkt eller linje ska vara, efter vyns skala.
 import { genParts, insideArea, isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from './actions';
-import { corners, curve, distToLine, farmCorners, inside, nearestOnSegment, treeRadius, treesOf } from './geo';
+import { corners, curve, distToLine, farmCorners, inside, nearestOnSegment, treeRadius, treesOf, treeTurn } from './geo';
 import { noTreeTest } from './plain.svelte';
 import { editor } from './state.svelte';
 import type { BaseField, Bridge, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt, SavegamePlacement } from './types';
@@ -18,7 +18,7 @@ export type Hit =
   | { kind: 'placed'; p: Placed }
   | { kind: 'foot'; b: Building }
   | { kind: 'drawing'; d: Drawing }
-  | { kind: 'gentree'; x: number; y: number; stage: string }
+  | { kind: 'gentree'; x: number; y: number; stage: string; rot: number }
   | { kind: 'gen'; what: 'väg' | 'vatten'; f: GenRoad | GenWater }
   | { kind: 'genfield'; f: BaseField }
   | { kind: 'genhandle'; part: number; i: number }          // en punkt i det valda från datan
@@ -140,10 +140,10 @@ export function hitTest(p: Pt, tol: number): Hit | null {
         if (d.kind === 'plantering' && inside(p, d.points)) return { kind: 'drawing', d };
       }
       const gone = noTreeTest();
-      for (const [x, y, stage] of data.genTrees) {
+      for (const [x, y, stage, rot] of data.genTrees) {
         if (!near(p, [x, y], Math.max(treeRadius(stage), tol * 0.6))) continue;
         if (gone(x, y)) continue;
-        return { kind: 'gentree', x, y, stage };
+        return { kind: 'gentree', x, y, stage, rot: rot ?? treeTurn(x, y) };
       }
       return null;
     }
@@ -172,15 +172,20 @@ export function hitTest(p: Pt, tol: number): Hit | null {
   return null;
 }
 
-/** Alla träd som syns (bygget utan bortplockade, utsatta, trädrader och planteringar): [x, y, storlek]. */
-export function allTrees(): [number, number, string][] {
+/** Alla träd som syns (bygget utan bortplockade, utsatta, trädrader och planteringar): [x, y, storlek, vridning].
+ *  Vridningen är den i spelet: från bygget för dess träd, annars den utsatta eller samma formel som bygget. */
+export function allTrees(): [number, number, string, number][] {
   const data = editor.data;
   if (!data) return [];
   const gone = noTreeTest();
-  const out = data.genTrees.filter(([x, y]) => !gone(x, y));
+  const out: [number, number, string, number][] = data.genTrees.filter(([x, y]) => !gone(x, y))
+    .map(([x, y, st, rot]) => [x, y, st, rot ?? treeTurn(x, y)]);
   for (const d of editor.drawings) {
-    if (d.kind === 'träd' && d.points) out.push([d.points[0][0], d.points[0][1], d.type!]);
-    else if (d.kind === 'trädrad' || d.kind === 'plantering') out.push(...treesOf(d, data.treeTypes));
+    if (d.kind === 'träd' && d.points) {
+      const [x, y] = d.points[0];
+      out.push([x, y, d.type!, d.vridning ?? treeTurn(x, y)]);
+    } else if (d.kind === 'trädrad' || d.kind === 'plantering')
+      out.push(...treesOf(d, data.treeTypes).map(([x, y, st]): [number, number, string, number] => [x, y, st, treeTurn(x, y)]));
   }
   return out;
 }

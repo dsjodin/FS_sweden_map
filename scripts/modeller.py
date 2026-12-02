@@ -39,6 +39,7 @@ from pathlib import Path, PurePosixPath
 import numpy as np
 from PIL import Image
 
+import farger
 from area import ROOT
 
 OUT = ROOT / "build" / "modeller"
@@ -73,6 +74,7 @@ class Source:
     def __init__(self, ref):
         self.ref = ref
         self.zips = {}
+        self.overlay = {}                         # filer som bara finns i minnet (omfärgade texturer, farger.py)
 
     def _zip(self, mod):
         if mod not in self.zips:
@@ -87,6 +89,8 @@ class Source:
 
     def read(self, ref):
         """Bytes för en fil: '$moddir$Modd/sökväg', '$data/sökväg' eller en vanlig sökväg."""
+        if ref in self.overlay:
+            return self.overlay[ref]
         if ref.startswith("$moddir$"):
             mod, _, rel = ref[len("$moddir$"):].partition("/")
             z = self._zip(mod)
@@ -652,11 +656,26 @@ class GLB:
             f.write(struct.pack("<II", len(self.bin), 0x004E4942) + bytes(self.bin))
 
 
-def convert(ref, dst):
-    """Gör om modellen ref till GLB-filen dst. Returnerar en rapport (dict)."""
+def read_texture(src, i3d_ref, filename):
+    """En textur som i3d-filen pekar på, som PIL-bild (spelets .dds där filen skriver .png), eller None."""
+    joined = Source.join(i3d_ref, filename)
+    for cand in (joined, re.sub(r"\.(png|tga|jpg)$", ".dds", joined, flags=re.I)):
+        try:
+            return open_image(src.read(cand))
+        except (ModelError, OSError, ValueError):
+            pass
+    return None
+
+
+def convert(ref, dst, colors=None):
+    """Gör om modellen ref till GLB-filen dst, med egna färger på materialen (farger.py). Returnerar en
+    rapport (dict)."""
     src = Source(ref)
     i3d_ref = i3d_of(src, ref)
     root = ET.fromstring(src.read(i3d_ref))
+    if colors:                                   # samma omfärgning som bygget (miljobyggnader.install)
+        for name, img in farger.apply(root, colors, lambda fn: read_texture(src, i3d_ref, fn), farger.copy_name):
+            src.overlay[Source.join(i3d_ref, name)] = farger.png(img)
     files = {int(f.get("fileId")): f.get("filename") for f in root.iter("File") if f.get("fileId")}
     mats = {}
     templates = None
@@ -760,10 +779,12 @@ def index():
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
 
-def ensure(ref):
-    """GLB-filen för ref (gör om den bara första gången). Returnerar rapporten med "fil"."""
+def ensure(ref, colors=None):
+    """GLB-filen för ref (gör om den bara första gången), med egna färger på materialen (farger.py).
+    Returnerar rapporten med "fil"."""
     OUT.mkdir(parents=True, exist_ok=True)
-    key = key_of(ref)
+    ck = farger.key(colors)
+    key = key_of(ref + ("|" + ck if ck else ""))
     dst = OUT / f"{key}.glb"
     with _lock:
         one = _busy.setdefault(key, threading.Lock())
@@ -776,13 +797,13 @@ def ensure(ref):
                 gone = _failed[key][1].get("saknad")
                 if not (gone and _present(gone)):         # försök igen direkt när den saknade filen har kommit
                     return _failed[key][1]
-        return _convert_and_store(ref, key, dst)
+        return _convert_and_store(ref, key, dst, colors)
 
 
-def _convert_and_store(ref, key, dst):
+def _convert_and_store(ref, key, dst, colors=None):
     try:
         with _work:
-            rep = convert(ref, dst)
+            rep = convert(ref, dst, colors)
     except MissingGameFile as e:                 # förs upp i saknas.txt, så att spel_export.ps1 -Server hämtar den
         rep = {"ok": False, "fel": str(e), "saknad": e.ref}
         with _lock:
@@ -805,6 +826,34 @@ def _convert_and_store(ref, key, dst):
             need = needed() | set(rep["spelfiler"])
             (OUT / NEED).write_text("".join(f"{n}\n" for n in sorted(need)), encoding="utf-8")
     return rep
+
+
+_materials = {}
+
+
+def material_list(ref):
+    """Modellens material för byggeditorns färgval: [{id, namn, textur, farg}], farg i sRGB (#rrggbb):
+    diffuseColor för ett material utan textur, annars texturens medelfärg. Sparas i minnet per modell."""
+    if ref in _materials:
+        return _materials[ref]
+    src = Source(ref)
+    i3d_ref = i3d_of(src, ref)
+    root = ET.fromstring(src.read(i3d_ref))
+    files = {f.get("fileId"): f.get("filename") for f in root.iter("File")}
+    out = []
+    for m in root.iter("Material"):
+        tex = m.find("Texture")
+        fn = files.get(tex.get("fileId")) if tex is not None else None
+        if fn:
+            img = read_texture(src, i3d_ref, fn)
+            rgb = farger.mean_color(small(img, size=64)) if img is not None else (180, 180, 180)
+        else:
+            lin = [float(x) for x in (m.get("diffuseColor") or "0.7 0.7 0.7 1").split()][:3]
+            rgb = tuple(farger.linear_to_srgb(v) for v in lin)
+        out.append({"id": m.get("materialId"), "namn": m.get("name") or "", "textur": PurePosixPath(fn).stem if fn else None,
+                    "farg": farger.hex_of(rgb)})
+    _materials[ref] = out
+    return out
 
 
 def map_game_files(project_dir):

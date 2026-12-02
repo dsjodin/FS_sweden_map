@@ -63,16 +63,30 @@ def tree_file(art, stage):
 
 
 def without_missing_prefabs(trees, installed):
-    """Träd [(e, n, steg, fil)] med arter ur prefab-paket som inte kom med utbytta mot ersättaren."""
+    """Träd [(e, n, steg, fil[, vridning])] med arter ur prefab-paket som inte kom med utbytta mot ersättaren."""
     out = []
-    for e, n, stage, filename in trees:
+    for e, n, stage, filename, *rest in trees:
         art = filename.split("/")[-2]
         if art in PREFAB_TREES and art not in installed:
             num = int(stage.rsplit("stage", 1)[1])
             fart, fstage = PREFAB_TREES[art]["fallback"][num]
             stage, filename = f"{fart}_{fstage}", tree_file(fart, f"{fart}_{fstage}")
-        out.append((e, n, stage, filename))
+        out.append((e, n, stage, filename, *rest))
     return out
+
+
+def tree_turn(x, y):
+    """Ett träds vridning i grader (spelets y-vridning) ur läget, x och y i meter från kartans mitt avrundade
+    till 0,1 m. Samma formel som byggeditorns 3D-vy (editor/src/lib/geo.ts treeTurn), så att träden står likadant
+    där och i spelet. math.fmod behåller tecknet som JavaScripts %."""
+    return math.fmod(math.sin(x * 12.9898 + y * 78.233) * 43758.5453, 1.0) * 360.0
+
+
+def tree_rotation(tree, world):
+    """Vridningen för ett träd (e, n, steg, fil[, vridning]): den givna, annars tree_turn ur läget."""
+    if len(tree) > 4 and tree[4] is not None:
+        return float(tree[4])
+    return tree_turn(round(round(tree[0], 1) - world.e0, 1), round(round(tree[1], 1) - world.n0, 1))
 
 
 # Urval (art, fil, vikt) för den automatiska skogen och träden utanför skogen.
@@ -300,16 +314,17 @@ def add_file(root, filename, cache):
     return fid
 
 
-def add_trees(root, trees, world, height_at, nid, seed=11):
-    rng = np.random.default_rng(seed)
+def add_trees(root, trees, world, height_at, nid):
+    """Träden som ReferenceNodes, vridna med tree_rotation (samma som i byggeditorns 3D-vy)."""
     scene = root.find("Scene")
     group = ET.SubElement(scene, "TransformGroup", {"name": "trees", "nodeId": nid()})
     cache = {}
-    for e, n, stage, filename in trees:
+    for t in trees:
+        e, n, stage, filename = t[:4]
         x, z = world.xz(e, n)
         ET.SubElement(group, "ReferenceNode", {
             "name": stage, "translation": f"{x:.2f} {height_at(e, n):.3f} {z:.2f}",
-            "rotation": f"0 {rng.uniform(0, 360):.1f} 0", "referenceId": add_file(root, filename, cache),
+            "rotation": f"0 {tree_rotation(t, world):.1f} 0", "referenceId": add_file(root, filename, cache),
             "nodeId": nid()})
 
 

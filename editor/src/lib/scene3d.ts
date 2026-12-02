@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { treeTurn } from './geo';
 import type { GrassKind, PreviewMeta, Pt, TextureInfo } from './types';
 
 const CONIFERS = /^(spruce|pinus|lodgepole)/;
@@ -141,9 +142,18 @@ function segIndex(lines: { pts: Pt[]; half: number; closed?: boolean }[], cx: nu
   };
 }
 
-export interface Building3D { x: number; y: number; rot: number; w: number; l: number; file?: string; scale?: [number, number, number] }
+export interface Building3D {
+  x: number; y: number; rot: number; w: number; l: number; file?: string; scale?: [number, number, number];
+  colors?: Record<string, string>;      // miljöbyggnadens egna färger per material (farger.py)
+}
 export interface Vehicle3D { x: number; y: number; rot: number; w: number; l: number; file?: string }
-export type Tree3D = [number, number, string];
+/** Färgvalet som en fast sträng (sorterat), för cachen och servern: '' utan färger. */
+function colorKey(colors?: Record<string, string>): string {
+  const keys = Object.keys(colors || {}).sort();
+  return keys.length ? JSON.stringify(Object.fromEntries(keys.map(k => [k, colors![k].toLowerCase()]))) : '';
+}
+
+export type Tree3D = [number, number, string, number?];      // x, y, storlek, vridning (grader)
 export interface Line3D { pts: Pt[]; color: number; closed?: boolean }
 export interface Overlay3D { lines: Line3D[]; points: { p: Pt; color: number }[] }
 
@@ -635,11 +645,12 @@ export class Scene3D {
   }
 
   /** Spelets och moddarnas modeller (GLB från scripts/modeller.py) som delar att rita med instansering. */
-  private model(kind: 'ref' | 'stage', key: string): Promise<Part[] | null> {
-    const id = kind + ':' + key;
+  private model(kind: 'ref' | 'stage', key: string, colors?: Record<string, string>): Promise<Part[] | null> {
+    const ck = colorKey(colors), id = kind + ':' + key + (ck ? '|' + ck : '');
     if (!this.models.has(id)) { this.modelInfo.asked++; this.showModelStatus(); }
     if (!this.models.has(id)) this.models.set(id, (async () => {
-      const url = kind === 'ref' ? 'api/modell?ref=' + encodeURIComponent(key) : 'api/tradmodell?stage=' + encodeURIComponent(key);
+      const url = kind === 'ref' ? 'api/modell?ref=' + encodeURIComponent(key) + (ck ? '&farger=' + encodeURIComponent(ck) : '')
+        : 'api/tradmodell?stage=' + encodeURIComponent(key);
       const r = await (await fetch(url)).json();
       if (!r.ok) { this.modelInfo.fel.add(`${key}: ${r.fel}`); return null; }
       const gltf = await this.loader.loadAsync(r.url);
@@ -711,8 +722,8 @@ export class Scene3D {
       for (const st of stages) {
         const parts = has(st);
         if (!parts) continue;
-        const mats = near.filter(tr => tr[2] === st).map(([x, y]) => {
-          const turn = ((Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1) * Math.PI * 2;   // fast slumpvridning per träd
+        const mats = near.filter(tr => tr[2] === st).map(([x, y, , rot]) => {
+          const turn = ((rot ?? treeTurn(x, y)) * Math.PI) / 180;                      // som i spelet (tree_turn)
           return new THREE.Matrix4().compose(p.set(x, this.heightAt(x, y), -y), q.setFromAxisAngle(up, turn), one);
         });
         this.instanced(parts, mats, g);
@@ -750,10 +761,15 @@ export class Scene3D {
     walls.castShadow = roofs.castShadow = walls.receiveShadow = true;
     g.add(walls, roofs);
     const byFile = new Map<string, number[]>();
-    list.forEach((b, i) => { if (b.file) { if (!byFile.has(b.file)) byFile.set(b.file, []); byFile.get(b.file)!.push(i); } });
+    list.forEach((b, i) => {                              // en grupp per modell och färgval
+      if (!b.file) return;
+      const k = b.file + '|' + colorKey(b.colors);
+      if (!byFile.has(k)) byFile.set(k, []);
+      byFile.get(k)!.push(i);
+    });
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-    for (const [file, idx] of byFile) {
-      this.model('ref', file).then(parts => {
+    for (const [, idx] of byFile) {
+      this.model('ref', list[idx[0]].file!, list[idx[0]].colors).then(parts => {
         if (!parts || gen !== this.bgen) return;
         this.instanced(parts, idx.map(i => place(list[i])), g);
         idx.forEach(i => { walls.setMatrixAt(i, zero); roofs.setMatrixAt(i, zero); });

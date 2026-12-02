@@ -18,6 +18,8 @@ export interface Placed {            // placerad moddbyggnad (byggnader.json)
   miljo?: boolean;
   /** Skala på bredd, höjd och längd för en miljöbyggnad; w och l är redan skalade. */
   skala?: [number, number, number];
+  /** Egna färger per material för en miljöbyggnad: materialId → "#rrggbb" (farger.py). */
+  farger?: Record<string, string>;
 }
 export interface Vagren { bredd: number; typ: string }
 export interface Dike { bredd: number; djup: number }
@@ -38,6 +40,7 @@ export interface Drawing {           // ritningar.json (scripts/drawings.py)
   art?: string; avstand?: number; sidor?: number; forskjutning?: number; jitter?: number;
   blandad?: boolean; seed?: number; kant?: number;
   ersatter?: string; vad?: string;
+  vridning?: number;                 // ett utsatt träds vridning, grader (spelets y-vridning)
   ersatter_fler?: string[];          // en ihopslagen väg eller ett vattendrag ersätter också dessa från datan
   halen?: Pt[][];                    // hål i en yta (en övertagen tomt eller gårdsplan)
   grodkod?: number | null; block?: string;   // ett övertaget fält behåller gröda och block
@@ -96,7 +99,8 @@ export interface Kanter {
 export interface Data {
   title: string; half: number; buildings: Building[]; backgrounds: Background[]; catalog: CatalogItem[];
   placed: Placed[]; doors: Record<string, number>; drawings: Drawing[]; treeTypes: TreeType[];
-  genTrees: [number, number, string][]; start: Partial<Start>; fields: Field[];
+  /** Träden från bygget: x, y, storlek och vridning i spelet (fs25_objects.tree_rotation). */
+  genTrees: [number, number, string, (number | null)?][]; start: Partial<Start>; fields: Field[];
   vehicles: Vehicle[]; vehicleEdits: Partial<VehicleEdits>; vehicleCatalog: VehicleCatalogItem[]; farmSize: number;
   roads: GenRoad[]; waters: GenWater[]; profiles: Record<string, [string, number]>;
   waterLines: Record<string, [number, number]>; waterAreas: Record<string, number>;
