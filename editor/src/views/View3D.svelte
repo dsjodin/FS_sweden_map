@@ -65,9 +65,11 @@
     return editor.placed.map(p => ({ x: p.x, y: p.y, rot: p.rot, w: p.w, l: p.l, file: p.file }))
       .concat(builtBuildings());                   // mottagningen och spelets gårdsbyggnader, som bygget sätter ut
   }
+  /** Spelets fordon står som data/vehicles/… i sparfilen; modellerna hämtas som $data/…. */
+  const gameFile = (f: string) => (f.startsWith('data/') ? '$' + f : f);
   function vehicles() {
     const d = editor.data!;
-    return allVehicles(d, editor.VE).map(v => { const p = pose(v, editor.VE), i = vehInfo(d, v.file); return { x: p.x, y: p.y, rot: p.rot, w: i.w, l: i.l }; });
+    return allVehicles(d, editor.VE).map(v => { const p = pose(v, editor.VE), i = vehInfo(d, v.file); return { x: p.x, y: p.y, rot: p.rot, w: i.w, l: i.l, file: gameFile(v.file) }; });
   }
   /** Det som dras i och ritas just nu: ändras vid varje musrörelse, så det är litet. */
   function overlayLive() {

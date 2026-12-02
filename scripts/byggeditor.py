@@ -40,7 +40,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 import numpy as np
 import rasterio
@@ -298,6 +298,8 @@ def main():
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
 
     build = {"running": False, "log": ""}
+    import kartfil
+    map_name = kartfil.mod_name(project)
 
     def run_build():
         proc = subprocess.Popen([sys.executable, "-u", str(ROOT / "scripts" / "build_map.py"), "--map", project.name],
@@ -386,8 +388,40 @@ def main():
             except (BrokenPipeError, ConnectionResetError):
                 pass                                    # webbläsaren avbröt frågan (t.ex. en ny förhandsvisning)
 
+        def send_file(self, f, ctype, filename):
+            """Skicka en stor fil i bitar (kartan kan vara hundratals MB), som nedladdning."""
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(f.stat().st_size))
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                with f.open("rb") as fh:
+                    while chunk := fh.read(1 << 20):
+                        self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                pass                                    # nedladdningen avbröts i webbläsaren
+
         def do_GET(self):
-            path = self.path.split("?")[0]
+            path = unquote(self.path.split("?")[0])
+            if path == "/api/karta":                     # kartans zip-fil och moddberoenden (kartfil.py)
+                return self.send(200, json.dumps({**kartfil.info(project.build, map_name, modeller.MODS),
+                                                  "bygger": build["running"]}, ensure_ascii=False).encode())
+            if path.startswith("/karta/"):
+                if build["running"]:
+                    return self.send(409, json.dumps({"error": "Kartan byggs just nu, vänta tills bygget är klart."},
+                                                     ensure_ascii=False).encode())
+                rest = path[len("/karta/"):]
+                if rest == f"{map_name}.zip":
+                    f = project.build / rest
+                elif rest.startswith("moddar/") and rest.endswith(".zip"):
+                    f = kartfil.dependency_zip(project.build, map_name, rest[len("moddar/"):-4], modeller.MODS)
+                else:
+                    f = None
+                if f and f.is_file():
+                    return self.send_file(f, "application/zip", f.name)
+                return self.send(404, json.dumps({"error": "Filen finns inte. Bygg kartan först."}, ensure_ascii=False).encode())
             if path == "/api/data":
                 placed = json.loads(store.read_text(encoding="utf-8")) if store.exists() else []
                 doors = json.loads(DOORS.read_text(encoding="utf-8")) if DOORS.exists() else {}
@@ -445,7 +479,8 @@ def main():
                     return self.send(200, f.read_bytes(), "model/gltf-binary", "public, max-age=31536000, immutable")
             if path == "/api/saknas":                    # spelets filer som modellerna saknar (spel_export.ps1 -Server)
                 own = [obj.GRAIN_MILL] + [("$" + b["file"]) if b["file"].startswith("data/") else b["file"] for b in obj.FARM]
-                return self.send(200, "".join(f"{n}\n" for n in sorted(modeller.needed(own))).encode(),   # + kartans byggnader
+                own += modeller.map_game_files(project.dir)      # byggnaderna som kartan använder, även osedda i 3D
+                return self.send(200, "".join(f"{n}\n" for n in sorted(modeller.needed(own))).encode(),   # + modellernas texturer
                                  "text/plain; charset=utf-8")
             if path == "/api/texturer":
                 return self.send(200, json.dumps(textures()).encode())

@@ -17,13 +17,15 @@ export function onKey(e: KeyboardEvent) {
   const done = () => e.preventDefault();
 
   if (k === 'Escape') {
-    if (ui.catalogOpen || ui.shortcutsOpen || ui.logOpen) { ui.catalogOpen = ui.shortcutsOpen = ui.logOpen = false; return done(); }
+    if (ui.catalogOpen || ui.shortcutsOpen || ui.logOpen || ui.downloadOpen) {
+      ui.catalogOpen = ui.shortcutsOpen = ui.logOpen = ui.downloadOpen = false; return done();
+    }
     if (ui.claudeOpen) { ui.claudeOpen = false; return done(); }
     editor.current = null; editor.stroke = null; editor.opts.freeItem = null; editor.opts.newVehicle = null;
     if (editor.tool !== 'valj') editor.tool = 'valj'; else editor.deselect();
     return done();
   }
-  if (ui.catalogOpen || ui.shortcutsOpen) return;
+  if (ui.catalogOpen || ui.shortcutsOpen || ui.downloadOpen) return;
 
   if (ctrl && (k === 'z' || k === 'Z' || k === 'y' || k === 'Y')) {
     if (editor.current?.points?.length && (k === 'z' || k === 'Z') && !big) editor.current.points.pop();

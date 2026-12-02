@@ -1,7 +1,7 @@
 // Gränssnittets tillstånd: bakgrund och lager, tema, fönster, förhandsvisningen och bygget.
 import { api, saved } from './api';
 import { editor } from './state.svelte';
-import type { PreviewMeta } from './types';
+import type { MapFile, PreviewMeta } from './types';
 
 export type Base = 'marklager' | 'overview' | 'ortofoto' | 'markomraden' | 'preview' | 'none';
 export type Layer = 'foot' | 'areas' | 'land' | 'net' | 'placed' | 'trees' | 'genTrees' | 'vehicles' | 'start' | 'ortho'
@@ -33,6 +33,9 @@ class UI {
   previewBusy = $state(false);
   building = $state(false);
   buildLog = $state('');
+  /** Kartans zip-fil från senaste bygget, att ladda ner (Toolbar). */
+  mapFile = $state<MapFile | null>(null);
+  downloadOpen = $state(false);
   /** Ökas när förhandsvisningen eller bygget ger nya bilder (bakgrunderna laddas om). */
   version = $state(0);
   onPreview: (m: PreviewMeta) => void = () => {};
@@ -40,6 +43,10 @@ class UI {
 
   private timer: ReturnType<typeof setTimeout> | undefined;
   private again = false;
+
+  async refreshMapFile() {
+    try { this.mapFile = await api.mapFile(); } catch { /* servern utan /api/karta: ingen knapp */ }
+  }
 
   persist() {
     store('base', this.base); store('layers', this.layers); store('orthoOpacity', this.orthoOpacity); store('theme', this.theme);
@@ -94,6 +101,7 @@ class UI {
       editor.note(ok ? 'Kartan är byggd.' : 'Bygget misslyckades, se loggen.', ok ? 'info' : 'fel');
       if (!ok) this.logOpen = true;
       this.onBuilt();
+      this.refreshMapFile();
     };
     setTimeout(poll, 800);
   }

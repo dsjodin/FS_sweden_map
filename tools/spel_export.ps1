@@ -83,9 +83,10 @@ foreach ($rad in $behov) {
     $kandidater = @($rel, ($rel -replace '\.(png|tga|jpg)$', '.dds'))
     $fil = $kandidater | ForEach-Object { Join-Path $Spel $_ } | Where-Object { Test-Path $_ } | Select-Object -First 1
     if (-not $fil) { $saknas++; continue }
-    # En byggnad (XML eller i3d under data\placeables): hela dess mapp, med modell, former och texturer
+    # En byggnad eller maskin (XML eller i3d under data\placeables eller data\vehicles): hela dess mapp, med
+    # modell, former och texturer
     $filer = @($fil)
-    if ($rel -match '^data\\placeables\\.+\.(xml|i3d)$') {
+    if ($rel -match '^data\\(placeables|vehicles)\\.+\.(xml|i3d)$') {
         $filer = @(Get-ChildItem (Split-Path $fil) -Recurse -File -Include *.xml, *.i3d, *.shapes, *.dds, *.png | ForEach-Object { $_.FullName })
     }
     foreach ($f in $filer) {

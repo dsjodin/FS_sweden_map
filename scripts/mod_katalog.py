@@ -328,6 +328,8 @@ def scan(z, mod, path_of, items, show_other=False, keep=None):
         thumb = no_image = None
         if not info["image"]:
             no_image = "ingen <image> i xml-filen"
+        elif PurePosixPath(info["image"]).stem.lower() == "store_empty":     # spelets tomma bild: säljs inte i butiken
+            no_image = "spelet har ingen butiksbild (store_empty), byggnaden säljs inte i butiken"
         elif not img_name:
             no_image = f"{info['image']} finns inte i arkivet"
         else:
@@ -439,7 +441,8 @@ def main():
     if missing:
         why = {}
         for i in missing:
-            k = ("ingen <image>" if i["no_image"].startswith("ingen") else "bilden finns inte i arkivet"
+            k = ("ingen <image>" if i["no_image"].startswith("ingen") else "säljs inte i butiken (store_empty)"
+                 if "store_empty" in i["no_image"] else "bilden finns inte i arkivet"
                  if i["no_image"].endswith("arkivet") else "bilden kunde inte läsas")
             why[k] = why.get(k, 0) + 1
         print(f"  {len(missing)} utan bild: " + ", ".join(f"{k} {v}" for k, v in sorted(why.items()))
