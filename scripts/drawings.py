@@ -86,6 +86,7 @@ CLEARS_ROADS = {"gräs", "åker", "skog", "sudda vägar"}     # ytor som tar bor
 NO_TREES = "inga träd"
 GRASS_ONLY = "gräshöjd"
 HEIGHT_ONLY = "höjd"
+HOLME = "åkerholme"
 HEIGHT_STROKE = "höjddrag"      # höjdpenseln: ett drag som höjer eller sänker marken längs vägen
 HEIGHT_CLONE = "höjdklon"       # klonpenseln: ett drag som kopierar höjden från en punkt bredvid
 STROKE_WIDTH = (2.0, 400.0)     # m, dragets bredd
@@ -419,8 +420,16 @@ def apply_fields(fields, drawings, cut, inner, shrink):
             out += [(p, block, code) for p in parts if p.area / 10_000 >= MIN_FIELD_HA]
         else:
             out.append((geom, block, code))
-    for i, d in enumerate(d for d in drawings if d["kind"] == "yta" and d["type"] == "åker"):
-        geom = d["geom"].intersection(inner).difference(cut).buffer(-shrink, join_style="mitre")
+    ytor = [d for d in drawings if d["kind"] == "yta"]
+    holmar = unary_union([d["geom"] for d in ytor if d["type"] == HOLME])
+    for i, d in enumerate(d for d in ytor if d["type"] == "åker"):
+        # Skärs av åkerholmar var de än ligger i ritordningen, och av andra marktyper som ritats efter åkern
+        later = [e["geom"] for e in ytor[ytor.index(d) + 1:] if e["type"] in GROUND_TYPES - {"åker"}]
+        hole = unary_union([holmar, *later])
+        geom = d["geom"].intersection(inner).difference(cut)
+        if not hole.is_empty:
+            geom = geom.difference(hole.buffer(shrink))
+        geom = geom.buffer(-shrink, join_style="mitre")
         parts = [geom] if geom.geom_type == "Polygon" else [g for g in getattr(geom, "geoms", [])
                                                              if g.geom_type == "Polygon"]
         block = d.get("block") or f"ritat-{i + 1}"                  # ett övertaget fält behåller sitt block
@@ -439,6 +448,8 @@ def overrides(drawings, buildings=()):
     (vägbanan målas ovanpå av build_map.ground_labels), diken blir gräs. En tomt blir gräs med grus runt
     byggnaderna (buildings)."""
     out = []
+    # Åkerholmarna sist, så att en åker som ritats eller tagits över efter holmen inte målar över den
+    drawings = [d for d in drawings if d.get("type") != HOLME] + [d for d in drawings if d.get("type") == HOLME]
     for d in drawings:
         if d["kind"] == "yta" and d["type"] in AREA_LAYER:
             out.append((AREA_LAYER[d["type"]], d["geom"]))

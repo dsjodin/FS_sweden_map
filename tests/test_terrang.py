@@ -145,6 +145,23 @@ def test_akerholme_stansar_hal_i_falt():
     assert len(saved["halen"]) == 1 and all(abs(x) <= 10.5 and abs(y) <= 10.5 for x, y in saved["halen"][0])
 
 
+def test_akerholme_i_overtaget_falt():
+    """Ett övertaget (ritat) fält som ritats efter holmen skärs ändå av holmen, och holmen målas ovanpå åkern."""
+    from shapely.geometry import Point, box
+    w = world()
+    holme = {"kind": "yta", "type": "åkerholme", "points": [[-10, -10], [10, -10], [10, 10], [-10, 10]]}
+    aker = {"kind": "yta", "type": "åker", "points": [[-50, -50], [50, -50], [50, 50], [-50, 50]], "block": "b1"}
+    ds = drawn.parse([holme, aker], w)
+    out = drawn.apply_fields([], ds, box(0, 0, 1, 1).difference(box(0, 0, 1, 1)), w.square(5), 0.0)
+    assert len(out) == 1 and len(out[0][0].interiors) == 1 and not out[0][0].contains(Point(w.e0, w.n0))
+    layers = [layer for layer, _ in drawn.overrides(ds)]
+    assert layers[-1] == "grass01" and layers.index("mudDark01") < len(layers) - 1    # holmen sist
+    gras = {"kind": "yta", "type": "gräs", "points": [[20, 20], [30, 20], [30, 30], [20, 30]]}
+    out = drawn.apply_fields([], drawn.parse([gras, aker], w), Point(0, 0).buffer(0).difference(Point(0, 0).buffer(1)),
+                             w.square(5), 0.0)
+    assert not out[0][0].interiors                       # gräs som ritats före åkern skär den inte (som förut)
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
