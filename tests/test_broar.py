@@ -178,6 +178,42 @@ def test_trumma():
     assert "plat" in {m for m, *_ in broar.mesh(plat, ground)} and plat["diameter"] == 1.6
 
 
+def test_trummans_mynningar_ar_fria():
+    """Höjdkartan har en punkt var 2:a meter: slutar röret strax utanför vägkanten kan sista punkten innanför
+    mynningen ligga kvar på vägbankens höjd och täcka den. Röret når därför minst PIPE_CLEAR + D/2 ut, och
+    marken strax innanför båda mynningarna ligger under rörets topp, var rutnätet än hamnar, medan vägen
+    över röret har minst PIPE_COVER."""
+    w = world()
+    e, n = w.e0, w.n0
+    road = LineString([(e - 100, n), (e + 100, n)])
+    size = SIZE // 2 + 1
+    for D in (0.6, 1.0, 2.0, 3.0):
+        for dx in (0.0, 0.35, 0.7, 1.05, 1.4, 1.75):
+            # snett över vägen (som vid x -289, y -572 på tysslinge), med terrängen 0,6 m över vägen bredvid
+            stream = LineString([(e + 30 + dx - 65, n - 100), (e + 30 + dx + 65, n + 100)])
+            game = np.full((size, size), 30.6, np.float32)
+            ys = w.n0 + w.half - np.arange(size) * w.size / (size - 1)
+            game[np.abs(ys - n) < 4.0, :] = 30.0                         # vägen i en skärning
+            found = broar.crossings([(6.0, road)], [("vattendrag", stream)], [])
+            tr = broar.culverts(found, [{"x": found[0]["e"] - e, "y": 0, "typ": "trumma", "diameter": D}], w)
+            plan = broar.culvert_plan(game, w, tr)
+            meshes = water.build_water(game, w, [], [("vattendrag", stream)], [(6.0, road)],
+                                       mouths=broar.mouths(tr[0]), levels=plan, closed=[broar.body(tr[0])])
+            broar.culvert_water(tr, meshes, game, w)
+            broar.culvert_road(game, w, tr)
+            b = tr[0]
+            c, axis, half, sin = broar._pipe_axis(b)
+            assert half - b["road"] / 2 / sin >= broar.PIPE_CLEAR + D / 2 - 0.01, (D, half)
+            top = b["z"] + D / 2
+            ground = lambda t: float(water._sample(game, w, *(c + axis * t)))
+            for sgn, end in ((-1, b["ends"][0][0]), (1, b["ends"][0][1])):
+                inside = max(ground(sgn * t) for t in np.arange(end - 1.0, end + 0.01, 0.25))
+                assert inside < top, (D, dx, sgn, inside, top)
+            edge = (b["road"] / 2 - 0.5) / sin
+            cover = min(ground(t) for t in np.linspace(-edge, edge, 15)) - (top + broar._wall(b))
+            assert cover >= broar.PIPE_COVER - 0.05, (D, dx, cover)
+
+
 def test_modellen():
     w = world()
     road, stream, _ = scene(w)

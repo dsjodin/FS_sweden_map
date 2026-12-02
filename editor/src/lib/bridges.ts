@@ -7,7 +7,7 @@ import { ui } from './ui.svelte';
 
 const MATCH = 12;   // m, som broar.MATCH
 const END = 2;      // m, som broar.END
-const MOUTH = 0.3, PIPE_OUT = 0.6;   // m, som broar.MOUTH och broar.PIPE_OUT
+const MOUTH = 0.3, PIPE_OUT = 0.6, PIPE_CLEAR = 2;   // m, som broar.MOUTH, broar.PIPE_OUT och broar.PIPE_CLEAR
 
 export const allBridges = (): Bridge[] => ui.preview?.broar || [];
 
@@ -41,8 +41,11 @@ export function shape(b: Bridge) {
 export function pipe(b: Bridge) {
   const s = settingsFor(b), vrid = s?.vridning ?? 0, flow = b.flow - b.vridning + vrid, road = b.angle - b.vridning + vrid;
   const sin = Math.max(Math.abs(Math.sin(((flow - road) * Math.PI) / 180)), 0.35);
-  // ror: vattnet följer vägen en bit, så röret går från där det når vägkanten till där det lämnar den (broar._pipe_axis)
-  return { length: 2 * (Math.max((b.road / 2 + MOUTH) / sin, b.ror || 0) + PIPE_OUT), diameter: s?.diameter ?? b.diameter ?? 1, flow };
+  const diameter = s?.diameter ?? b.diameter ?? 1;
+  // Röret slutar minst PIPE_CLEAR + D/2 utanför vägkanten. ror: vattnet följer vägen en bit, så röret går från där
+  // det når vägkanten till där det lämnar den, och PIPE_OUT ut (broar._pipe_axis).
+  const out = Math.max(PIPE_OUT, PIPE_CLEAR + diameter / 2 - MOUTH);
+  return { length: 2 * Math.max((b.road / 2 + MOUTH) / sin + out, (b.ror || 0) + PIPE_OUT), diameter, flow };
 }
 
 export function rect(b: Bridge): Pt[] {

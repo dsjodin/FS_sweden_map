@@ -42,6 +42,8 @@ TYPES = ("bro", "trumma", "vagbank")
 VARIANTS = ("betong", "tra", "sten", "modd", "plat")
 PIPE_COVER = 0.5         # m jord och väg minst över trummans rör
 PIPE_OUT = 0.6           # m som röret sticker ut i diket på var sida
+PIPE_CLEAR = 2.0         # m: rörets ände minst så här (en höjdkartsruta) plus halva diametern utanför vägkanten, så
+                         # att ingen punkt på vägbankens höjd hamnar strax innanför mynningen och täcker den
 MOUTH = 0.3              # m utanför vägkanten där diket börjar vid en trumma
 PIPE_FILL = 0.35         # andel av trummans höjd som ligger under vattenytan
 SEARCH = 15.0            # m ut längs vattnet där dikets (ravinens) botten söks vid en trumma
@@ -261,11 +263,15 @@ def culverts(found, settings, world):
 
 
 def _pipe_axis(b):
-    """Trummans mitt, riktning (längs vattnet) och halva längd: under vägen och PIPE_OUT ut i diket."""
+    """Trummans mitt, riktning (längs vattnet) och halva längd: under vägen och ut i diket, minst PIPE_OUT
+    och minst PIPE_CLEAR + D/2 utanför vägkanten (längs röret). Följer vattnet vägen en bit ("ror") går röret
+    från där vattnet når vägkanten till där det lämnar den, och PIPE_OUT ut: längre än så går röret längs
+    vägen och bort från vattnet."""
     a, f = math.radians(b["angle"]), math.radians(b["flow"])
     u, w = np.array([math.cos(a), math.sin(a)]), np.array([math.cos(f), math.sin(f)])
     sin = max(abs(u[0] * w[1] - u[1] * w[0]), 0.35)
-    half = max((b["road"] / 2 + MOUTH) / sin, float(b.get("ror") or 0)) + PIPE_OUT    # "ror": vattnet följer vägen en bit
+    out = max(PIPE_OUT, PIPE_CLEAR + float(b.get("diameter") or 1.0) / 2 - MOUTH)
+    half = max((b["road"] / 2 + MOUTH) / sin + out, float(b.get("ror") or 0) + PIPE_OUT)
     return np.array([b["e"], b["n"]]), w, half, sin
 
 
@@ -366,14 +372,18 @@ def culvert_road(game, world, items):
         win = game[r0:r1, c0:c1]
         target = b["h"] * (1 - f) + win * f
         lift = np.maximum(target - win, 0) * (1 - k)
-        lift[(across < ditch) & (s_ > b["road"] / 2 + MOUTH)] = 0   # diket fram till röret
+        lift[(across < ditch) & (s_ > b["road"] / 2 + max(MOUTH, upp / 2))] = 0   # diket fram till röret
         win += lift.astype(win.dtype)
         # Runt rörets ändar: marken ned till vattnet, så att slänterna inte skär in i ett stort rör.
         ends, caps = b.get("ends") or _pipe_ends(b, lambda e, nn: float(water._sample(game, world, e, nn)), b["z"])
         level = b["z"] - D / 2 + PIPE_FILL * D
         along = dx * w[0] + dy * w[1]
+        # Gropen börjar minst en höjdkartsruta (diagonalt) innanför mynningen, så att ingen punkt på vägbankens
+        # höjd vägs in strax innanför den, men inte under vägbanan.
         for sgn, cap, end in ((-1, caps[0], ends[0]), (1, caps[1], ends[1])):
-            pit = (across < D / 2 + 0.8) & (along * sgn >= cap - 0.5) & (along * sgn <= end + 2.0)
+            start = min(cap - 0.5, end - upp * math.sqrt(2) - 0.5)
+            pit = ((across < D / 2 + upp) & (along * sgn >= start) & (along * sgn <= end + 2.0)
+                   & (s_ > b["road"] / 2 + 0.5))
             win[pit] = np.minimum(win[pit], level + 0.05)
 
     return items
