@@ -49,8 +49,7 @@ from rasterio.windows import from_bounds
 
 from area import ROOT, add_map_argument, open_map
 
-TEMPLATE = ROOT / "tools" / "byggeditor.html"            # den gamla editorn, på /gammal tills den nya har allt
-EDITOR = ROOT / "tools" / "editor_dist"                   # den nya (editor/, byggs med npm run build)
+EDITOR = ROOT / "tools" / "editor_dist"                   # editorn (editor/, byggs med npm run build)
 CATALOG = ROOT / "build" / "mod_katalog"
 MIN_AREA = 12.0          # m², mindre byggnader visas inte
 ORTHO_RES = 1.0          # m per pixel för bakgrunden
@@ -229,6 +228,8 @@ def main():
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args()
     project = open_map(args.map)
+    if not (EDITOR / "index.html").exists():
+        sys.exit("tools/editor_dist/index.html saknas: bygg editorn med  cd editor && npm install && npm run build")
 
     import build_map as bm
     import broar
@@ -361,11 +362,7 @@ def main():
             return str(project.build / mod_name / "maps" / "trees" / art / f"{stage}.i3d")
         return f"{obj.TREE_DIR}/{art}/{stage}.i3d"
 
-    new = EDITOR / "index.html"
-    files = {"/": (new if new.exists() else TEMPLATE, "text/html; charset=utf-8"),
-             "/gammal": (TEMPLATE, "text/html; charset=utf-8"),
-             "/js/editor3d.js": (ROOT / "tools" / "editor3d.js", "text/javascript; charset=utf-8"),
-             "/js/claude_panel.js": (ROOT / "tools" / "claude_panel.js", "text/javascript; charset=utf-8"),
+    files = {"/": (EDITOR / "index.html", "text/html; charset=utf-8"),
              "/prev/index.png": (preview.dir / "nu_index.png", "image/png"),
              "/prev/marklager.png": (preview.dir / "nu_marklager.png", "image/png"),
              "/prev/hojdandring.png": (preview.dir / "nu_hojdandring.png", "image/png"),
@@ -503,7 +500,7 @@ def main():
                     return self.send(200, f.read_bytes(), "image/png")
             if path in files and files[path][0].exists():
                 return self.send(200, files[path][0].read_bytes(), files[path][1])
-            if path.startswith("/assets/"):              # den nya editorns filer (namnen ändras vid varje bygge)
+            if path.startswith("/assets/"):              # editorns filer (namnen ändras vid varje bygge)
                 f = EDITOR / "assets" / Path(path).name
                 types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
                          ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2"}

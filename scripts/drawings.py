@@ -106,7 +106,7 @@ SPLINE_STEP = 2.0                                                          # m m
 
 def spline(points, kurva=0.0, step=SPLINE_STEP):
     """Kurva genom styrpunkterna (kardinal-spline, Catmull-Rom vid kurva = 1). kurva = 0 ger
-    styrpunkterna som de är. Samma formel som curve() i tools/byggeditor.html."""
+    styrpunkterna som de är. Samma formel som curve() i editor/src/lib/geo.ts."""
     pts = [tuple(map(float, p)) for p in points]
     k = max(0.0, min(1.0, float(kurva or 0)))
     if k == 0 or len(pts) < 3:
@@ -708,7 +708,7 @@ def tree_types():
 #  "forskjutning": m, "jitter": 0..1, "blandad": bool, "seed": heltal}: träd längs linjen, på en sida
 #  eller båda, forskjutning meter från linjen. {"kind": "plantering", ..., "points": yta, "kant": m}:
 #  träd i ett skakat rutnät inne i ytan, minst kant meter från kanten. Samma seed ger samma träd, och
-#  byggeditorn räknar ut träden på samma sätt (treesOf() i tools/byggeditor.html).
+#  byggeditorn räknar ut träden på samma sätt (treesOf() i editor/src/lib/geo.ts).
 MAX_PLANTED = 5000
 
 
