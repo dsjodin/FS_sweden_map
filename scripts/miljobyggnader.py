@@ -1,0 +1,128 @@
+"""Miljöbyggnader: hus som bara ska synas i landskapet, utan funktion i spelet.
+
+En vanlig byggnad blir en placeable (placeables.xml) och kan inte skalas. En miljöbyggnad (byggeditorns
+"Miljöbyggnad", "miljo": true i byggnader.json) läggs i stället som en ReferenceNode i kartans i3d, som träden
+(fs25_objects.add_trees), och får då en egen skala på bredd, höjd och längd ("skala": [x, y, z]). Den kan inte
+köpas, säljas eller användas i spelet.
+
+ReferenceNoden pekar på byggnadens i3d-fil:
+- spelets byggnader ($data/...): direkt på spelets fil, som träden;
+- moddarnas: i3d-filen och filerna den pekar på (former, texturer, shaders) kopieras in i kartan under
+  maps/miljo/<modd>/, med samma sökvägar som i modden, så att i3d-filens relativa sökvägar fortsätter att gälla.
+  Modden blir då inget beroende för kartan.
+"""
+import re
+import shutil
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path, PurePosixPath
+
+import modeller
+from area import ROOT
+
+DIR = "miljo"                                   # i kartans maps-mapp, bredvid kartans i3d-fil
+GAME_EXPORT = ROOT / "data" / "byggnader"       # byggnader_export.ps1: spelets placeable-XML:er
+
+
+def _game_xml(ref):
+    """Spelets placeable-XML ($data/...) ur data/spel, annars ur exporten i data/byggnader."""
+    try:
+        return modeller.Source(ref).read(ref)
+    except modeller.ModelError:
+        pass
+    name = ref[1:].lower()
+    for z in sorted(GAME_EXPORT.glob("*.zip")):
+        with zipfile.ZipFile(z) as zf:
+            for n in zf.namelist():
+                if n.replace("\\", "/").lower() == name:
+                    return zf.read(n)
+    raise modeller.MissingGameFile(ref)
+
+
+def i3d_ref(file):
+    """i3d-filen för en byggnad (placeable-XML eller i3d), som modeller.i3d_of."""
+    if file.lower().endswith(".i3d"):
+        return file
+    data = _game_xml(file) if file.startswith("$data") else modeller.Source(file).read(file)
+
+    class One:                                  # i3d_of läser XML:en via src.read
+        def read(self, _ref):
+            return data
+    return modeller.i3d_of(One(), file)
+
+
+def _copy_mod_model(src, ref, maps_dir):
+    """Kopierar moddens i3d (ref, $moddir$Modd/...) och filerna den pekar på till maps/miljo/<Modd>/.
+    Returnerar sökvägen till i3d-filen relativt kartans maps-mapp och antalet saknade filer."""
+    mod, _, rel = ref[len("$moddir$"):].partition("/")
+    target = Path(maps_dir) / DIR / mod
+
+    def put(rel_path, data):
+        p = PurePosixPath(rel_path)
+        if ".." in p.parts or p.is_absolute():
+            return False
+        dest = target / p
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        return True
+    text = src.read(ref)
+    put(rel, text)
+    root = ET.fromstring(text)
+    wanted = [f.get("filename") for f in root.iter("File") if f.get("filename")]
+    shapes = root.find("Shapes")
+    if shapes is not None and shapes.get("externalShapesFile"):
+        wanted.append(shapes.get("externalShapesFile"))
+    missing = 0
+    for fn in wanted:
+        if fn.startswith("$"):                  # spelets filer ($data/...) laddar spelet själv
+            continue
+        joined = modeller.Source.join(ref, fn)
+        rel_fn = joined[len("$moddir$") + len(mod) + 1:]
+        for cand in (joined, re.sub(r"\.(png|tga|jpg)$", ".dds", joined, flags=re.I)):
+            try:
+                data = src.read(cand)
+            except modeller.ModelError:
+                continue
+            put(cand[len("$moddir$") + len(mod) + 1:] if cand != joined else rel_fn, data)
+            break
+        else:
+            missing += 1
+    return f"{DIR}/{mod}/{rel}", missing
+
+
+def install(maps_dir, items):
+    """Gör i3d-filerna klara för miljöbyggnaderna [{"filename", ...}]. Returnerar {filename: sökväg i kartans
+    i3d} för de som gick; de andra skrivs ut och blir vanliga byggnader (anroparen)."""
+    shutil.rmtree(Path(maps_dir) / DIR, ignore_errors=True)
+    out = {}
+    for file in sorted({it["filename"] for it in items}):
+        try:
+            ref = i3d_ref(file)
+            if ref.startswith("$data"):
+                out[file] = ref
+            elif ref.startswith("$moddir$"):
+                out[file], missing = _copy_mod_model(modeller.Source(ref), ref, maps_dir)
+                if missing:
+                    print(f"  Miljöbyggnad {file}: {missing} filer som modellen pekar på saknas i modden")
+            else:
+                raise modeller.ModelError(f"okänd sökväg {ref}")
+        except (modeller.ModelError, ET.ParseError, OSError) as e:
+            print(f"  Miljöbyggnad {file} går inte att lägga in i kartan ({e}): blir en vanlig byggnad utan skala")
+    return out
+
+
+def add_to_i3d(root, items, refs, world, nid, add_file):
+    """ReferenceNodes för miljöbyggnaderna. items: [{"filename", "position" [x, y, z] i spelets koordinater,
+    "rotation" [rx, ry, rz], "skala" [x, y, z]}], refs: install()."""
+    if not items:
+        return
+    group = ET.SubElement(root.find("Scene"), "TransformGroup", {"name": "miljobyggnader", "nodeId": nid()})
+    for it in items:
+        if it["filename"] not in refs:
+            continue
+        x, y, z = it["position"]
+        sx, sy, sz = it.get("skala") or (1, 1, 1)
+        ET.SubElement(group, "ReferenceNode", {
+            "name": PurePosixPath(it["filename"]).stem, "translation": f"{x:.2f} {y:.3f} {z:.2f}",
+            "rotation": " ".join(f"{v:g}" for v in it["rotation"]), "scale": f"{sx:g} {sy:g} {sz:g}",
+            "referenceId": add_file(refs[it["filename"]]), "nodeId": nid()})

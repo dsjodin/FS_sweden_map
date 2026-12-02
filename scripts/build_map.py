@@ -69,6 +69,7 @@ import water  # noqa: E402
 import broar  # noqa: E402
 import drawings as drawn  # noqa: E402
 import prefab_trees  # noqa: E402
+import miljobyggnader  # noqa: E402
 import fastigheter  # noqa: E402
 import faltandringar  # noqa: E402
 
@@ -667,9 +668,15 @@ def build(project, args):
             sub(layers_el, "CombinedOverlayLayer", **C)
 
     gen_i3d.emit_layer_block = emit_layer_block
+    # Miljöbyggnader (byggeditorn): fasta modeller i kartans i3d med egen skala, inte placeables (miljobyggnader.py)
+    static = [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]]) for site, pl in edited if pl["miljo"]]
+    static_refs = miljobyggnader.install(maps_dir, static)
+    if static:
+        print(f"  Miljöbyggnader: {sum(it['filename'] in static_refs for it in static)} av {len(static)} fasta i kartan")
     i3d_path = maps_dir / cfg.i3d
     local_files = gen_i3d.build(cfg, str(i3d_path))
-    add_fields_to_i3d(i3d_path, fields, world, height_at, spawn_pt, trees, farm, water_meshes, (bro + trummor, bridge_meshes))
+    add_fields_to_i3d(i3d_path, fields, world, height_at, spawn_pt, trees, farm, water_meshes, (bro + trummor, bridge_meshes),
+                      (static, static_refs))
 
     # Data: fs25-empty-map skriver tomma lager, sedan ersätter vi med våra.
     gen_data.build(cfg, str(data_dir))
@@ -689,10 +696,15 @@ def build(project, args):
     ground_arr[on_road] = 0
     binfmt.paint_gdm(str(data_dir / "densityMap_ground.gdm"), N, ground_arr, 11, 1, 0)
     lawns = ([farm.box] if own_yard else []) + [g for c, g in areas if c == "residential"]     # tomterna
+    # Under miljöbyggnaderna: ingen växtlighet och inga byggen (en placeable rensar själv, en fast modell inte)
+    static_boxes = [site.box for site, pl in edited if pl["miljo"] and pl["filename"] in static_refs]
+    no_plants = on_road | mask_of(static_boxes, world, N) if static_boxes else on_road
     paint_vegetation(data_dir / "densityMap_fruits.gdm", fields, labels, lawns, roads,
-                     world, N, osm[2], [g for c, g in areas if c == "water"], on_road, drawn.grass_areas(drawings))
-    paint_bushes(data_dir / "densityMap_groundFoliage.gdm", areas, world, N, on_road)
+                     world, N, osm[2], [g for c, g in areas if c == "water"], no_plants, drawn.grass_areas(drawings))
+    paint_bushes(data_dir / "densityMap_groundFoliage.gdm", areas, world, N, no_plants)
     no_build = no_build_mask(osm, world, cfg.il_res["placementCollision"])
+    if static_boxes:
+        no_build |= mask_of(static_boxes, world, cfg.il_res["placementCollision"])
     farm_arr = paint_farmlands(fields, properties, lone_id, farm.box, world, cfg.il_res["farmland"])
     if not properties:
         farm_arr = extend_farmlands(farm_arr, no_build, world, osm)
@@ -730,7 +742,9 @@ def build(project, args):
             f"{names.get(i, 'övrig mark')}{' (startgård)' if i <= n_start else ''}\n"
             for i in range(1, n_named + n_other + 1) if ha[i] > 0), encoding="utf-8")
     placements = load_placements(project) + [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]])
-                                             for site, pl in edited] + broar.placements(bro, world) \
+                                             for site, pl in edited
+                                             if not (pl["miljo"] and pl["filename"] in static_refs)] \
+        + broar.placements(bro, world) \
         + obj.mill_buildings(mill, chosen["mottagning_byggnader"], world)   # byggnader vid spannmålsmottagningen
     obj.write_placeables(maps_dir / "placeables.xml", farm, mill, world, placements, chosen["byggnader"])
     obj.write_fields_xml(maps_dir / "fields.xml", fields)
@@ -809,7 +823,8 @@ def load_land(project, world):
     return (areas, roads, waterways, rail, buildings, places), sources
 
 
-def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm, water_meshes=(), bridges=((), ())):
+def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm, water_meshes=(), bridges=((), ()),
+                      static=((), {})):
     import xml.etree.ElementTree as ET
     tree = ET.parse(i3d_path)
     root = tree.getroot()
@@ -847,6 +862,7 @@ def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm,
     files_cache = {}
     water.add_to_i3d(root, water_meshes, world, nid, lambda f: obj.add_file(root, f, files_cache))
     broar.add_to_i3d(root, bridges[0], bridges[1], world, nid, lambda f: obj.add_file(root, f, files_cache))
+    miljobyggnader.add_to_i3d(root, static[0], static[1], world, nid, lambda f: obj.add_file(root, f, files_cache))
     ET.indent(root, space="  ")
     tree.write(i3d_path, encoding="iso-8859-1", xml_declaration=True)
 
@@ -1137,7 +1153,8 @@ def load_editor_buildings(project, world):
     for i, b in enumerate(json.loads(path.read_text(encoding="utf-8"))):
         site = obj.Site(f"byggnad{i}", world.e0 + b["x"], world.n0 + b["y"], b["w"] + 0.5, b["l"] + 0.5, b["rot"])
         out.append((site, {"filename": b["file"], "position": [b["x"], 0.0, -b["y"]],
-                           "rotation": [0.0, b["rot"], 0.0], "mod": b.get("mod")}))
+                           "rotation": [0.0, b["rot"], 0.0], "mod": b.get("mod"),
+                           "miljo": bool(b.get("miljo")), "skala": b.get("skala")}))   # miljobyggnader.py
     print(f"  Byggnader från byggeditorn: {len(out)}")
     return out
 

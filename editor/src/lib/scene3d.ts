@@ -141,7 +141,7 @@ function segIndex(lines: { pts: Pt[]; half: number; closed?: boolean }[], cx: nu
   };
 }
 
-export interface Building3D { x: number; y: number; rot: number; w: number; l: number; file?: string }
+export interface Building3D { x: number; y: number; rot: number; w: number; l: number; file?: string; scale?: [number, number, number] }
 export interface Vehicle3D { x: number; y: number; rot: number; w: number; l: number; file?: string }
 export type Tree3D = [number, number, string];
 export interface Line3D { pts: Pt[]; color: number; closed?: boolean }
@@ -740,7 +740,7 @@ export class Scene3D {
     const roofs = new THREE.InstancedMesh(roofGeo, new THREE.MeshLambertMaterial({ color: 0x3b3b3b }), list.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     const place = (b: Building3D) => new THREE.Matrix4().compose(new THREE.Vector3(b.x, this.heightAt(b.x, b.y), -b.y),
-      new THREE.Quaternion().setFromAxisAngle(up, (b.rot * Math.PI) / 180), new THREE.Vector3(1, 1, 1));
+      new THREE.Quaternion().setFromAxisAngle(up, (b.rot * Math.PI) / 180), new THREE.Vector3(...(b.scale || [1, 1, 1])));
     list.forEach((b, i) => {
       const gy = this.heightAt(b.x, b.y), wall = Math.max(3, Math.min(8, Math.min(b.w, b.l) * 0.45));
       q.setFromAxisAngle(up, (b.rot * Math.PI) / 180);

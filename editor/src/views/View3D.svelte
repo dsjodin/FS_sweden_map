@@ -11,7 +11,7 @@
   import { describeHit } from '../lib/describe';
   import { corners, curve, farmCorners, inside } from '../lib/geo';
   import { allTrees, handles, hitTest } from '../lib/hittest';
-  import { Scene3D, type Line3D, type Pointer3D } from '../lib/scene3d';
+  import { Scene3D, type Building3D, type Line3D, type Pointer3D } from '../lib/scene3d';
   import { editor } from '../lib/state.svelte';
   import * as tools from '../lib/tools';
   import type { PreviewMeta, Pt, TextureInfo } from '../lib/types';
@@ -61,8 +61,8 @@
   }
 
   // --- Objekten och det som ritas, ur tillståndet -----------------------------------------------
-  function buildings() {
-    return editor.placed.map(p => ({ x: p.x, y: p.y, rot: p.rot, w: p.w, l: p.l, file: p.file }))
+  function buildings(): Building3D[] {
+    return editor.placed.map((p): Building3D => ({ x: p.x, y: p.y, rot: p.rot, w: p.w, l: p.l, file: p.file, scale: p.miljo ? p.skala : undefined }))
       .concat(builtBuildings());                   // mottagningen och spelets gårdsbyggnader, som bygget sätter ut
   }
   /** Spelets fordon står som data/vehicles/… i sparfilen; modellerna hämtas som $data/…. */
