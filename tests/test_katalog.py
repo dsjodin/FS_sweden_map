@@ -67,6 +67,36 @@ def test_kartans_spelbyggnader_till_saknas():
         assert "$data/vehicles/fendt/v700/v700.xml" in got and "$data/vehicles/claas/c/c.xml" in got and len(got) == 4
 
 
+def test_hjulen_till_saknas():
+    """Hjulfilerna som maskinerna pekar på kommer med i /api/saknas (modeller.vehicle_wheel_files)."""
+    vehicle = """<vehicle><base><filename>x.i3d</filename></base><wheels><wheelConfigurations>
+      <wheelConfiguration name="a"><wheels>
+        <wheel filename="$data/shared/wheels/tires/bkt/s/27x11R14.xml" isLeft="true" configId="jd"/>
+      </wheels></wheelConfiguration>
+      <wheelConfiguration name="b"><wheels><wheel filename="$data/shared/wheels/tires/annan/x.xml"/></wheels>
+      </wheelConfiguration></wheelConfigurations></wheels></vehicle>"""
+    with tempfile.TemporaryDirectory() as d:
+        old = modeller.MODS, modeller.GAME
+        modeller.MODS, modeller.GAME = Path(d) / "mods", Path(d) / "spel"
+        try:
+            modeller.MODS.mkdir()
+            with zipfile.ZipFile(modeller.MODS / "FS25_Gator.zip", "w") as z:
+                z.writestr("gator.xml", vehicle)
+            (Path(d) / "fordon.xml").write_text('<vehicles><vehicle filename="$moddir$FS25_Gator/gator.xml"/></vehicles>')
+            tire = "$data/shared/wheels/tires/bkt/s/27x11R14.xml"
+            assert modeller.map_game_files(d) == [tire]                   # bara första konfigurationen
+            w = modeller.GAME / tire[1:]
+            w.parent.mkdir(parents=True)
+            w.write_text('<wheel><default><tire filename="$data/shared/wheels/tires/bkt/s/tires.i3d"/></default>'
+                         '<configurations><configuration id="jd"><outerRim><filename>$data/shared/wheels/rims/r.i3d'
+                         '</filename></outerRim></configuration></configurations></wheel>')
+            assert modeller.map_game_files(d) == sorted([tire, "$data/shared/wheels/rims/r.i3d",
+                                                         "$data/shared/wheels/tires/bkt/s/tires.i3d"])
+            assert modeller.vehicle_wheel_files("$moddir$FS25_Saknas/x.xml") == []
+        finally:
+            modeller.MODS, modeller.GAME = old
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

@@ -300,16 +300,38 @@ def road_width(d):
     return float(d.get("width") or 4)
 
 
+DEM_STEP = 2.0      # m mellan höjdkartans punkter (mapcfg.Cfg.UNITS_PER_PIXEL, build_map.make_dem)
+
+
+def ditch_profile(d, upp=DEM_STEP):
+    """Dikena längs en ritad väg som de grävs i höjdkartan: (mitt, halva plana botten, halva bredden med
+    slänterna), i meter från vägens mittlinje, eller None utan diken. Höjdkartan har en punkt per upp meter, så
+    ett smalare dike träffar bara enstaka punkter och blir gropar: botten görs minst en ruta bred, slänten en
+    ruta, och slänten börjar en halv ruta utanför vägkanten (annars sänks vägbanans kant och vägen lutar ned
+    mot dikena). Ett bredare dike, eller en bredare vägren, flyttar ut det."""
+    if not d.get("dike"):
+        return None
+    half = road_width(d) / 2
+    verge = float((d.get("vagren") or {}).get("bredd") or 0)
+    dw = float(d["dike"].get("bredd") or 1.5)
+    floor = max(dw / 2, upp / 2)
+    outer = floor + upp
+    return max(half + verge + dw / 2, half + upp / 2 + outer), floor, outer
+
+
 def side_bands(d):
-    """(vägren, diken) som ytor för en ritad väg, eller tomma ytor."""
+    """(vägren, diken) som ytor för en ritad väg, eller tomma ytor. Dikena där de grävs (ditch_profile)."""
     line, half = d["geom"], road_width(d) / 2
     verge = float((d.get("vagren") or {}).get("bredd") or 0)
-    ditch = float((d.get("dike") or {}).get("bredd") or 0) if d.get("dike") else 0.0
+    ditch = ditch_profile(d)
     empty = Polygon()
     band_v = line.buffer(half + verge, cap_style="flat").difference(line.buffer(half, cap_style="flat")) \
         if verge > 0 else empty
-    band_d = line.buffer(half + verge + ditch, cap_style="flat").difference(
-        line.buffer(half + verge, cap_style="flat")) if ditch > 0 else empty
+    band_d = empty
+    if ditch:
+        mid, _, outer = ditch
+        band_d = line.buffer(mid + outer, cap_style="flat").difference(
+            line.buffer(max(half + verge, mid - outer), cap_style="flat"))
     return band_v, band_d
 
 
@@ -556,8 +578,11 @@ def roadbed(game, world, drawings):
         verge = float((d.get("vagren") or {}).get("bredd") or 0)
         bank, dike = d.get("vagbank") or {}, d.get("dike") or {}
         slope = float(bank.get("slant") or 6) if bank else 0.0
-        dw, dd = (float(dike.get("bredd") or 1.5), float(dike.get("djup") or 0.5)) if dike else (0.0, 0.0)
-        reach = half + verge + max(slope, dw) + upp
+        ditch = ditch_profile(d, upp)
+        mid, floor, outer = ditch if ditch else (half + verge, 0.0, 0.0)
+        dd = float(dike.get("djup") or 0.5) if dike else 0.0
+        flat = mid + outer if ditch else half + verge        # vägbana, vägren och diken på samma nivå
+        reach = flat + slope + upp
         minx, miny, maxx, maxy = line.buffer(reach).bounds
         c0 = max(int((minx - world.e0 + world.half) / upp), 0)
         c1 = min(int((maxx - world.e0 + world.half) / upp) + 2, n)
@@ -587,13 +612,11 @@ def roadbed(game, world, drawings):
                 pad = np.pad(prof, k // 2, mode="edge")
                 prof = np.convolve(pad, np.ones(k) / k, mode="valid")[:len(s)]
             target = np.interp(along, s, prof)
-            flat = half + verge + dw                         # vägbana, vägren och diken på samma nivå
             w = np.clip(1 - (dist - flat) / max(slope, 0.1), 0, 1)
             w = w * w * (3 - 2 * w)
             win[near] = (win * (1 - w) + target * w)[near]
-        if dike:   # rännor mitt i dikena, mjuk form
-            mid = half + verge + dw / 2
-            u = np.clip(1 - np.abs(dist - mid) / (dw / 2 + 0.01), 0, 1)
+        if ditch:   # rännor mitt i dikena (ditch_profile): plan botten och mjuka slänter
+            u = np.clip((outer - np.abs(dist - mid)) / (outer - floor), 0, 1)
             cut = dd * (0.5 - 0.5 * np.cos(np.pi * u))
             win[near] = np.maximum(win[near] - cut[near], 0.5)
 

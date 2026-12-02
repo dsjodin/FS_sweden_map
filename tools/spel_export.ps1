@@ -86,8 +86,11 @@ foreach ($rad in $behov) {
     # En byggnad eller maskin (XML eller i3d under data\placeables eller data\vehicles): hela dess mapp, med
     # modell, former och texturer
     $filer = @($fil)
-    if ($rel -match '^data\\(placeables|vehicles)\\.+\.(xml|i3d)$') {
+    # Ett däck (XML under data\shared\wheels\tires): hela däckets mapp, med däckets modell och texturer
+    if ($rel -match '^data\\(placeables|vehicles)\\.+\.(xml|i3d)$' -or $rel -match '^data\\shared\\wheels\\tires\\.+\.xml$') {
         $filer = @(Get-ChildItem (Split-Path $fil) -Recurse -File -Include *.xml, *.i3d, *.shapes, *.dds, *.png | ForEach-Object { $_.FullName })
+    } elseif ($fil -match '\.i3d$' -and (Test-Path "$fil.shapes")) {
+        $filer += "$fil.shapes"                                     # en enskild modell, till exempel en fälg: med sina former
     }
     foreach ($f in $filer) {
         $mal = Join-Path $tmp $f.Substring($Spel.Length).TrimStart('\')

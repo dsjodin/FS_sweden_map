@@ -4,7 +4,7 @@
   import L from 'leaflet';
   import 'leaflet/dist/leaflet.css';
   import { onMount } from 'svelte';
-  import { genParts, isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
+  import { ditchProfile, genParts, isArea, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
   import { CONIFERS, corners, curve, farmCorners, inside, offsetLine, treeRadius, treesOf } from '../lib/geo';
   import { describeHit } from '../lib/describe';
   import { AREA, EDIT, FIELD, LAND, PROP, ROAD, SEL, VERGE, WATER } from '../lib/legend';
@@ -273,9 +273,12 @@
       if (d.kind === 'väg') {
         const w = d.width || 4, v = d.vagren?.bredd || 0;
         if (isSel) L.polyline(lls, { renderer: canvas, interactive: false, color: SEL, weight: px(w + 2 * v) + 8, opacity: 0.9 }).addTo(mine);
-        if (d.dike) for (const side of [1, -1])
-          L.polyline(offsetLine(pts, side * (w / 2 + v + d.dike.bredd / 2)).map(ll), { renderer: canvas, interactive: false, color: WATER,
-            weight: Math.max(1, d.dike.bredd * ppm()), opacity: 0.45, dashArray: '6 4' }).addTo(mine);
+        const ditch = ditchProfile(d);                                  // där bygget gräver: botten streckad, slänterna svaga
+        if (ditch) for (const side of [1, -1]) {
+          const along = offsetLine(pts, side * ditch.mid).map(ll);
+          L.polyline(along, { renderer: canvas, interactive: false, color: WATER, weight: Math.max(1, 2 * ditch.outer * ppm()), opacity: 0.15 }).addTo(mine);
+          L.polyline(along, { renderer: canvas, interactive: false, color: WATER, weight: Math.max(1, 2 * ditch.floor * ppm()), opacity: 0.45, dashArray: '6 4' }).addTo(mine);
+        }
         if (v > 0) L.polyline(lls, { renderer: canvas, interactive: false, color: VERGE[d.vagren!.typ] || VERGE.grus, weight: px(w + 2 * v) }).addTo(mine);
         L.polyline(lls, { renderer: canvas, interactive: false, color: ROAD[d.type || ''] || '#999', weight: px(w) }).addTo(mine);
       } else if (isWaterLine(d)) {

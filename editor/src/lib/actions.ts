@@ -10,6 +10,15 @@ import { adoptMill, millBuildings, moveMillBuilding, removeFieldEdit, removeMill
 import { isRemoved, toggleRemoved } from './sparfil';
 
 export const isNet = (d: Drawing) => d.kind === 'väg' || d.kind === 'vatten';
+/** Dikena längs en ritad väg som bygget gräver dem (drawings.ditch_profile): mitt, halva plana botten och halva
+ *  bredden med slänterna, i meter från mittlinjen. Höjdkartan har 2 m mellan punkterna, så botten blir minst 2 m
+ *  bred och diket börjar en halv ruta utanför vägkanten. */
+export function ditchProfile(d: Drawing): { mid: number; floor: number; outer: number } | null {
+  if (d.kind !== 'väg' || !d.dike) return null;
+  const DEM_STEP = 2, half = (d.width || 4) / 2, verge = d.vagren?.bredd || 0, dw = d.dike.bredd || 1.5;
+  const floor = Math.max(dw / 2, DEM_STEP / 2), outer = floor + DEM_STEP;
+  return { mid: Math.max(half + verge + dw / 2, half + DEM_STEP / 2 + outer), floor, outer };
+}
 export const isWaterLine = (d: Drawing) => d.kind === 'vatten' && !!editor.data?.waterLines[d.type || ''];
 export const isArea = (d: Drawing) => d.kind === 'yta' || d.kind === 'plantering' || (d.kind === 'vatten' && !isWaterLine(d));
 export const replacedIds = () => new Set(editor.drawings.flatMap(d => [d.ersatter, ...(d.ersatter_fler || [])].filter(Boolean) as string[]));

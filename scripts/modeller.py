@@ -821,14 +821,43 @@ def map_game_files(project_dir):
     files = [b.get("file") for b in load("start.json", {}).get("mottagning_byggnader") or [] if isinstance(b, dict)]
     files += [b.get("file") for b in load("byggnader.json", []) if isinstance(b, dict) and not b.get("mod")]
     files += [b.get("filename") for b in load("placeringar.json", []) if isinstance(b, dict)]
-    files += [b.get("file") for b in load("fordon_andringar.json", {}).get("nya") or [] if isinstance(b, dict)]
+    vehicles = [b.get("file") for b in load("fordon_andringar.json", {}).get("nya") or [] if isinstance(b, dict)]
     try:                                         # maskinerna i sparfilen (fordon.read läser samma fil)
         root = ET.parse(Path(project_dir) / "fordon.xml").getroot()
-        files += [v.get("filename") for v in root.findall("vehicle")]
+        vehicles += [v.get("filename") for v in root.findall("vehicle")]
     except (OSError, ET.ParseError):
         pass
-    refs = {("$" + f) if f.startswith("data/") else f for f in files if isinstance(f, str)}
+    norm = lambda fs: {("$" + f) if f.startswith("data/") else f for f in fs if isinstance(f, str)}   # noqa: E731
+    refs = norm(files) | norm(vehicles)
+    for v in sorted(norm(vehicles)):             # hjulen ligger i spelets delade filer, även för moddarnas maskiner
+        refs |= set(vehicle_wheel_files(v))
     return sorted(r for r in refs if r.startswith("$data/"))
+
+
+DATA_REF = re.compile(r'"(\$data/[^"]+)"|>\s*(\$data/[^<\s]+)\s*<')
+
+
+def vehicle_wheel_files(ref):
+    """Spelets filer som maskinens hjul behöver: hjulfilerna i första <wheelConfiguration> (däcken under
+    $data/shared/wheels), och för de hjulfiler som redan finns i data/spel deras egna filer (däckens och
+    fälgarnas i3d). Tom lista om maskinens xml inte går att läsa än (den hämtas först, hjulen i nästa omgång)."""
+    src = Source(ref)
+    try:
+        text = src.read(ref).decode("utf-8", "replace")
+    except ModelError:
+        return []
+    start = text.find("<wheelConfiguration")
+    block = text[start:text.find("</wheelConfiguration>", start)] if start >= 0 else ""
+    wheels = sorted({a or b for a, b in DATA_REF.findall(block)})
+    out = set(wheels)
+    for w in wheels:
+        if not _present(w):
+            continue
+        try:
+            out |= {a or b for a, b in DATA_REF.findall(src.read(w).decode("utf-8", "replace"))}
+        except ModelError:
+            pass
+    return sorted(out)
 
 
 def _present(n):

@@ -60,6 +60,30 @@ def test_annan_yta_och_utan_terrang():
     assert "höjd" not in drawn.GROUND_TYPES               # ytan höjd ändrar inte marken
 
 
+def test_dike_langs_vag_ar_sammanhangande():
+    """Ett dike på 1,5 m längs en diagonal väg blir en ränna med hela djupet, inte gropar (höjdkartan har 2 m
+    rutor), och vägbanan ligger kvar plan ut till kanten."""
+    for verge in (0, 1, 3):
+        w = world()
+        n = SIZE // 2 + 1
+        game = np.full((n, n), 30.0, np.float32)
+        d = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[-60, -50], [60, 40]],
+             "dike": {"bredd": 1.5, "djup": 0.5}, "vagren": {"bredd": verge, "typ": "gräs"}}
+        ds = drawn.parse([d], w)
+        drawn.roadbed(game, w, ds)
+        mid, floor, outer = drawn.ditch_profile(ds[0])
+        assert mid - outer >= 2 + 1 - 1e-9 and mid - 0.75 >= 2 + verge      # utanför vägen och vägrenen
+        at = lambda x, y: float(water._sample(game, w, w.e0 + x, w.n0 + y))   # noqa: E731
+        dirn = np.array([120.0, 90.0]) / 150                                  # vägens riktning
+        nrm = np.array([-dirn[1], dirn[0]])
+        for s in np.arange(-40, 40, 0.7):                                      # tvärsnitt längs vägen
+            c = np.array([0.0, -5.0]) + s * dirn                               # vägens mitt ligger i (0, -5)
+            for side in (1, -1):
+                bottom = min(at(*(c + side * k * nrm)) for k in np.arange(mid - floor, mid + floor + 0.01, 0.25))
+                assert bottom < 29.55, f"diket för grunt vid {s:.1f} m ({30 - bottom:.2f} m)"
+                assert min(at(*(c + side * k * nrm)) for k in np.arange(0, 2.01, 0.25)) > 29.98, "vägbanan sänkt"
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
