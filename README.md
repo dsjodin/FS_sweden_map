@@ -289,6 +289,12 @@ node tests/e2e/editor_e2e.js http://127.0.0.1:8790 # webbläsartest (Playwright)
 och Python-testerna (`pytest tests/`), körs i GitHub Actions vid varje push (`.github/workflows/test.yml`). Där
 kontrolleras också att den incheckade sidan i `tools/editor_dist/` är byggd från den senaste källkoden.
 
+Sparfilernas format (`ritningar.json`, `start.json`, `broar.json` med flera) står på ett ställe, i
+`scripts/sparfiler.py`. Servern vägrar en sparning som inte stämmer med det, och editorns typer
+(`editor/src/lib/sparfiler.ts`) skrivs därifrån. Ändras ett format: ändra modellen i `sparfiler.py`, kör
+`python scripts/sparfiler.py --ts` och sedan `npm run check`, som visar var editorn behöver ändras.
+`python scripts/sparfiler.py --kontrollera` kontrollerar filerna som redan finns för kartorna.
+
 ### Bygga i spelet i stället för i GIANTS Editor
 
 Placera byggnader och objekt i spelets byggläge, kopiera sparfilen till
