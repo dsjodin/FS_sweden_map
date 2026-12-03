@@ -1,102 +1,151 @@
 # Arbetsgång från verklig plats till FS25-karta
 
-Den här guiden är skriven för den som aldrig byggt en FS25-karta. Varje fas
-avslutas med något konkret som går att titta på innan nästa fas börjar.
+Den här guiden går igenom hur en karta byggs från början, för den som aldrig byggt en FS25-karta.
+Skripten körs på servern (ClaudeVM), byggeditorn öppnas i webbläsaren på Windows-datorn, och kartan
+provas i spelet. Varje fas avslutas med något som går att titta på innan nästa fas börjar.
+
+Från början var planen att generera en grundkarta med MapToPlay och bygga ut den i GIANTS Editor. I dag
+gör `build_map.py` hela modden och byggeditorn det mesta av utbyggnaden. GIANTS Editor behövs bara för
+sådant som byggeditorn inte klarar (se sist).
 
 ## Program som behövs
 
-| Program | Till vad | Kostnad |
+| Program | Till vad | Var |
 |---|---|---|
-| Farming Simulator 25 | Testa kartan | Har du redan |
-| GIANTS Editor 10 | Huvudverktyget för att bygga kartan | Gratis via GIANTS Developer Network (gdn.giants-software.com), kräver konto |
-| MapToPlay (valfritt) | Webbtjänst som genererar en FS25-grundkarta från geodata. Efterträdare till Maps4FS, som har lagts ner | Gratisnivå finns, betalnivåer från 20 €/mån |
-| QGIS | Titta på och klippa geodata | Gratis |
-| GIMP eller Paint.NET | Redigera masker och texturer | Gratis |
-| Python 3.11 eller senare | Skripten i det här repot | Gratis |
-| Blender med GIANTS I3D-exporter | Egna 3D-modeller, till exempel en röd ladugård. Behövs först i fas 5 | Gratis |
+| Python 3.11 eller senare, eller Docker | Skripten och byggeditorn | Servern |
+| Farming Simulator 25 | Prova kartan, och exportera spelets filer till byggeditorn | Windows |
+| En webbläsare | Byggeditorn | Windows |
+| QGIS (valfritt) | Titta på geodata och jämföra med ortofoto | Windows |
+| GIANTS Editor 10 (valfritt) | Det som byggeditorn inte gör | Windows |
 
-GIANTS Editor finns för Windows och macOS. Skripten i repot fungerar överallt.
+Installationen beskrivs i [installation.md](installation.md).
 
 ## Fas 1: Välj område och storlek
 
-- Skapa kartan med `scripts/new_map.py` och bygg områdesväljaren med
-  `scripts/pipeline.py --map <namn> --only osm analys valjare`.
-- Öppna `maps/<namn>/omradesval.html`, flytta rutan och jämför storlekarna.
-- Bestäm mittpunkt och storlek, och för in dem i `maps/<namn>/area.json`.
-- FS25 stöder kartstorlekarna 2048, 4096, 8192 och 16384 m. En meter i
-  verkligheten blir en meter i spelet.
+```bash
+python scripts/new_map.py vreta --title "Vreta kloster" --place "Vreta kloster, Linköping"   # eller --center LAT,LON
+python scripts/pipeline.py --map vreta --only osm analys valjare
+```
+
+Öppna `maps/vreta/omradesval.html`, flytta rutan och jämför storlekarna. FS25 stöder kartstorlekarna
+2048, 4096, 8192 och 16384 m, och en meter i verkligheten blir en meter i spelet. För in mittpunkt och
+storlek i `maps/vreta/area.json`, och bygg om väljaren om du ändrade något.
 
 **Klart när:** `maps/<namn>/area.json` har rätt mittpunkt och storlek.
 
 ## Fas 2: Hämta data
 
-Se [datakallor.md](datakallor.md). Kortfattat:
+```bash
+export LM_USER=ditt-användarnamn
+read -rsp "Lösenord: " LM_PASSWORD && echo && export LM_PASSWORD
+python scripts/pipeline.py --map vreta --from falt
+```
 
-1. **Höjdmodell** från Lantmäteriet (Markhöjdmodell, 1 m grid). Den blir
-   kartans terräng.
-2. **Ortofoto** från Lantmäteriet. Används som förlaga när fält, vägar och gårdar
-   ritas, och som jämförelse.
-3. **Topografi/fastighetskarta** från Lantmäteriet i vektorformat. Ger
-   markslag, byggnader, vägar, diken och stenmurar.
-4. **Jordbruksblock** från Jordbruksverket. Ger de verkliga åkrarnas gränser,
-   vilket är bättre än OSM.
-5. **OpenStreetMap** som komplement (redan hämtat).
+Kedjan hämtar Jordbruksverkets skiften, Lantmäteriets höjdmodell och Marktäcke, och trädkronorna ur
+Laserdata Skog. Sist bygger den kartan och kontrollkartan (fas 3). Lantmäteriets steg kräver ett Geotorget-konto med behörighet till produkterna, se
+[datakallor.md](datakallor.md) och [geotorget_ansokningar.md](geotorget_ansokningar.md). Ortofotot hämtas
+bara med `--ortofoto`. Det används som bakgrund i byggeditorn och i kontrollkartan, aldrig i modden.
 
-**Klart när:** all rådata ligger i `data/<namn>/raw/` och `data/<namn>/lm/`, klippt till
-området med lite marginal.
+Två saker är valfria men gör kartan mer lik verkligheten:
 
-## Fas 3: Gör om datan till FS25-format
+- **Topografi 10** (Lantmäteriets nedladdning per län, uppackad i `data/topografi10/`) ger vägar, vattendrag och byggnader från Lantmäteriet i stället
+  för OSM. Byggeditorns konturer att sätta byggnader på kommer därifrån.
+- **Fastighetsgränser** som GeoJSON i `data/<namn>/fastigheter.geojson` (polygoner med beteckningen i
+  `TITEL` och typen i `BESKRIVNING`). FS25 tillåter bara ett fält per markområde, så varje fält blir ett
+  köpbart markområde, och resten av fastigheten (skog, gårdsplan) går till dess närmaste fält. Fastigheter
+  utan fält blir egna markområden, fält som ligger på två fastigheter delas längs gränsen, och fälten på
+  fastigheten närmast startpunkten ägs från start. Samfälligheter, vägar och tomter under 0,5 ha går till
+  grannarna. Beteckningarna kommer inte med i modden (se `scripts/fastigheter.py`). Utan filen används
+  Jordbruksverkets block.
 
-Skript som ska skrivas i den här fasen:
+**Klart när:** rådatan ligger i `data/<namn>/raw/` och `data/<namn>/lm/`.
 
-- `make_heightmap.py`: höjdmodell till 16-bitars PNG i kartans upplösning.
-  Höjdskalan väljs så att terrängen inte blir trappstegad.
-- `make_masks.py`: åker, skog, vägar, vatten och gårdsplan som svartvita
-  masker. Maskerna används för terrängtexturer och för att placera skog.
-- `make_fields.py`: fältgränser från jordbruksblocken, förenklade så att de
-  går att köra på i spelet.
+## Fas 3: Bygg kartan
 
-Höjdkartan är klar (`make_heightmap.py`). Maskerna och fälten görs med egna
-skript från Jordbruksverkets skiften, Lantmäteriets data och OSM.
+Kedjan i fas 2 gör det här sist. Efter en ändring i datan byggs kartan om med:
 
-**Klart när:** höjdkarta och masker ser rätt ut jämfört med ortofotot.
+```bash
+python scripts/build_map.py --map vreta
+python scripts/kontrollkarta.py --map vreta     # build/vreta/kontrollkarta/index.html
+```
 
-## Fas 4: Grundkarta i GIANTS Editor
+`build_map.py` bygger en färdig modd, `build/<namn>/<mod_name>.zip`, ovanpå
+`third_party/fs25_empty_map`: terräng, marktexturer, fält och farmlands med grödor, vägar, vatten med
+broar och trummor, träd, startgård, spannmålsmottagning och översiktskarta (PDA). Formatet beskrivs i
+[fs25_kartformat.md](fs25_kartformat.md).
 
-- Skaffa en FS25-kartmall: generera en med MapToPlay, eller utgå från en tom
-  mall. Byt sedan ut mallens `data/dem.png` mot vår och lägg in våra masker.
-- Öppna `map.i3d` i GIANTS Editor och kontrollera terrängen.
-- Starta kartan i spelet tidigt, redan innan den är snygg. Då märks fel i
-  grundinställningarna innan mycket arbete lagts på dem.
+Träden står där laserdatan visar kronor, så kalhyggen blir kala och åkerholmar, trädrader och gårdsträd
+utanför skogen kommer med. FS25 saknar gran. Lägg prefab-paketet `FS25_sprucepack_prefab.zip` i
+`data/mods`, så kopierar bygget in granarna i kartan (`scripts/prefab_trees.py`). De blir huvudträdet i barr-
+och blandskogen och kan väljas i byggeditorns Träd-läge. Spelaren behöver ingen extra modd, och granarna kan
+fällas och säljs som gran. Utan paketet blir det tall i stället. `python scripts/i3d_info.py <zip>` visar hur
+ett paket är uppbyggt.
 
-**Klart när:** du kan köra en traktor på den tomma terrängen i spelet.
+Kontrollkartan visar ortofotot, laserns trädkronor, de utplacerade träden och Marktäckes skogar. Den
+innehåller ortofoto och ska bara visas på egna datorer.
 
-## Fas 5: Bygg ut kartan
+**Klart när:** zip-filen finns och kontrollkartan ser rimlig ut mot ortofotot.
 
-Ungefär i den här ordningen:
+## Fas 4: Prova kartan i spelet tidigt
 
-1. **Terrängtexturer:** åker, gräs, grus, skogsmark.
-2. **Fält:** fältdefinitioner och farmlands (köpbara markområden).
-3. **Vägar:** asfaltsvägar och grusvägar som splines, med diken.
-4. **Gårdar:** byggnader på de verkliga gårdsplanerna. Börja med spelets egna
-   objekt och byt till svenska modeller efter hand.
-5. **Skog och vegetation:** gran och tall i skogsdungarna, lövträd längs
-   bäckar och åkerholmar.
-6. **Vatten:** bäckarna och dammarna.
-7. **Svenska detaljer:** röda ladugårdar med vita knutar, gärdsgårdar och
-   stenmurar, rundbalar i vit plast, brevlådor, Tysslinge kyrka.
+Starta byggeditorn (se [byggeditor.md](byggeditor.md)) och ladda ner kartan med knappen bredvid
+**Bygg kartan**. Den visar en PowerShell-rad som hämtar zip-filen direkt till spelets mods-mapp, och vilka
+moddar kartan beror på. Starta ett nytt spel som Ny lantbrukare och kör en traktor på kartan.
 
-## Fas 6: Gör kartan spelbar
+Prova tidigt, redan innan kartan är snygg. Då märks fel i grundinställningarna innan mycket arbete lagts
+på dem. Kontrollera spelets logg (`log.txt` i `Documents\My Games\FarmingSimulator2025`) efter fel och
+varningar.
 
-- Startgård med maskinhall och spannmålssilo.
-- Spannmålsmottagning och försäljningsställen. Kan vara fiktiva eller
-  inspirerade av verkliga platser i närheten.
-- PDA-kartan (översiktskartan) från kartdatan. Aldrig från ortofoto, eftersom
-  ortofoton inte får spridas.
-- Trafik och fotgängare längs vägarna (AI-splines).
+**Klart när:** kartan laddar utan fel, och det går att köra på den.
 
-## Fas 7: Test och paketering
+## Fas 5: Bygg ut i byggeditorn
 
-- `modDesc.xml` med namn, version och beskrivning.
-- Zippa som `FS25_Tysslinge.zip` och lägg i mods-mappen.
-- Kontrollera loggen (`log.txt`) efter fel och varningar.
+Det mesta av utbyggnaden görs i [byggeditorn](byggeditor.md): moddbyggnader på de verkliga byggnaderna,
+mark, vägar och vatten, träd, startgård, spannmålsmottagning, fält och startgårdens maskiner. Varje ändring
+syns direkt i förhandsvisningen och 3D-vyn, och **Bygg kartan** gör en ny modd att prova.
+
+Arbetet går i varv: rita i editorn, bygg, prova i spelet, rätta.
+
+## Fas 6 (valfritt): Placera i spelets byggläge
+
+Byggnader och objekt kan också placeras i spelets byggläge och föras in i kartan:
+
+```bash
+scp -r "$env:USERPROFILE\Documents\My Games\FarmingSimulator2025\savegame1" root@ClaudeVM:~/FS_sweden_map/data/tysslinge/   # från Windows
+python scripts/import_savegame.py --map tysslinge data/tysslinge/savegame1
+python scripts/build_map.py --map tysslinge
+```
+
+Placeringarna sparas i `maps/<namn>/placeringar.json` och följer med i varje ombyggnad. Objekt från andra
+moddar blir beroenden i kartans `modDesc.xml`. I byggeditorn syns de som grå rutor och kan tas bort vid
+nästa bygge.
+
+Startgårdens maskiner väljs på samma sätt: köp dem i ett testspel, ställ dem på gården, spara och kör
+`import_savegame.py --fordon` med samma sparfil. Gårdens ägda maskiner (inte leasade) sparas i
+`maps/<namn>/fordon.xml`, ersätter den förra listan och blir kartans `vehicles.xml`, som spelet läser vid
+nytt spel som Ny lantbrukare. Därefter kan de flyttas och kompletteras i byggeditorns Maskiner-läge.
+
+## Det som fortfarande kräver GIANTS Editor
+
+Bygget och byggeditorn täcker inte allt. Det här görs i dag inte av repots verktyg:
+
+- AI-trafik och fotgängare längs vägarna (splines).
+- Egna 3D-modeller, till exempel en röd ladugård med vita knutar eller Tysslinge kyrka. De görs i Blender
+  med GIANTS I3D-exportern och används sedan som moddbyggnader.
+
+Ändringar gjorda direkt i GIANTS Editor skrivs över vid nästa `build_map.py`, eftersom bygget gör hela
+modden från början. Det som ska ligga kvar behöver därför göras som en egen modd eller föras in i bygget.
+
+## Alternativet MapToPlay
+
+Kedjan kan fortfarande ta fram underlag till MapToPlay (maptoplay.com), om man vill generera en grundkarta
+där i stället:
+
+- `data/<namn>/lm/hojd/dtm_total.tif`: höjdmodell för hela området (dubbla kartstorleken), att ladda upp som DTM.
+- `build/<namn>/<namn>_faltskiften.osm`: OSM-data där åkrarna är utbytta mot Jordbruksverkets skiften, att
+  ladda upp som vektordata.
+- `build/<namn>/data/dem.png`: höjdkarta i FS25-format för GIANTS Editor, med värdena i
+  `build/<namn>/heightmap.json`.
+
+Exempel på inställningar i MapToPlay: spelbar yta = kartstorleken, total yta = dubbla kartstorleken,
+rotation 0, output size = kartstorleken.
