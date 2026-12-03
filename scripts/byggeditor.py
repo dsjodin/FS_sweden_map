@@ -983,6 +983,13 @@ def main():
                 maps.prep_jobs(name).add([("Topografi 10 ur zip-filen", [sys.executable, "-u", script,
                                                                          "--packa-upp-topografi"])])
                 return self.send_json(maps.map_status(project))
+            if rest == "/api/forbered/fastigheter":      # fastighetsgränserna ur kommunernas webbkartor
+                if why := maps.blocked(name):
+                    return self.error(409, why)
+                script = str(Path(uppladdning.__file__).resolve().parent / "fetch_fastigheter.py")
+                maps.prep_jobs(name).add([("Fastighetsgränser (kommunernas kartor)",
+                                           [sys.executable, "-u", script, "--map", name])])
+                return self.send_json(maps.map_status(project))
             if rest == "/api/forbered/hamta":            # guidens steg: datan, kartan och kontrollkartan
                 req = req or {}
                 if why := maps.blocked(name):

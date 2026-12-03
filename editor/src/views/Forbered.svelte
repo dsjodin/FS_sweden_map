@@ -26,7 +26,8 @@
   let picked = false;
   let pending = $state<{ lat: number; lon: number; size: number } | null>(null);
   let message = $state<{ text: string; kind: 'ok' | 'fel' } | null>(null);
-  let unpacking = $state(false);                       // guiden packar upp Topografi 10 (steg 2)
+  // Ett jobb som startades i steg 2: Topografi 10 packas upp, eller fastigheterna hämtas från kommunernas kartor
+  let task = $state<'topo' | 'fastigheter' | null>(null);
   const topoZips = $derived(st?.topografi_zip ?? []);
   const topoPending = $derived(topoZips.filter(z => !z.uppackad));
   const size = (b: number) => b >= 1e9 ? `${(b / 1e9).toLocaleString('sv-SE', { maximumFractionDigits: 1 })} GB`
@@ -94,7 +95,11 @@
     await guide.refresh();
   }
   async function unpackTopo() {
-    try { await guide.unpackTopo(); unpacking = true; }
+    try { await guide.unpackTopo(); task = 'topo'; }
+    catch (e) { note((e as Error).message, 'fel'); }
+  }
+  async function fetchParcels() {
+    try { await guide.fetchParcels(); task = 'fastigheter'; }
     catch (e) { note((e as Error).message, 'fel'); }
   }
   async function fetchData() {
@@ -104,10 +109,13 @@
 
   guide.onDone = () => {
     frameKey++;                                          // områdesväljaren kan vara omgjord
-    if (unpacking) {
-      unpacking = false;
-      if (guide.jobs?.fel) note(`Topografi 10 gick inte att packa upp: ${guide.jobs.steg.find(s => s.orsak)?.orsak ?? 'se loggen'}`, 'fel');
-      else note('Topografi 10 är uppackad.');
+    if (task) {
+      const why = guide.jobs?.steg.find(s => s.orsak)?.orsak ?? 'se loggen';
+      if (task === 'topo') note(guide.jobs?.fel ? `Topografi 10 gick inte att packa upp: ${why}` : 'Topografi 10 är uppackad.',
+                                guide.jobs?.fel ? 'fel' : 'ok');
+      else note(guide.jobs?.fel ? `Fastighetsgränserna gick inte att hämta: ${why}` : 'Fastighetsgränserna är hämtade.',
+                guide.jobs?.fel ? 'fel' : 'ok');
+      task = null;
       return;
     }
     if (guide.jobs?.fel) note('Ett steg misslyckades. Se loggen.', 'fel');
@@ -241,7 +249,7 @@
             <div class="row">
               {#if topoPending.length}
                 <button class="btn primary" disabled={working} onclick={unpackTopo}>
-                  {#if unpacking && working}<LoaderCircle size={15} class="spin" />Packar upp …{:else}Packa upp{/if}</button>
+                  {#if task === 'topo' && working}<LoaderCircle size={15} class="spin" />Packar upp …{:else}Packa upp{/if}</button>
               {/if}
               <button class="btn" disabled={files.busy} onclick={() => topoInput?.click()}>
                 {#if files.busy}<LoaderCircle size={15} class="spin" />{:else}<Upload size={15} />{/if}Ladda upp Topografi 10 …</button>
@@ -252,10 +260,15 @@
 
           <section class="card">
             <h2>Fastighetsgränser <span class="muted">(valfritt)</span></h2>
-            <p class="small muted">GeoJSON med fastigheterna som polygoner. Då blir varje fält ett eget köpbart markområde med resten av
-              fastigheten. Utan filen används Jordbruksverkets block.</p>
-            {#if st.kallor.fastigheter}<p class="ok"><CircleCheck size={15} /><span>Uppladdad {when(st.kallor.fastigheter)}.</span></p>{/if}
-            <button class="btn" disabled={files.busy} onclick={() => parcelInput?.click()}><Upload size={15} />Ladda upp GeoJSON …</button>
+            <p class="small muted">Fastigheterna som polygoner. Då blir varje fält ett eget köpbart markområde med resten av
+              fastigheten. Utan dem används Jordbruksverkets block. De hämtas ur kommunernas webbkartor (Örebro och Lekeberg, hela
+              kommunens lager som klipps till kartan), eller laddas upp som GeoJSON.</p>
+            {#if st.kallor.fastigheter}<p class="ok"><CircleCheck size={15} /><span>Finns, från {when(st.kallor.fastigheter)}.</span></p>{/if}
+            <div class="row">
+              <button class="btn primary" disabled={working} onclick={fetchParcels}>
+                {#if task === 'fastigheter' && working}<LoaderCircle size={15} class="spin" />Hämtar …{:else}Hämta från kommunernas kartor{/if}</button>
+              <button class="btn" disabled={files.busy} onclick={() => parcelInput?.click()}><Upload size={15} />Ladda upp GeoJSON …</button>
+            </div>
             <input bind:this={parcelInput} type="file" accept=".geojson,.json" hidden onchange={() => upload(parcelInput?.files, parcelInput)} />
           </section>
 

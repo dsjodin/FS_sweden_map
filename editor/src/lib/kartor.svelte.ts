@@ -96,6 +96,8 @@ class Guide {
   fetchData(ortofoto: boolean) { return this.run('api/forbered/hamta', { ortofoto }); }
   /** Packa upp Topografi 10-filerna som ligger som zip i data/topografi10/ på servern. */
   unpackTopo() { return this.run('api/forbered/topografi', {}); }
+  /** Hämta fastighetsgränserna ur kommunernas webbkartor (fetch_fastigheter.py). */
+  fetchParcels() { return this.run('api/forbered/fastigheter', {}); }
   async setLm(anvandare: string, losenord: string) {
     await json<LmStatus>(await post('api/lm', { anvandare, losenord }));
     await this.refresh();

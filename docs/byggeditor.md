@@ -39,7 +39,9 @@ Guiden har tre steg (`scripts/kartor.py`):
 
 1. **Område**: områdesväljaren i en ram. **Använd området** och sedan **Spara området** skriver mittpunkten
    och storleken till `area.json` och gör om statistiken och väljaren, och OSM om rutan når utanför utdraget.
-2. **Data**: Lantmäteriets konto, Topografi 10 för länet, fastighetsgränserna och rutan för ortofoto. Kontot
+2. **Data**: Lantmäteriets konto, Topografi 10 för länet (uppladdad, eller en zip-fil i `data/topografi10/`
+   som packas upp med **Packa upp**), fastighetsgränserna (uppladdade, eller hämtade ur kommunernas
+   webbkartor med `fetch_fastigheter.py`) och rutan för ortofoto. Kontot
    tas från `LM_USER` och `LM_PASSWORD` i serverns miljö. Finns de inte där skrivs kontot in i guiden, och då
    hålls det bara i serverns minne tills editorn startas om. Det skrivs aldrig till disk, och lösenordet
    skickas aldrig tillbaka till webbläsaren.

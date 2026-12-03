@@ -255,6 +255,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
      'Guiden: Topografi 10 packas upp från servern');
   ok(await p.locator('p', { hasText: 'topografi10_uttag.zip' }).filter({ hasText: 'är uppackad.' }).isVisible() && !(await p.locator('button:has-text("Packa upp")').count()),
      'Guiden: zip-filen visas som uppackad');
+  await p.click('button:has-text("Hämta från kommunernas kartor")');
+  ok(await p.locator('text=Fastighetsgränserna är hämtade').waitFor({ timeout: 8000 }).then(() => true, () => false),
+     'Guiden: fastighetsgränserna hämtas från kommunernas kartor');
+  ok(await p.locator('text=Finns, från').isVisible(), 'Guiden: fastighetsgränserna finns');
   await shot('guide_data');
   await p.click('button:has-text("Nästa: hämta och bygg")');
   await p.click('button:has-text("Hämta datan och bygg")');

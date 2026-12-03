@@ -88,6 +88,14 @@ def fake_step(argv, write):
     import time; time.sleep(0.25)
     if Path(argv[2]).name == "uppladdning.py":   # Topografi 10 ur data/topografi10/
         return up.unpack_topo_folder(write=write)
+    if Path(argv[2]).name == "fetch_fastigheter.py":   # utan nätet: en fastighet mitt i kartan
+        project = kartor.project(argv[argv.index("--map") + 1])
+        lon, lat = project.config["center"]["lon"], project.config["center"]["lat"]
+        f = project.root / "data" / project.name / "fastigheter.geojson"; f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"type": "FeatureCollection", "features": [{"type": "Feature",
+            "properties": {"TITEL": "TEST 1:1", "BESKRIVNING": "Fastighetsområde"}, "geometry": {"type": "Polygon",
+            "coordinates": [[[lon - .01, lat - .01], [lon + .01, lat - .01], [lon + .01, lat + .01], [lon - .01, lat - .01]]]}}]}))
+        write("Skrev data/.../fastigheter.geojson: 1 fastigheter (1 ytor).\n"); return 0
     i = argv.index("--map")
     step, project = SCRIPT_STEP[(Path(argv[2]).name, *argv[3:i])], kartor.project(argv[i + 1])
     if step == "karta" and project.name not in FAILED:  # första bygget faller som när startgården inte får plats
@@ -197,6 +205,10 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/forbered/hamta":
             todo, skipped = kartor.steps(project, kartor.DATA_STEPS, LM.ok(), bool(req.get("ortofoto")))
             prep(name).add(todo, skipped=skipped, order=kartor.order(kartor.DATA_STEPS)); return self.json(map_status(project))
+        if p == "/api/forbered/fastigheter":
+            prep(name).add([("Fastighetsgränser (kommunernas kartor)", [sys.executable, "-u",
+                             str(REPO / "scripts" / "fetch_fastigheter.py"), "--map", name])])
+            return self.json(map_status(project))
         if p == "/api/forbered/topografi":           # som byggeditor.py: uppladdning.py --packa-upp-topografi
             prep(name).add([("Topografi 10 ur zip-filen", [sys.executable, "-u", str(REPO / "scripts" / "uppladdning.py"),
                                                            "--packa-upp-topografi"])])
