@@ -205,6 +205,23 @@ def test_topografi10_packas_upp_per_lan(server, monkeypatch):
     assert up.steps(["topografi10"], server.project) == []
 
 
+def test_topografi10_med_en_zip_per_tema_och_lan(server, monkeypatch):
+    topo = server.root / "data" / "topografi10"
+    monkeypatch.setattr(up, "TOPO", topo)
+    data = zip_bytes({"mark_ln05.zip": zip_bytes({"mark_ln05.gpkg": b"m05"}),
+                      "mark_ln18.zip": zip_bytes({"mark/mark_ln18.gpkg": b"m18"}),
+                      "hydro_ln18.zip": zip_bytes({"hydro_ln18.gpkg": b"h18", "las_mig.txt": b"x"}),
+                      "text_ln18.zip": zip_bytes({"text_ln18.gpkg": b"t18"}),          # används inte: packas inte upp
+                      "uttag_ln18.json": b"{}"})
+    res = send(server, "topografi10.zip", data)
+    assert res["sort"] == "topografi10" and not res["ersatte"]
+    assert sorted(p.relative_to(topo).as_posix() for p in topo.rglob("*") if p.is_file()) == \
+        ["ln05/mark_ln05.gpkg", "ln18/hydro_ln18.gpkg", "ln18/mark_ln18.gpkg"]
+    assert (topo / "ln18" / "mark_ln18.gpkg").read_bytes() == b"m18"
+    assert not [p for p in up.STAGING.iterdir() if p.is_file()]          # inga uppackade inre zip-filer kvar
+    assert send(server, "mark_ln18.zip", zip_bytes({"mark_ln18.gpkg": b"ny"}))["ersatte"]   # en inre zip för sig
+
+
 def test_fastighetsgranser_till_kartan(server):
     fc = {"type": "FeatureCollection", "features": [
         {"type": "Feature", "properties": {"TITEL": "Tysslinge 1:2"},
@@ -236,7 +253,10 @@ def test_kon_stoppar_vid_fel_och_visar_stegen():
     def runner(argv, write):
         ran.append(argv[0])
         write(f"kör {argv[0]}\n")
-        return 1 if argv[0] == "b" else 0
+        if argv[0] == "b":
+            write("Hittade ingen ledig plats.\n\n")      # sista icke-tomma raden blir orsaken
+            return 1
+        return 0
     done = threading.Event()
     jobs = up.Jobs(lambda sorts: done.set(), runner, stop_on_error=True)
     jobs.add([("A", ["a"]), ("B", ["b"]), ("C", ["c"])], skipped=[("X", "konto saknas")])
@@ -249,6 +269,7 @@ def test_kon_stoppar_vid_fel_och_visar_stegen():
     assert ran == ["a", "b"] and st["fel"] and not st["arbetar"]
     assert [(s["titel"], s["status"]) for s in st["steg"]] == [("X", "hoppad"), ("A", "klar"), ("B", "fel"), ("C", "avbruten")]
     assert st["steg"][0]["orsak"] == "konto saknas"
+    assert st["steg"][2]["orsak"] == "Hittade ingen ledig plats." and "orsak" not in st["steg"][1]
 
 
 def test_kon_far_miljon(monkeypatch):
@@ -274,3 +295,35 @@ def test_kon_visar_stegen_i_ordning():
     jobs = up.Jobs(runner=lambda argv, write: 0)
     jobs.add([("A", ["a"]), ("C", ["c"])], skipped=[("B", "saknas")], order=["A", "B", "C"])
     assert [s["titel"] for s in jobs.status()["steg"]] == ["A", "B", "C"]
+
+
+def test_topografi10_packas_upp_fran_sin_mapp(tmp_path):
+    topo = tmp_path / "topografi10"
+    log = []
+    assert up.unpack_topo_folder(topo, log.append) == 1 and "ingen zip-fil" in log[-1]
+    topo.mkdir()
+    big = topo / "Topografi10_uttag.zip"
+    big.write_bytes(zip_bytes({"mark_ln19.zip": zip_bytes({"mark_ln19.gpkg": b"m19"}),
+                               "naturvard_ln19.zip": zip_bytes({"naturvard_ln19.gpkg": b"n"}), "uttag_ln19.json": b"{}"}))
+    assert up.topo_zips(topo) == [{"fil": big.name, "storlek": big.stat().st_size, "uppackad": False}]
+    assert up.unpack_topo_folder(topo, log.append) == 0
+    assert (topo / "ln19" / "mark_ln19.gpkg").read_bytes() == b"m19" and not (topo / "ln19" / "naturvard_ln19.gpkg").exists()
+    assert big.exists() and up.topo_zips(topo)[0]["uppackad"] and "län 19" in log[-1]
+    import kartor
+    assert kartor.topo_counties(topo) == ["19"]
+    (topo / "trasig.zip").write_bytes(b"inte en zip")
+    assert up.unpack_topo_folder(topo, log.append) == 1 and "ingen hel zip-fil" in log[-1]
+    assert [z["uppackad"] for z in up.topo_zips(topo)] == [True, False]
+
+
+def test_topografi10_hittas_var_den_ligger(tmp_path):
+    import kartor
+    import landcover
+    for rel in ("ln18/mark_ln18.gpkg", "ln18/Hydro_LN18.gpkg", "ln05/mark/mark_ln05.gpkg", "gamla/mark_ln18.gpkg",
+                "ln18/marktacke_ln18.gpkg"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_bytes(b"x")
+    assert [f.relative_to(tmp_path).as_posix() for f in landcover.topo_files("mark", tmp_path)] == \
+        ["ln05/mark/mark_ln05.gpkg", "ln18/mark_ln18.gpkg"]          # samma fil två gånger läses en gång
+    assert [f.name for f in landcover.topo_files("hydro", tmp_path)] == ["Hydro_LN18.gpkg"]
+    assert kartor.topo_counties(tmp_path) == ["05", "18"]

@@ -171,11 +171,34 @@ def find_site(name, candidates, size, blocked, inner, prefer):
     return Site(name, best[1], best[2], size)
 
 
-def farm_site(start_pt, farmyards, blocked, inner):
-    """Startgården: gårdsplanen närmast startpunkten, annars närmaste lediga yta runt den."""
-    cands = [(g.centroid.x, g.centroid.y) for g in farmyards if g.centroid.distance(start_pt) < 1500]
-    cands += [(start_pt.x + dx, start_pt.y + dy) for dx in range(-800, 801, 20) for dy in range(-800, 801, 20)]
-    return find_site("gård", cands, FARM_SIZE, blocked, inner, lambda e, n: Point(e, n).distance(start_pt))
+def farm_site(start_pt, farmyards, blocked, inner, forests=None):
+    """Startgården: gårdsplanen närmast startpunkten, annars närmaste lediga yta runt den. Platsen får aldrig
+    ligga på fält, vägar eller vatten (blocked). Sökningen går i omgångar, och site.round säger vilken som
+    gav platsen:
+      1. gårdsplaner inom 1 500 m och ett rutnät ±800 m runt startpunkten, utanför skogen (forests);
+      2. samma, men i skog: build_map.place_trees sätter inga träd i gårdens ruta;
+      3. hela kartan innanför inner, närmast startpunkten först.
+    None om kartan inte har någon ledig ruta alls."""
+    dist = lambda e, n: Point(e, n).distance(start_pt)   # noqa: E731
+    near = [(g.centroid.x, g.centroid.y) for g in farmyards if g.centroid.distance(start_pt) < 1500]
+    near += [(start_pt.x + dx, start_pt.y + dy) for dx in range(-800, 801, 20) for dy in range(-800, 801, 20)]
+    shapely.prepare(blocked)
+    rounds = [(1, near, unary_union([blocked, forests]) if forests is not None else blocked), (2, near, blocked)]
+    for nr, cands, stop in rounds:
+        shapely.prepare(stop)
+        site = find_site("gård", cands, FARM_SIZE, stop, inner, dist)
+        if site is not None:
+            site.round = nr
+            return site
+    x0, y0, x1, y1 = inner.bounds
+    grid = [(e, n) for e in np.arange(x0 + FARM_SIZE / 2, x1, 40) for n in np.arange(y0 + FARM_SIZE / 2, y1, 40)]
+    for e, n in sorted(grid, key=lambda p: dist(*p)):           # närmast först: första lediga räcker
+        b = box(e - FARM_SIZE / 2, n - FARM_SIZE / 2, e + FARM_SIZE / 2, n + FARM_SIZE / 2)
+        if inner.contains(b) and not b.intersects(blocked):
+            site = Site("gård", float(e), float(n), FARM_SIZE)
+            site.round = 3
+            return site
+    return None
 
 
 def mill_site(roads, farm, blocked, inner, width=MILL_SIZE, length=MILL_SIZE):

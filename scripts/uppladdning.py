@@ -38,6 +38,10 @@ TEXTURES_ZIP = DATA / "FS25_speltexturer.zip"
 STAGING = DATA / "uppladdning"                       # pågående uppladdningar, flyttas när de är klara
 TOPO = DATA / "topografi10"                          # landcover.TOPO_DIR, gemensam för kartorna
 TOPO_FILE = re.compile(r"(^|/)([a-z0-9_]+_ln(\d+)\.gpkg)$", re.I)
+TOPO_ZIP = re.compile(r"(^|/)[a-z0-9_]+_ln\d+\.zip$", re.I)   # Geotorgets uttag: en zip per tema och län
+# Temana som bygget läser (landcover.topo_files). Ur en zip-fil packas bara de upp: ett uttag för flera län har
+# också text, naturvård, militärområden m.m., som tar plats utan att användas.
+TOPO_THEMES = ("byggnadsverk", "hydro", "kommunikation", "ledningar", "mark")
 SAVEGAME_DIR = "savegame_uppladdad"                  # i data/<karta>/, utanför git (.gitignore: data/*/savegame*/)
 SAVEGAME_FILES = ("placeables.xml", "vehicles.xml")
 MOD_NAME = re.compile(r"^[A-Za-z0-9_]+$")
@@ -91,7 +95,7 @@ def classify(path, name):
     top = {n.lower() for n in files if "/" not in n}
     if "moddesc.xml" in top:
         return "modd"
-    if any(TOPO_FILE.search(n) for n in files):
+    if any(TOPO_FILE.search(n) or TOPO_ZIP.search(n) for n in files):
         return "topografi10"
     if low in _prefab_names():
         return "modd"                                # prefab-paket utan modDesc.xml (prefab_trees.py)
@@ -190,8 +194,12 @@ def _check_parcels(path, name):
 
 def _unpack_topo(path, name, base):
     """Topografi 10: varje <tema>_ln<NN>.gpkg till data/topografi10/ln<NN>/, där landcover.py letar. En zip-fil
-    från Geotorget packas upp, en enskild gpkg-fil flyttas. Returnerar om något ersattes."""
+    från Geotorget packas upp, även när den har en zip per tema och län (mark_ln18.zip, ...) i sig. En enskild
+    gpkg-fil flyttas. Returnerar om något ersattes."""
     replaced = False
+
+    def used(fname):
+        return re.sub(r"_ln\d+\.(gpkg|zip)$", "", fname.rsplit("/", 1)[-1].lower()) in TOPO_THEMES
 
     def put(fname, write):
         nonlocal replaced
@@ -204,11 +212,70 @@ def _unpack_topo(path, name, base):
         with zipfile.ZipFile(path) as z:
             for info in z.infolist():
                 n = info.filename.replace("\\", "/")
+                if not used(n):
+                    continue
                 if TOPO_FILE.search(n):
                     put(n, lambda out, info=info: _extract(z, info, out))
+                elif TOPO_ZIP.search(n):
+                    inner = path.parent / f"{path.name}.inre"      # packas ut först: en zip i en zip går inte att söka i
+                    try:
+                        _extract(z, info, inner)
+                        replaced |= _unpack_topo(inner, n, base)
+                    except zipfile.BadZipFile:
+                        raise UploadError(f"{n} i {name} är ingen hel zip-fil.") from None
+                    finally:
+                        inner.unlink(missing_ok=True)
     else:
         put(name, lambda out: shutil.copyfile(path, out))
     return replaced
+
+
+def topo_zips(base=None):
+    """Zip-filerna med Topografi 10 som ligger direkt i data/topografi10/ (deras fasta plats på servern, dit en
+    stor fil kan kopieras utan webbläsaren): [{"fil", "storlek", "uppackad"}]. uppackad är falsk tills
+    unpack_topo_folder har packat upp den, och igen om filen byts ut eller TOPO_THEMES ändras."""
+    base = base or TOPO
+    out = []
+    for z in sorted(base.glob("*.zip")) if base.is_dir() else []:
+        mark = base / f".{z.name}.uppackad"
+        done = mark.is_file() and mark.stat().st_mtime >= z.stat().st_mtime and \
+            mark.read_text(encoding="utf-8").split() == list(TOPO_THEMES)
+        out.append({"fil": z.name, "storlek": z.stat().st_size, "uppackad": done})
+    return out
+
+
+def unpack_topo_folder(base=None, write=print):
+    """Packar upp zip-filerna i data/topografi10/ som inte är uppackade (topo_zips). Zip-filerna ligger kvar.
+    Returnerar antalet zip-filer som inte gick att packa upp."""
+    base = base or TOPO
+    failed = 0
+    todo = [z for z in topo_zips(base) if not z["uppackad"]]
+    if not todo:
+        write("Alla zip-filer i data/topografi10/ är redan uppackade.\n" if topo_zips(base) else
+              "Det finns ingen zip-fil i data/topografi10/. Lägg Topografi 10-filen där och försök igen.\n")
+        return 0 if topo_zips(base) else 1
+    for z in todo:
+        path = base / z["fil"]
+        write(f"Packar upp {z['fil']} ({z['storlek'] / 1e9:.1f} GB), temana {', '.join(TOPO_THEMES)} ...\n")
+        try:
+            with zipfile.ZipFile(path) as zf:
+                names = [n.replace("\\", "/") for n in zf.namelist()]
+            if not any(TOPO_FILE.search(n) or TOPO_ZIP.search(n) for n in names):
+                raise UploadError(f"{z['fil']} har ingen <tema>_ln<NN>.gpkg eller <tema>_ln<NN>.zip i sig. Är det "
+                                  "Topografi 10 Nedladdning, vektor (GeoPackage)?")
+            _unpack_topo(path, z["fil"], base)
+        except zipfile.BadZipFile:
+            write(f"{z['fil']} är ingen hel zip-fil. Kopierades den klart?\n")
+            failed += 1
+            continue
+        except UploadError as e:
+            write(f"{e}\n")
+            failed += 1
+            continue
+        (base / f".{z['fil']}.uppackad").write_text(" ".join(TOPO_THEMES), encoding="utf-8")
+        lan = sorted({d.name[2:] for d in base.glob("ln*") if d.is_dir()})
+        write(f"Klar. Topografi 10 finns nu för län {', '.join(lan)}.\n")
+    return failed
 
 
 def _extract(z, info, out):
@@ -291,6 +358,7 @@ class Jobs:
         self.failed = False
         self.sorts = set()
         self.steps = []             # [{"titel", "status": väntar|kör|klar|fel|hoppad|avbruten, "orsak"?}]
+        self.last = ""              # stegets senaste icke-tomma utskriftsrad: orsaken om steget faller
 
     def add(self, todo, sorts=(), skipped=(), order=()):
         """todo: [(titel, argv)]. skipped: [(titel, orsak)] som visas som hoppade. order: titlarna i den ordning
@@ -312,10 +380,12 @@ class Jobs:
             self.running = True
         threading.Thread(target=self._work, daemon=True).start()
 
-    def _mark(self, title, state):
+    def _mark(self, title, state, why=None):
         for st in self.steps:
             if st["titel"] == title and st["status"] in ("väntar", "kör"):
                 st["status"] = state
+                if why:
+                    st["orsak"] = why
                 return
 
     def _work(self):
@@ -327,6 +397,7 @@ class Jobs:
                 else:
                     step = self.queue.pop(0)
                     self.log += f"\n== {step[0]} ==\n"
+                    self.last = ""
                     self._mark(step[0], "kör")
             if step is None:
                 try:
@@ -346,7 +417,7 @@ class Jobs:
                 self._write(f"{type(e).__name__}: {e}\n")
                 code = -1
             with self.lock:
-                self._mark(step[0], "fel" if code else "klar")
+                self._mark(step[0], "fel" if code else "klar", self.last if code else None)
                 if code:
                     self.failed = True
                     self.log += f"Avslutades med fel (kod {code}).\n"
@@ -359,6 +430,9 @@ class Jobs:
     def _write(self, text):
         with self.lock:
             self.log += text
+            lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+            if lines:
+                self.last = lines[-1]
 
     def _run(self, argv, write):
         proc = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -428,3 +502,11 @@ def remove_mod(fil):
         raise UploadError(f"Ingen moddfil {fil} i data/mods.")
     p.unlink()
     return p.stem
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser(description="Packar upp Topografi 10 som ligger som zip-fil i data/topografi10/.")
+    ap.add_argument("--packa-upp-topografi", action="store_true", required=True)
+    ap.parse_args()
+    sys.exit(1 if unpack_topo_folder(write=lambda t: print(t, end="", flush=True)) else 0)

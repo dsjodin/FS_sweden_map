@@ -56,8 +56,13 @@ I guidens andra steg, **Data**, läggs det in som hämtningen behöver:
   (`.env` med Docker) används de. Annars skrivs kontot in i guiden, och hålls då bara i serverns minne tills
   byggeditorn startas om. Det skrivs aldrig till disk.
 - **Topografi 10** för länet (valfritt men rekommenderat). Ladda ner *Topografi 10 Nedladdning, vektor*
-  (GeoPackage) för länet från Geotorget och ladda upp zip-filen. Den packas upp i `data/topografi10/ln<NN>/`
-  och är gemensam för kartorna i länet. Den ger vägar, vattendrag och byggnader från Lantmäteriet i stället
+  (GeoPackage) för länet från Geotorget och ladda upp zip-filen. Ett uttag för flera län, med en zip per
+  tema och län (`mark_ln18.zip`, `hydro_ln18.zip`, ...), går att ladda upp som det är. Filerna packas upp i
+  `data/topografi10/ln<NN>/` och är gemensamma för kartorna i länet. Bara temana som bygget läser packas upp
+  (`byggnadsverk`, `hydro`, `kommunikation`, `ledningar`, `mark`). En stor fil kan i stället kopieras till
+  `data/topografi10/` på servern, där den får ligga kvar. Guiden visar den då med knappen **Packa upp**, och
+  samma sak gör `python scripts/uppladdning.py --packa-upp-topografi`. Bygget hittar gpkg-filerna var de än
+  ligger under `data/topografi10/`. Den ger vägar, vattendrag och byggnader från Lantmäteriet i stället
   för OSM, och byggeditorns konturer att sätta byggnader på kommer därifrån.
 - **Fastighetsgränser** (valfritt) som GeoJSON, sparas som `data/<namn>/fastigheter.geojson` (polygoner med
   beteckningen i `TITEL` och typen i `BESKRIVNING`). FS25 tillåter bara ett fält per markområde, så varje
@@ -66,6 +71,13 @@ I guidens andra steg, **Data**, läggs det in som hämtningen behöver:
   fälten på fastigheten närmast startpunkten ägs från start. Samfälligheter, vägar och tomter under 0,5 ha
   går till grannarna. Beteckningarna kommer inte med i modden (se `scripts/fastigheter.py`). Utan filen
   används Jordbruksverkets block.
+
+  Lantmäteriets fastighetsindelning kräver ett eget avtal. **Hämta från kommunernas kartor** i guiden (eller
+  `python scripts/fetch_fastigheter.py --map <namn>`) hämtar i stället lagret Fastigheter ur kommunernas
+  webbkartor som kör MyCarta (Örebro, och Lekeberg om dess karta är av samma slag). Hela kommunens lager
+  hämtas (Örebros är 26 MB), och det som når in i kartan sparas. Kommunkartorna står i `KOMMUNKARTOR` i
+  skriptet, och en annan kommun prövas med `--kalla https://karta.<kommun>.se/`. Datan är till för det egna
+  bygget.
 - **Ortofoto** (ruta). Det används som bakgrund i byggeditorn och i kontrollkartan, aldrig i modden.
 
 I tredje steget, **Hämta och bygg**, körs Jordbruksverkets skiften, Lantmäteriets höjdmodell, Marktäcke

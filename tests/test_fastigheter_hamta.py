@@ -1,0 +1,88 @@
+"""Fastighetsgränser ur kommunernas MyCarta-kartor (scripts/fetch_fastigheter.py), utan nätet."""
+import json
+import sys
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import area  # noqa: E402
+import fetch_fastigheter as ff  # noqa: E402
+
+PAGE = '<html><script src="js/ipos.js"></script><script src="https://cdn.example/jq.js"></script></html>'
+JS = "ipos.mycartaUrl = 'https://karta.test.se/mycartaserver/'; ipos.instanceId = 'externkarta2';"
+CAPS = ("<Layer><Name>50</Name><Title>Fastigheter</Title></Layer><Layer><Name>233</Name><Title>Adresser</Title></Layer>"
+        "<Layer queryable=\"1\"><Name>5000000</Name><Title>Fastigheter</Title></Layer>")
+
+
+def square(e, n, d=100):
+    return {"type": "Polygon", "coordinates": [[[e - d, n - d], [e + d, n - d], [e + d, n + d], [e - d, n + d], [e - d, n - d]]]}
+
+
+def feature(title, kind, e, n):
+    return {"type": "Feature", "properties": {"FNR_FDS": "1", "TITEL": title, "BESKRIVNING": kind}, "geometry": square(e, n)}
+
+
+@pytest.fixture
+def web(monkeypatch):
+    """Kommunkartan på karta.test.se, och en som inte svarar."""
+    e, n = area.to_sweref(15.0, 59.25)
+    layers = {"50": [], "5000000": [feature("BY 1:2", "Fastighetsområde", e, n), feature("BY S:1", "Samfällighetsområde", e, n),
+                                    feature("LÅNGTBORT 1:1", "Fastighetsområde", e + 20_000, n)]}
+    seen = []
+
+    def get(url, timeout=120):
+        seen.append(url)
+        if "nere.se" in url:
+            raise urllib.error.URLError("Connection reset by peer")
+        if url == "https://karta.test.se/":
+            return PAGE.encode()
+        if url == "https://karta.test.se/js/ipos.js":
+            return JS.encode()
+        if "GetCapabilities" in url:
+            return CAPS.encode()
+        if "request=getfeatures" in url:
+            return json.dumps({"type": "FeatureCollection", "features": layers[url.rsplit("=", 1)[1]]}).encode()
+        raise AssertionError(url)
+    monkeypatch.setattr(ff, "get", get)
+    monkeypatch.setattr(ff, "KOMMUNKARTOR", {"test": ("Test", "https://karta.test.se/"), "nere": ("Nere", "https://karta.nere.se/")})
+    return seen
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    (tmp_path / "maps" / "byn").mkdir(parents=True)
+    (tmp_path / "maps" / "byn" / "area.json").write_text(json.dumps({"name": "byn", "center": {"lat": 59.25, "lon": 15.0}, "size_m": 2048}))
+    monkeypatch.setattr(area, "MAPS", tmp_path / "maps")
+    real = area.open_map
+    monkeypatch.setattr(ff, "open_map", lambda name: area.MapProject(name, real(name).config, tmp_path))
+    return tmp_path
+
+
+def test_hittar_mycarta_och_lagret(web):
+    assert ff.discover("https://karta.test.se/") == ("https://karta.test.se/mycartaserver/", "externkarta2")
+    assert not any("cdn.example" in u for u in web)                     # bara skript från samma server
+    feats = ff.fetch_source("https://karta.test.se/", log=lambda t: None)
+    assert [f["properties"]["TITEL"] for f in feats] == ["BY 1:2", "BY S:1", "LÅNGTBORT 1:1"]   # lager 50 var tomt
+
+
+def test_skriver_fastigheterna_inom_kartan(web, project, capsys):
+    assert ff.main(["--map", "byn"]) == 0
+    data = json.loads((project / "data" / "byn" / "fastigheter.geojson").read_text(encoding="utf-8"))
+    assert [f["properties"]["TITEL"] for f in data["features"]] == ["BY 1:2", "BY S:1"]   # inte den 20 km bort
+    out = capsys.readouterr().out
+    assert "Nere" in out and "svarar inte" in out and "1 fastigheter (2 ytor). Nere saknas." in out
+
+
+def test_ingen_fil_utan_fastigheter(web, project, capsys):
+    assert ff.main(["--map", "byn", "--kalla", "nere"]) == 1
+    assert not (project / "data" / "byn" / "fastigheter.geojson").exists()
+    assert "Hittade inga fastigheter inom kartan (Nere svarade inte som väntat)" in capsys.readouterr().out
+
+
+def test_sida_utan_mycarta(monkeypatch):
+    monkeypatch.setattr(ff, "get", lambda url, timeout=120: b"<html>Origo</html>")
+    with pytest.raises(ff.SourceError, match="MyCarta"):
+        ff.discover("https://karta.annan.se/")

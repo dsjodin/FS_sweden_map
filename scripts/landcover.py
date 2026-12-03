@@ -13,6 +13,8 @@ Ytorna får samma klassnamn som analyze_area.load_features ger OSM-datan
 ersätta OSM rakt av. Klasserna är avlästa från leveranserna (fältet objekttypnr
 eller objekttyp).
 """
+import re
+
 from area import ROOT
 
 TOPO_DIR = ROOT / "data" / "topografi10"
@@ -53,8 +55,16 @@ def marktacke_files(project):
     return sorted((project.lm / "vektor").glob("marktacke_*/**/*.gpkg"))
 
 
-def topo_files(theme):
-    return sorted(TOPO_DIR.glob(f"ln*/{theme}_ln*.gpkg"))
+def topo_files(theme, base=None):
+    """Temats gpkg-filer, en per län. Uppladdningen lägger dem i ln<NN>/, men en uppackning för hand kan ha lagt
+    dem var som helst under data/topografi10/. Samma fil på två ställen läses bara en gång."""
+    base = base or TOPO_DIR
+    found = {}
+    for f in sorted(base.rglob("*.gpkg"), key=lambda f: (not f.parent.name.lower().startswith("ln"), str(f))):
+        name = f.name.lower()
+        if name.startswith(f"{theme}_ln") and re.fullmatch(rf"{theme}_ln\d+\.gpkg", name):
+            found.setdefault(name, f)
+    return sorted(found.values())
 
 
 def has_topo():

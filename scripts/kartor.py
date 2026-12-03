@@ -25,6 +25,7 @@ from datetime import datetime
 
 import area
 import new_map
+import uppladdning
 import pipeline
 
 NAME = re.compile(r"^[a-z0-9_]+$")
@@ -86,8 +87,8 @@ def sources(p):
 def topo_counties(base=None):
     """Länen som Topografi 10 finns för på servern, som länskoder ("18")."""
     d = base or (root() / "data" / "topografi10")
-    return sorted({m.group(1) for f in d.glob("ln*/*_ln*.gpkg") if (m := re.search(r"_ln(\d+)\.gpkg$", f.name))}) \
-        if d.is_dir() else []
+    return sorted({f"{int(m.group(1)):02d}" for f in d.rglob("*_ln*.gpkg")      # var som helst under mappen
+                   if (m := re.search(r"_ln(\d+)\.gpkg$", f.name, re.I))}) if d.is_dir() else []
 
 
 def phase(p, src=None):
@@ -121,6 +122,7 @@ def status(p):
             "lan_namn": next((n for k, n in new_map.COUNTIES.values() if k == lan), None),
             "fas": phase(p, src), "kallor": src, "inaktuell": stale, "topografi": topo,
             "topografi_finns": (lan in topo) if lan else bool(topo),
+            "topografi_zip": uppladdning.topo_zips(p.root / "data" / "topografi10"),
             "byggd": _iso(_mtime(z)), "kontrollkarta": (p.build / "kontrollkarta" / "index.html").is_file()}
 
 

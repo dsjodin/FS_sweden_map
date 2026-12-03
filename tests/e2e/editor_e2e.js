@@ -249,9 +249,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(await p.locator('text=Saknas').first().isVisible(), 'Guiden: Topografi 10 saknas för länet');
   await p.locator('input[accept=".zip,.gpkg"]').setInputFiles({ name: 'byggnadsverk_ln18.gpkg', mimeType: 'application/octet-stream', buffer: Buffer.from('gpkg') });
   ok(await p.locator('text=Finns på servern').waitFor({ timeout: 8000 }).then(() => true, () => false), 'Guiden: Topografi 10 laddas upp för länet');
+  ok(await p.locator('text=topografi10_uttag.zip').isVisible(), 'Guiden: zip-filen i data/topografi10/ visas');
+  await p.click('button:has-text("Packa upp")');
+  ok(await p.locator('text=Topografi 10 är uppackad').waitFor({ timeout: 8000 }).then(() => true, () => false),
+     'Guiden: Topografi 10 packas upp från servern');
+  ok(await p.locator('p', { hasText: 'topografi10_uttag.zip' }).filter({ hasText: 'är uppackad.' }).isVisible() && !(await p.locator('button:has-text("Packa upp")').count()),
+     'Guiden: zip-filen visas som uppackad');
+  await p.click('button:has-text("Hämta från kommunernas kartor")');
+  ok(await p.locator('text=Fastighetsgränserna är hämtade').waitFor({ timeout: 8000 }).then(() => true, () => false),
+     'Guiden: fastighetsgränserna hämtas från kommunernas kartor');
+  ok(await p.locator('text=Finns, från').isVisible(), 'Guiden: fastighetsgränserna finns');
   await shot('guide_data');
   await p.click('button:has-text("Nästa: hämta och bygg")');
   await p.click('button:has-text("Hämta datan och bygg")');
+  ok(await p.locator('.msg.help a:has-text("Öppna i editorn")').waitFor({ timeout: 20000 }).then(() => true, () => false),
+     'Guiden: bygget faller och kartan kan ändå öppnas');
+  ok(await p.locator('.run li.fel .why', { hasText: 'Hittade ingen ledig plats' }).isVisible(), 'Guiden: orsaken visas på steget');
+  ok(await p.locator('.run li.avbruten').count() === 1, 'Guiden: steget efter körs inte');
+  await shot('guide_fel');
+  await p.click('button:has-text("Hämta igen och bygg")');
   ok(await p.locator('a:has-text("Kontrollkartan")').waitFor({ timeout: 20000 }).then(() => true, () => false),
      'Guiden: stegen körs och kontrollkartan blir klar');
   ok(await p.locator('.run li.klar').count() === 6 && await p.locator('.run li.fel').count() === 0, 'Guiden: alla steg är klara');

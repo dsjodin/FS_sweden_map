@@ -26,6 +26,12 @@
   let picked = false;
   let pending = $state<{ lat: number; lon: number; size: number } | null>(null);
   let message = $state<{ text: string; kind: 'ok' | 'fel' } | null>(null);
+  // Ett jobb som startades i steg 2: Topografi 10 packas upp, eller fastigheterna hämtas från kommunernas kartor
+  let task = $state<'topo' | 'fastigheter' | null>(null);
+  const topoZips = $derived(st?.topografi_zip ?? []);
+  const topoPending = $derived(topoZips.filter(z => !z.uppackad));
+  const size = (b: number) => b >= 1e9 ? `${(b / 1e9).toLocaleString('sv-SE', { maximumFractionDigits: 1 })} GB`
+                                   : `${Math.max(1, Math.round(b / 1e6))} MB`;
   let lmUser = $state('');
   let lmPassword = $state('');
   let lmEdit = $state(false);
@@ -50,6 +56,7 @@
     väntar: CircleDashed, kör: LoaderCircle, klar: CircleCheck, fel: CircleAlert, hoppad: CircleMinus, avbruten: CircleMinus,
   };
   const canOpen = $derived(!!st?.kallor.hojd);
+  const buildFailed = $derived(!!jobs?.steg.some(s => s.titel === 'Kartan (build_map.py)' && s.status === 'fel'));
   const stepDone = $derived({
     1: !!st?.kallor.omradesval && !st?.inaktuell.length,
     2: !!st && (st.lm?.finns ?? false) && st.topografi_finns,
@@ -87,6 +94,14 @@
     else note(`${chosen.map(f => f.name).join(', ')} är uppladdad${chosen.length > 1 ? 'e' : ''}.`);
     await guide.refresh();
   }
+  async function unpackTopo() {
+    try { await guide.unpackTopo(); task = 'topo'; }
+    catch (e) { note((e as Error).message, 'fel'); }
+  }
+  async function fetchParcels() {
+    try { await guide.fetchParcels(); task = 'fastigheter'; }
+    catch (e) { note((e as Error).message, 'fel'); }
+  }
   async function fetchData() {
     try { await guide.fetchData(ortho); step = 3; showLog = false; }
     catch (e) { note((e as Error).message, 'fel'); }
@@ -94,6 +109,15 @@
 
   guide.onDone = () => {
     frameKey++;                                          // områdesväljaren kan vara omgjord
+    if (task) {
+      const why = guide.jobs?.steg.find(s => s.orsak)?.orsak ?? 'se loggen';
+      if (task === 'topo') note(guide.jobs?.fel ? `Topografi 10 gick inte att packa upp: ${why}` : 'Topografi 10 är uppackad.',
+                                guide.jobs?.fel ? 'fel' : 'ok');
+      else note(guide.jobs?.fel ? `Fastighetsgränserna gick inte att hämta: ${why}` : 'Fastighetsgränserna är hämtade.',
+                guide.jobs?.fel ? 'fel' : 'ok');
+      task = null;
+      return;
+    }
     if (guide.jobs?.fel) note('Ett steg misslyckades. Se loggen.', 'fel');
   };
   $effect(() => {                                        // första gången: steget som kartan har kommit till
@@ -209,15 +233,24 @@
           <section class="card">
             <h2>Topografi 10 {#if st.lan_namn}<span class="muted">för {st.lan_namn}</span>{/if}</h2>
             <p class="small muted">Lantmäteriets vägar, vattendrag och byggnader. Byggeditorns konturer att sätta byggnader på kommer
-              härifrån. Ladda ner <i>Topografi 10 Nedladdning, vektor</i> för länet från Geotorget (GeoPackage) och släpp zip-filen här.
-              Den är gemensam för alla kartor i länet.</p>
+              härifrån. Ladda ner <i>Topografi 10 Nedladdning, vektor</i> från Geotorget (GeoPackage) och ladda upp zip-filen här.
+              En stor fil kan i stället kopieras till <code>data/topografi10/</code> på servern och packas upp därifrån. Den är
+              gemensam för alla kartor i länet.</p>
             {#if st.topografi_finns}
               <p class="ok"><CircleCheck size={15} /><span>Finns på servern{#if st.lan}{' '}för län {st.lan}{/if}.</span></p>
             {:else}
               <p class="warn"><CircleAlert size={15} /><span>Saknas{#if st.topografi.length}{' '}(finns för län {st.topografi.join(', ')}){/if}.
                 Utan den används OSM för vägar och vatten, och editorn har inga konturer.</span></p>
             {/if}
+            {#each topoZips as z (z.fil)}
+              <p class="small" class:muted={z.uppackad}><code>data/topografi10/{z.fil}</code> ({size(z.storlek)})
+                {z.uppackad ? 'är uppackad.' : 'är inte uppackad än.'}</p>
+            {/each}
             <div class="row">
+              {#if topoPending.length}
+                <button class="btn primary" disabled={working} onclick={unpackTopo}>
+                  {#if task === 'topo' && working}<LoaderCircle size={15} class="spin" />Packar upp …{:else}Packa upp{/if}</button>
+              {/if}
               <button class="btn" disabled={files.busy} onclick={() => topoInput?.click()}>
                 {#if files.busy}<LoaderCircle size={15} class="spin" />{:else}<Upload size={15} />{/if}Ladda upp Topografi 10 …</button>
               {#if files.busy}<span class="small muted">{Math.round(files.progress * 100)} %</span>{/if}
@@ -227,10 +260,15 @@
 
           <section class="card">
             <h2>Fastighetsgränser <span class="muted">(valfritt)</span></h2>
-            <p class="small muted">GeoJSON med fastigheterna som polygoner. Då blir varje fält ett eget köpbart markområde med resten av
-              fastigheten. Utan filen används Jordbruksverkets block.</p>
-            {#if st.kallor.fastigheter}<p class="ok"><CircleCheck size={15} /><span>Uppladdad {when(st.kallor.fastigheter)}.</span></p>{/if}
-            <button class="btn" disabled={files.busy} onclick={() => parcelInput?.click()}><Upload size={15} />Ladda upp GeoJSON …</button>
+            <p class="small muted">Fastigheterna som polygoner. Då blir varje fält ett eget köpbart markområde med resten av
+              fastigheten. Utan dem används Jordbruksverkets block. De hämtas ur kommunernas webbkartor (Örebro och Lekeberg, hela
+              kommunens lager som klipps till kartan), eller laddas upp som GeoJSON.</p>
+            {#if st.kallor.fastigheter}<p class="ok"><CircleCheck size={15} /><span>Finns, från {when(st.kallor.fastigheter)}.</span></p>{/if}
+            <div class="row">
+              <button class="btn primary" disabled={working} onclick={fetchParcels}>
+                {#if task === 'fastigheter' && working}<LoaderCircle size={15} class="spin" />Hämtar …{:else}Hämta från kommunernas kartor{/if}</button>
+              <button class="btn" disabled={files.busy} onclick={() => parcelInput?.click()}><Upload size={15} />Ladda upp GeoJSON …</button>
+            </div>
             <input bind:this={parcelInput} type="file" accept=".geojson,.json" hidden onchange={() => upload(parcelInput?.files, parcelInput)} />
           </section>
 
@@ -279,9 +317,17 @@
                 {#each jobs.steg as s, i (i)}
                   {@const Icon = ICON[s.status]}
                   <li class={s.status}><Icon size={15} class={s.status === 'kör' ? 'spin' : ''} /><span>{s.titel}</span>
-                    <span class="muted small">{s.orsak ? `hoppas över: ${s.orsak}` : s.status === 'avbruten' ? 'körs inte' : s.status}</span></li>
+                    <span class="muted small">{s.status === 'hoppad' && s.orsak ? `hoppas över: ${s.orsak}` : s.status === 'avbruten' ? 'körs inte' : s.status}</span>
+                    {#if s.status === 'fel' && s.orsak}<span class="why small">{s.orsak}</span>{/if}</li>
                 {/each}
               </ul>
+              {#if buildFailed && canOpen && !working}
+                <div class="msg fel help">
+                  <span>Kartan gick inte att bygga, men höjdmodellen finns, så den går att öppna i editorn. Hittade bygget ingen plats för
+                    startgården: välj den i <b>Start-läget</b> och bygg med <b>Bygg kartan</b> där. Annars står felet i loggen.</span>
+                  <a class="btn primary" href={mapUrl(name)}>Öppna i editorn</a>
+                </div>
+              {/if}
               <button class="link small" onclick={() => (showLog = !showLog)}>{showLog ? 'Dölj loggen' : 'Visa loggen'}</button>
               {#if showLog}<pre class="log">{jobs.logg}</pre>{/if}
             {/if}
@@ -358,6 +404,10 @@
   .run { list-style: none; margin: 8px 0; padding: 0; }
   .run li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
   .run li > span:nth-child(2) { flex: 1; }
+  .run li { flex-wrap: wrap; }
+  .run .why { flex-basis: 100%; padding-left: 23px; color: var(--danger); overflow-wrap: anywhere; }
+  .msg.fel.help { align-items: flex-start; margin-top: 10px; color: var(--text); }
+  .msg.help a { text-decoration: none; flex: none; }
   .run .klar, .srow.klar { color: var(--ok); }
   .run .fel, .srow.fel { color: var(--danger); }
   .run .kör, .srow.kör { color: var(--accent); }
