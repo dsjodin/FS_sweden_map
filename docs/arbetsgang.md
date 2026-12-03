@@ -73,11 +73,11 @@ I guidens andra steg, **Data**, läggs det in som hämtningen behöver:
   används Jordbruksverkets block.
 
   Lantmäteriets fastighetsindelning kräver ett eget avtal. **Hämta från kommunernas kartor** i guiden (eller
-  `python scripts/fetch_fastigheter.py --map <namn>`) hämtar i stället lagret Fastigheter ur kommunernas
-  webbkartor som kör MyCarta (Örebro, och Lekeberg om dess karta är av samma slag). Hela kommunens lager
-  hämtas (Örebros är 26 MB), och det som når in i kartan sparas. Kommunkartorna står i `KOMMUNKARTOR` i
-  skriptet, och en annan kommun prövas med `--kalla https://karta.<kommun>.se/`. Datan är till för det egna
-  bygget.
+  `python scripts/fetch_fastigheter.py --map <namn>`) hämtar i stället fastigheterna ur kommunernas
+  webbkartor: Örebros MyCarta-karta (hela kommunens lager, 26 MB, som klipps till kartan) och Lekebergs
+  karta, som visar Sydnärkes GeoServer (WFS, bara kartans ruta). Kommunkartorna står i `KOMMUNKARTOR` i
+  skriptet. En annan MyCarta-karta prövas med `--kalla https://karta.<kommun>.se/`, en annan WFS med
+  `--wfs <adress> --lager <typnamn>`. Datan är till för det egna bygget.
 - **Ortofoto** (ruta). Det används som bakgrund i byggeditorn och i kontrollkartan, aldrig i modden.
 
 I tredje steget, **Hämta och bygg**, körs Jordbruksverkets skiften, Lantmäteriets höjdmodell, Marktäcke

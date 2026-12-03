@@ -1,8 +1,14 @@
 """Fastighetsgränser ur kommunernas webbkartor till data/<namn>/fastigheter.geojson (fastigheter.py).
 
-Lantmäteriets fastighetsindelning kräver ett eget avtal. Flera kommuner visar den i sin webbkarta, och de som
-kör MyCarta (Örebro, och kanske grannkommunerna) lämnar ut hela lagret som GeoJSON med beteckningen i TITEL
-och typen i BESKRIVNING, samma format som fastigheter.py läser:
+Lantmäteriets fastighetsindelning kräver ett eget avtal, men kommunerna visar den i sina webbkartor. Två
+slags källor (KOMMUNKARTOR):
+
+WFS (Lekeberg, i Sydnärkes GeoServer): fastighetsytorna (registerenhetsomradesyta) hämtas med GetFeature för
+kartans ruta, i bitar om TILE meter. Kommunnamn och fastighet blir beteckningen i TITEL, objekttyp typen i
+BESKRIVNING.
+
+MyCarta (Örebro): hela lagret som GeoJSON med beteckningen i TITEL och typen i BESKRIVNING, samma format som
+fastigheter.py läser:
 
   1. Kommunkartans sida och dess skript ger MyCarta-serverns adress och instans (mycartaUrl, instanceId).
   2. GetCapabilities ger lagret med titeln "Fastigheter".
@@ -18,6 +24,7 @@ och filen under data/ checkas inte in.
     python scripts/fetch_fastigheter.py --map lanna                   # alla kända kommunkartor
     python scripts/fetch_fastigheter.py --map lanna --kalla lekeberg
     python scripts/fetch_fastigheter.py --map lanna --kalla https://karta.example.se/ --lager 5000000
+    python scripts/fetch_fastigheter.py --map lanna --wfs https://.../geoserver/<ws>/wfs --lager <ws>:<lager>
 """
 import argparse
 import json
@@ -32,8 +39,14 @@ from shapely.geometry import box, shape
 
 from area import add_map_argument, open_map
 
-KOMMUNKARTOR = {"orebro": ("Örebro", "https://karta.orebro.se/"),
-                "lekeberg": ("Lekeberg", "https://karta.lekeberg.se/")}
+KOMMUNKARTOR = {
+    "orebro": {"namn": "Örebro", "mycarta": "https://karta.orebro.se/"},
+    # karta.lekeberg.se (Hajk) visar Sydnärkes GeoServer, som också har WFS
+    "lekeberg": {"namn": "Lekeberg", "wfs": "https://wms-extern.sydnarke.se/geoserver/klek_lmv_fastighet_v2/wfs",
+                 "lager": "klek_lmv_fastighet_v2:registerenhetsomradesyta"},
+}
+TILE = 1000             # m, en GetFeature per ruta, så att serverns gräns för antal objekt inte nås
+SPLIT_AT = 1000         # så många objekt i en ruta: serverns gräns kan ha nåtts, rutan delas i fyra
 MARGIN = 300            # m utanför kartrutan, så att fastigheterna i kanten kommer med hela
 HEADERS = {"User-Agent": "fs-sweden-map/0.1"}
 
@@ -161,6 +174,72 @@ def fetch_source(page_url, server=None, instance=None, layer=None, log=print):
     raise SourceError("Inget av lagren " + ", ".join(names) + " har fastigheter med TITEL.")
 
 
+def wfs_features(url, layer, bbox, depth=0):
+    """Objekten i rutan (min_e, min_n, max_e, max_n) ur en WFS, som GeoJSON i SWEREF 99 TM. WFS 1.0.0, så att
+    bbox alltid är öst, norr."""
+    q = urllib.parse.urlencode({"service": "WFS", "version": "1.0.0", "request": "GetFeature", "typeName": layer,
+                                "srsName": "EPSG:3006", "bbox": ",".join(f"{v:.0f}" for v in bbox) + ",EPSG:3006",
+                                "outputFormat": "application/json"})
+    try:
+        raw = get(f"{url}{'&' if '?' in url else '?'}{q}", 300)
+    except (urllib.error.URLError, OSError) as e:
+        raise SourceError(f"{url} svarar inte ({getattr(e, 'reason', None) or e}).") from None
+    try:
+        feats = json.loads(raw.decode("utf-8")).get("features") or []
+    except ValueError:
+        raise SourceError(f"{layer} gav inget GeoJSON: {raw[:200].decode('utf-8', 'replace')}") from None
+    if len(feats) >= SPLIT_AT and depth < 3:
+        e0, n0, e1, n1 = bbox
+        em, nm = (e0 + e1) / 2, (n0 + n1) / 2
+        return [f for b in ((e0, n0, em, nm), (em, n0, e1, nm), (e0, nm, em, n1), (em, nm, e1, n1))
+                for f in wfs_features(url, layer, b, depth + 1)]
+    return feats
+
+
+def tiles(bbox, size=TILE):
+    e0, n0, e1, n1 = bbox
+    e = e0
+    while e < e1:
+        n = n0
+        while n < n1:
+            yield (e, n, min(e + size, e1), min(n + size, n1))
+            n += size
+        e += size
+
+
+def as_parcel(f):
+    """Ett objekt ur Lantmäteriets fastighetsindelning (kommunnamn, fastighet, objekttyp) med TITEL och
+    BESKRIVNING som fastigheter.py läser. Kommunnamnet ingår, så att samma beteckning i två kommuner hålls isär."""
+    p = {k.lower(): v for k, v in (f.get("properties") or {}).items()}
+    name = p.get("fastighet") or p.get("fastighetsbeteckning") or p.get("beteckning")
+    if not name and p.get("trakt"):
+        name = f"{p['trakt']} {p.get('block') or ''}:{p.get('enhet') or ''}"
+    kind = str(p.get("objekttyp") or "")
+    title = " ".join(str(x) for x in (p.get("kommunnamn"), name) if x).strip().upper()
+    props = {"TITEL": title if name else "", "BESKRIVNING": kind[:1].upper() + kind[1:]}
+    return {"type": "Feature", "properties": props, "geometry": f.get("geometry")}
+
+
+def fetch_wfs(url, layer, bbox, log=print):
+    """Fastigheterna i rutan ur en WFS, med TITEL och BESKRIVNING."""
+    seen, out = set(), []
+    for t in tiles(bbox):
+        for f in wfs_features(url, layer, t):
+            key = f.get("id") or json.dumps(f.get("geometry"), sort_keys=True)[:200]
+            if key not in seen:
+                seen.add(key)
+                out.append(f)
+    log(f"  WFS {layer}: {len(out)} objekt")
+    if out:
+        fields = sorted((out[0].get("properties") or {}).keys())
+        kinds = {}
+        for f in out:
+            k = str((f.get("properties") or {}).get("objekttyp"))
+            kinds[k] = kinds.get(k, 0) + 1
+        log(f"  Fält: {', '.join(fields)}. Objekttyp: " + ", ".join(f"{k} ({n})" for k, n in sorted(kinds.items())))
+    return [as_parcel(f) for f in out]
+
+
 def clip(feats, bbox):
     """Objekten som når in i rutan (min_e, min_n, max_e, max_n) i SWEREF 99 TM."""
     area = box(*bbox)
@@ -175,13 +254,13 @@ def clip(feats, bbox):
 
 
 def sources(args_kalla):
-    """[(namn, sidans adress)] ur --kalla: kända kommuner (KOMMUNKARTOR) eller adresser."""
+    """Källorna ur --kalla: kända kommuner (KOMMUNKARTOR) eller adresser till MyCarta-kartor."""
     out = []
     for k in args_kalla or list(KOMMUNKARTOR):
         if k.lower() in KOMMUNKARTOR:
             out.append(KOMMUNKARTOR[k.lower()])
         elif k.startswith(("http://", "https://")):
-            out.append((urllib.parse.urlsplit(k).netloc, k))
+            out.append({"namn": urllib.parse.urlsplit(k).netloc, "mycarta": k})
         else:
             raise SystemExit(f"Okänd källa {k}. Kända: {', '.join(KOMMUNKARTOR)}, eller en adress (https://...).")
     return out
@@ -193,16 +272,26 @@ def main(argv=None):
     ap.add_argument("--kalla", nargs="+", help=f"kommunkartor: {', '.join(KOMMUNKARTOR)} eller adresser (standard: alla kända)")
     ap.add_argument("--server", help="MyCarta-serverns adress, om den inte går att läsa ur kartsidan")
     ap.add_argument("--instans", help="MyCarta-instansen, om den inte går att läsa ur kartsidan")
-    ap.add_argument("--lager", help="lagrets namn i GetCapabilities, om det inte heter Fastigheter")
+    ap.add_argument("--wfs", help="en WFS med fastighetsytor (med --lager), i stället för --kalla")
+    ap.add_argument("--lager", help="lagrets namn: för MyCarta om det inte heter Fastigheter, för --wfs typnamnet")
     args = ap.parse_args(argv)
     project = open_map(args.map)
     bbox = project.bbox(MARGIN)
+    if args.wfs and not args.lager:
+        ap.error("--wfs behöver --lager (typnamnet i WFS:ens GetCapabilities)")
+    srcs = [{"namn": urllib.parse.urlsplit(args.wfs).netloc, "wfs": args.wfs, "lager": args.lager}] if args.wfs \
+        else sources(args.kalla)
 
+    log = lambda t: print(t, flush=True)            # noqa: E731
     found, failed = [], []
-    for name, url in sources(args.kalla):
-        print(f"{name} ({url}) ...", flush=True)
+    for src in srcs:
+        name = src["namn"]
+        print(f"{name} ({src.get('wfs') or src['mycarta']}) ...", flush=True)
         try:
-            feats = fetch_source(url, args.server, args.instans, args.lager, log=lambda t: print(t, flush=True))
+            if "wfs" in src:
+                feats = fetch_wfs(src["wfs"], src["lager"], bbox, log)
+            else:
+                feats = fetch_source(src["mycarta"], args.server, args.instans, args.lager, log)
         except SourceError as e:
             print(f"  {e}", flush=True)
             failed.append(name)
