@@ -5,6 +5,7 @@
   import Download from '@lucide/svelte/icons/download';
   import X from '@lucide/svelte/icons/x';
   import { editor } from '../lib/state.svelte';
+  import { files } from '../lib/filer.svelte';
   import { ui } from '../lib/ui.svelte';
 
   const m = $derived(ui.mapFile);
@@ -52,7 +53,8 @@
               <span class="err small">finns inte i data/mods på servern</span>{/if}</li>
           {/each}
         </ul>
-        {#if missing.length}<p class="muted small">De som saknas på servern har du troligen redan i spelets mods-mapp.</p>{/if}
+        {#if missing.length}<p class="muted small">De som saknas på servern har du troligen redan i spelets mods-mapp. De kan
+          <button class="link" onclick={() => { ui.downloadOpen = false; files.open = true; }}>laddas upp under Filer</button>.</p>{/if}
       {/if}
     </div>
   </div>
@@ -74,4 +76,5 @@
   ul { margin: 4px 0; padding-left: 18px; }
   .err { color: var(--danger); margin-left: 6px; }
   .small { font-size: 12px; }
+  .link { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
 </style>

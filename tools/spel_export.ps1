@@ -8,6 +8,7 @@
 # Moddarnas modeller lånar ofta texturer ur spelet. scripts/modeller.py listar dem som saknas, och
 # med -Server hämtar skriptet listan direkt från byggeditorn (som måste vara igång), eller med
 # -Lista från en kopierad fil (build/modeller/saknas.txt). Filerna tas med under samma sökvägar.
+# Med -Server laddas zip-filen dessutom upp till byggeditorn, som packar upp den (speltexturer.py).
 # Spelets byggnader som kartan använder (spannmålsmottagningen, gårdshuset, maskinhallen, silon) och
 # byggnader ur spelet i katalogen kommer med hela sina mappar, så att 3D-vyn kan visa dem.
 #   powershell -ExecutionPolicy Bypass -File spel_export.ps1 -Server ClaudeVM:8080
@@ -16,9 +17,7 @@
 #   powershell -ExecutionPolicy Bypass -File spel_export.ps1
 #   powershell -ExecutionPolicy Bypass -File spel_export.ps1 -Spel "D:\SteamLibrary\steamapps\common\Farming Simulator 25"
 #
-# Kopiera sedan zip-filen till servern och packa upp den:
-#   scp "$env:USERPROFILE\Downloads\FS25_speltexturer.zip" root@ClaudeVM:~/FS_sweden_map/data/
-#   python scripts/speltexturer.py data/FS25_speltexturer.zip
+# Utan -Server hamnar zip-filen i Hämtade filer, och då släpps den under Filer i byggeditorn.
 param(
     [string]$Spel = "D:\SteamLibrary\steamapps\common\Farming Simulator 25",
     [string]$Ut = "$env:USERPROFILE\Downloads\FS25_speltexturer.zip",
@@ -108,4 +107,17 @@ Compress-Archive -Path (Join-Path $tmp "*") -DestinationPath $Ut
 Remove-Item $tmp -Recurse -Force
 $mb = [math]::Round((Get-Item $Ut).Length / 1MB, 1)
 Write-Host "Skrev $Ut ($antal filer, $mb MB)."
-Write-Host "Kopiera den till servern: scp `"$Ut`" root@ClaudeVM:~/FS_sweden_map/data/"
+if ($Server) {
+    # Direkt till byggeditorn (Filer), som lägger filen rätt och gör om katalogen (scripts/uppladdning.py)
+    $url = "http://$Server/api/filer/ladda_upp?namn=$([uri]::EscapeDataString((Split-Path $Ut -Leaf)))&klart=1"
+    Write-Host "Laddar upp till byggeditorn på $Server ..."
+    try { $svar = Invoke-RestMethod -Method Post -Uri $url -InFile $Ut -ContentType "application/zip" }
+    catch {
+        $fel = $_.Exception.Message
+        try { $fel = ($_.ErrorDetails.Message | ConvertFrom-Json).error } catch { }
+        throw "Kunde inte ladda upp till $url. Är byggeditorn igång? ($fel)"
+    }
+    Write-Host "Uppladdad till $($svar.fil). Servern gör om katalogen, och byggeditorn läser in den när den är klar."
+} else {
+    Write-Host "Ladda upp den under Filer i byggeditorn, eller kör skriptet med -Server ClaudeVM:8080 så laddas den upp direkt."
+}

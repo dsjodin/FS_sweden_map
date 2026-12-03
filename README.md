@@ -26,7 +26,8 @@ kartor.
 
 Skripten på servern hämtar datan och bygger en färdig modd (`scripts/build_map.py`). I byggeditorn, en
 webbsida som körs på servern, sätts byggnader ut och mark, vägar, vatten, träd, startgård och fält ritas
-eller ändras. Kartan laddas ner från byggeditorn och provas i spelet.
+eller ändras. Moddar, spelets filer och sparfiler laddas upp till servern under **Filer** i byggeditorn, och
+kartan laddas ner därifrån och provas i spelet. Därmed behövs varken scp eller ssh i det dagliga arbetet.
 
 ```bash
 # 1. Skapa kartan från ett ortnamn (eller --center LAT,LON)
@@ -44,8 +45,7 @@ export LM_USER=ditt-användarnamn
 read -rsp "Lösenord: " LM_PASSWORD && echo && export LM_PASSWORD
 python scripts/pipeline.py --map vreta --from falt
 
-# 5. Bygg ut kartan i byggeditorn, http://ClaudeVM:8080
-python scripts/mod_katalog.py
+# 5. Bygg ut kartan i byggeditorn, http://ClaudeVM:8080. Moddarna laddas upp där, under Filer.
 python scripts/byggeditor.py --map vreta
 ```
 

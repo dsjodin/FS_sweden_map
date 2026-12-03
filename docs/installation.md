@@ -8,7 +8,8 @@ Arbetet delas mellan två datorer:
 | **Windows-datorn** | FS25, webbläsaren med byggeditorn, och exporten av spelets filer till byggeditorn. |
 
 Kartan laddas ner från byggeditorn, som visar en PowerShell-rad som hämtar den direkt till spelets
-mods-mapp (se [byggeditor.md](byggeditor.md)).
+mods-mapp. Åt andra hållet laddas moddar, spelets filer och sparfiler upp under **Filer** i byggeditorn (se
+[byggeditor.md](byggeditor.md#filer)), så scp och ssh behövs bara för att installera och starta servern.
 
 ## Debian-servern
 
@@ -100,9 +101,11 @@ python scripts/pipeline.py --map tysslinge
 ### 4. Byggeditorn
 
 ```bash
-python scripts/mod_katalog.py                    # katalog över moddbyggnaderna i data/mods
 python scripts/byggeditor.py --map tysslinge     # öppna http://ClaudeVM:8080 från Windows-datorn
 ```
+
+Moddarna laddas upp i byggeditorn under **Filer**, som också gör katalogen. Ligger moddarna redan i
+`data/mods` görs katalogen med `python scripts/mod_katalog.py`.
 
 Se [byggeditor.md](byggeditor.md) för spelets filer i 3D-vyn och Claude i editorn.
 
@@ -111,9 +114,9 @@ Se [byggeditor.md](byggeditor.md) för spelets filer i 3D-vyn och Claude i edito
 1. **Farming Simulator 25**, för att prova kartan.
 2. **En webbläsare** för byggeditorn.
 3. **Exportskripten** i `tools/` (`spel_export.ps1`, `byggnader_export.ps1`, `fordon_export.ps1`) körs i
-   PowerShell och tar med spelets texturer, modeller, byggnader och maskiner till byggeditorn. Hur de
-   används står i [byggeditor.md](byggeditor.md). Skripten hämtas med repot (Git for Windows,
-   git-scm.com) eller som zip-fil från GitHub.
+   PowerShell och tar med spelets texturer, modeller, byggnader och maskiner till byggeditorn. Under
+   **Filer** i byggeditorn finns en rad per skript som hämtar det från servern och kör det med `-Server`, så
+   att zip-filen laddas upp direkt. Repot behöver därför inte finnas på Windows-datorn.
 4. **QGIS** (qgis.org, LTR-versionen), valfritt, för att titta på geodata och jämföra med ortofoto.
 5. **GIANTS Editor 10**, valfritt, för det som byggeditorn inte gör (se [arbetsgang.md](arbetsgang.md)):
    logga in på gdn.giants-software.com, gå till Downloads och välj GIANTS Editor 10.x för FS25.
@@ -122,7 +125,7 @@ Python behövs inte på Windows-datorn, eftersom skripten körs på servern.
 
 ### Hämta filer från servern
 
-Har du ändrat eller genererat filer som inte checkas in, hämtar du dem med
+Kartan och dess moddar laddas ner i byggeditorn. Andra filer som inte checkas in hämtar du med
 `scp` från PowerShell. `scp` ingår i Windows 10 och 11:
 
 ```powershell

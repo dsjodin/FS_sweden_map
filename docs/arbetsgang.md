@@ -75,8 +75,8 @@ broar och trummor, träd, startgård, spannmålsmottagning och översiktskarta (
 [fs25_kartformat.md](fs25_kartformat.md).
 
 Träden står där laserdatan visar kronor, så kalhyggen blir kala och åkerholmar, trädrader och gårdsträd
-utanför skogen kommer med. FS25 saknar gran. Lägg prefab-paketet `FS25_sprucepack_prefab.zip` i
-`data/mods`, så kopierar bygget in granarna i kartan (`scripts/prefab_trees.py`). De blir huvudträdet i barr-
+utanför skogen kommer med. FS25 saknar gran. Ladda upp prefab-paketet `FS25_sprucepack_prefab.zip` under **Filer** i byggeditorn (det
+hamnar i `data/mods`), så kopierar bygget in granarna i kartan (`scripts/prefab_trees.py`). De blir huvudträdet i barr-
 och blandskogen och kan väljas i byggeditorns Träd-läge. Spelaren behöver ingen extra modd, och granarna kan
 fällas och säljs som gran. Utan paketet blir det tall i stället. `python scripts/i3d_info.py <zip>` visar hur
 ett paket är uppbyggt.
@@ -108,7 +108,10 @@ Arbetet går i varv: rita i editorn, bygg, prova i spelet, rätta.
 
 ## Fas 6 (valfritt): Placera i spelets byggläge
 
-Byggnader och objekt kan också placeras i spelets byggläge och föras in i kartan:
+Byggnader och objekt kan också placeras i spelets byggläge och föras in i kartan. Spara spelet, öppna
+**Filer** i byggeditorn och välj sparfilens mapp (`Dokument\My Games\FarmingSimulator2025\savegameN`).
+Servern kör `import_savegame.py` med den, och sedan byggs kartan om med **Bygg kartan**. Från kommandoraden
+blir det:
 
 ```bash
 scp -r "$env:USERPROFILE\Documents\My Games\FarmingSimulator2025\savegame1" root@ClaudeVM:~/FS_sweden_map/data/tysslinge/   # från Windows
@@ -120,8 +123,8 @@ Placeringarna sparas i `maps/<namn>/placeringar.json` och följer med i varje om
 moddar blir beroenden i kartans `modDesc.xml`. I byggeditorn syns de som grå rutor och kan tas bort vid
 nästa bygge.
 
-Startgårdens maskiner väljs på samma sätt: köp dem i ett testspel, ställ dem på gården, spara och kör
-`import_savegame.py --fordon` med samma sparfil. Gårdens ägda maskiner (inte leasade) sparas i
+Startgårdens maskiner väljs på samma sätt: köp dem i ett testspel, ställ dem på gården, spara och ladda upp
+sparfilen med rutan **Maskiner** ikryssad (eller kör `import_savegame.py --fordon` med samma sparfil). Gårdens ägda maskiner (inte leasade) sparas i
 `maps/<namn>/fordon.xml`, ersätter den förra listan och blir kartans `vehicles.xml`, som spelet läser vid
 nytt spel som Ny lantbrukare. Därefter kan de flyttas och kompletteras i byggeditorns Maskiner-läge.
 

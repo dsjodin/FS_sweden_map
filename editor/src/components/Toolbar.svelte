@@ -12,7 +12,9 @@
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import Sun from '@lucide/svelte/icons/sun';
   import Undo2 from '@lucide/svelte/icons/undo-2';
+  import Upload from '@lucide/svelte/icons/upload';
   import { claude } from '../lib/claude.svelte';
+  import { files } from '../lib/filer.svelte';
   import { MODES, modeDef, toolDef } from '../lib/modes';
   import { editor } from '../lib/state.svelte';
   import { ui } from '../lib/ui.svelte';
@@ -55,6 +57,10 @@
       </button>
       <button class="btn icon" onclick={() => (ui.shortcutsOpen = true)} title="Kortkommandon (?)"><CircleHelp size={16} /></button>
     </div>
+    <button class="btn build" class:on={files.open} onclick={() => (files.open = true)}
+            title="Ladda upp moddar, spelets filer och sparfiler till servern">
+      {#if files.active}<LoaderCircle size={16} class="spin" />{:else}<Upload size={16} />{/if}Filer
+    </button>
     <button class="btn build" disabled={ui.building || !ui.mapFile?.finns} onclick={() => (ui.downloadOpen = true)}
             title={ui.mapFile?.finns ? `Ladda ner ${ui.mapFile.namn}.zip för att prova i FS25` : 'Bygg kartan först'}>
       <Download size={16} />Ladda ner

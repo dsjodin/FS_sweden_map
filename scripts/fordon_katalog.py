@@ -84,8 +84,9 @@ def main():
     items = []
     games = sorted(GAME_DIR.glob("*.zip")) if GAME_DIR.exists() else []
     if not games:
-        print(f"Ingen export av spelets maskiner i {GAME_DIR.relative_to(ROOT)}. Kör tools/fordon_export.ps1 "
-              "på Windows och kopiera zip-filen dit. Tar bara med moddarnas maskiner.")
+        print(f"Ingen export av spelets maskiner i {GAME_DIR.relative_to(ROOT)}. Kör tools/fordon_export.ps1 -Server "
+              "<serverns namn>:8080 på Windows, eller ladda upp zip-filen under Filer i byggeditorn. Tar bara med "
+              "moddarnas maskiner.")
     for path in games:
         with SlashZip(path) as z:
             print(f"  spelets maskiner ({path.name}): {scan(z, None, '', items)}")
