@@ -86,3 +86,37 @@ def test_sida_utan_mycarta(monkeypatch):
     monkeypatch.setattr(ff, "get", lambda url, timeout=120: b"<html>Origo</html>")
     with pytest.raises(ff.SourceError, match="MyCarta"):
         ff.discover("https://karta.annan.se/")
+
+
+def test_mellancertifikatets_adress():
+    url = b"http://crt.example.se/Mellan-CA.crt"
+    der = b"\x30\x82\x01\x00" + ff.CA_ISSUERS + b"\x86" + bytes([len(url)]) + url + b"\x30\x00"
+    assert ff.issuer_url(der) == url.decode()
+    long_url = b"http://crt.example.se/" + b"a" * 200 + b".crt"
+    der = ff.CA_ISSUERS + b"\x86\x81" + bytes([len(long_url)]) + long_url
+    assert ff.issuer_url(der) == long_url.decode()
+    assert ff.issuer_url(b"\x30\x00inget") is None
+
+
+def test_kompletterar_kedjan_nar_servern_inte_skickar_den(monkeypatch):
+    import io
+    import ssl
+    calls = []
+
+    def urlopen(req, timeout=None, context=None):
+        calls.append(context)
+        if context is None:
+            raise urllib.error.URLError(ssl.SSLCertVerificationError(1, "unable to get local issuer certificate"))
+        return io.BytesIO(b"ok")
+    monkeypatch.setattr(ff.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(ff, "_contexts", {})
+    monkeypatch.setattr(ff, "complete_chain", lambda host: f"ctx för {host}")
+    assert ff.get("https://karta.kedja.se/") == b"ok"
+    assert ff.get("https://karta.kedja.se/js/a.js") == b"ok"          # samma värd: kedjan hämtas en gång
+    assert calls == [None, "ctx för karta.kedja.se", "ctx för karta.kedja.se"]
+
+    def broken(host):
+        raise OSError("Connection refused")
+    monkeypatch.setattr(ff, "complete_chain", broken)
+    with pytest.raises(urllib.error.URLError, match="mellancertifikatet gick inte att hämta"):
+        ff.get("https://karta.annan.se/")
