@@ -1,0 +1,111 @@
+affine==3.0.1
+    # via rasterio
+annotated-types==0.8.0
+    # via pydantic
+anthropic==2.16.0
+    # via -r requirements.txt
+anyio==4.16.0
+    # via
+    #   anthropic
+    #   httpx2
+attrs==26.1.0
+    # via
+    #   affine
+    #   rasterio
+certifi==2026.11.20
+    # via
+    #   pyogrio
+    #   pyproj
+    #   rasterio
+    #   requests
+charset-normalizer==3.5.3
+    # via requests
+click==8.5.1
+    # via
+    #   click-plugins
+    #   cligj
+    #   rasterio
+click-plugins==1.1.1.2 ; python_full_version < '3.12'
+    # via rasterio
+cligj==0.7.2 ; python_full_version < '3.12'
+    # via rasterio
+docstring-parser==0.18.0
+    # via anthropic
+h11==0.16.0 ; sys_platform != 'emscripten'
+    # via httpcore2
+httpcore2==2.17.0 ; sys_platform != 'emscripten'
+    # via httpx2
+httpx2==2.17.0
+    # via anthropic
+httpx2-jsfetch==1.0 ; python_full_version >= '3.12' and sys_platform == 'emscripten'
+    # via httpx2
+idna==3.20
+    # via
+    #   anyio
+    #   httpx2
+    #   requests
+jiter==0.19.0
+    # via anthropic
+laspy==2.7.0
+    # via -r requirements.txt
+lazrs==0.8.2
+    # via laspy
+numpy==2.4.6 ; python_full_version < '3.12'
+    # via
+    #   -r requirements.txt
+    #   laspy
+    #   pyogrio
+    #   rasterio
+    #   shapely
+numpy==2.5.5 ; python_full_version >= '3.12'
+    # via
+    #   -r requirements.txt
+    #   laspy
+    #   pyogrio
+    #   rasterio
+    #   shapely
+opentelemetry-api==1.45.3
+    # via anthropic
+packaging==26.4
+    # via pyogrio
+pillow==13.0.0
+    # via -r requirements.txt
+pydantic==2.14.4
+    # via anthropic
+pydantic-core==2.50.5
+    # via pydantic
+pyogrio==0.13.0
+    # via -r requirements.txt
+pyparsing==3.3.3
+    # via rasterio
+pyproj==3.7.2 ; python_full_version < '3.12'
+    # via -r requirements.txt
+pyproj==3.8.0 ; python_full_version >= '3.12'
+    # via -r requirements.txt
+rasterio==1.4.4 ; python_full_version < '3.12'
+    # via -r requirements.txt
+rasterio==1.5.2 ; python_full_version >= '3.12'
+    # via -r requirements.txt
+requests==2.34.2
+    # via -r requirements.txt
+shapely==2.2.0
+    # via -r requirements.txt
+sniffio==1.3.1
+    # via anthropic
+truststore==0.10.5 ; sys_platform != 'emscripten'
+    # via
+    #   httpcore2
+    #   httpx2
+typing-extensions==4.16.0
+    # via
+    #   anthropic
+    #   anyio
+    #   httpx2
+    #   opentelemetry-api
+    #   pydantic
+    #   pydantic-core
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via pydantic
+urllib3==2.8.0
+    # via requests

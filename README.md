@@ -97,7 +97,7 @@ kartor (mapUS med flera) tas bara med om de står i mapEU:s butik, eftersom kart
 <kbd>1</kbd>–<kbd>7</kbd>) och under det lägets verktyg, med kortkommandon (<kbd>?</kbd> visar alla).
 Till vänster tänds och släcks lagren, till höger ändras det du valt. Statusraden visar
 koordinaterna, förhandsvisningen och bygget. Ljust och mörkt läge följer datorn eller
-väljs med solen/månen. Den gamla editorn finns kvar på `/gammal` ett tag.
+väljs med solen/månen.
 
 Klicka på en verklig byggnad (Topografi 10), välj en moddbyggnad, dra och vrid
 den. Placeringarna sparas i `maps/<namn>/byggnader.json` och blir byggnader i
@@ -266,7 +266,7 @@ förslag som ritas lila och streckade i kartan, och inget ändras förrän du go
 godkännande är ett steg att ångra. **Föreslå byggnader** låter Claude välja moddbyggnad till varje
 kontur utan byggnad utifrån ändamål och storlek, med en uppskattad kostnad innan det körs. Det
 kräver paketet `anthropic` i projektets venv (`source .venv/bin/activate` och sedan
-`pip install -r requirements.txt`, se `docs/installation.md`) och en API-nyckel i
+`pip install -r requirements.lock`, se `docs/installation.md`) och en API-nyckel i
 `ANTHROPIC_API_KEY`. Starta `byggeditor.py` i samma venv, annars döljs funktionen. Claude får fälten, Topografi 10:s byggnader,
 vägarna och vattnet, moddkatalogen och dina ritningar, men aldrig ortofotot eller
 fastighetsbeteckningar (se `scripts/claude_editor.py` och `tests/test_claude_editor.py`).
@@ -284,6 +284,10 @@ cd editor && npm install && npm run check && npm test && npm run build
 python tests/e2e/mockserver.py 8790 &              # testserver med påhittad data
 node tests/e2e/editor_e2e.js http://127.0.0.1:8790 # webbläsartest (Playwright)
 ```
+
+`npm test` jämför editorns geometri med Python-koden och behöver därför projektets venv aktiv. Samma kommandon,
+och Python-testerna (`pytest tests/`), körs i GitHub Actions vid varje push (`.github/workflows/test.yml`). Där
+kontrolleras också att den incheckade sidan i `tools/editor_dist/` är byggd från den senaste källkoden.
 
 ### Bygga i spelet i stället för i GIANTS Editor
 
@@ -371,7 +375,7 @@ build/<namn>/           färdiga filer per karta (checkas inte in)
 
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 ```
 
 Eller med Docker, där byggeditorn, skripten och avkodaren för modellfilerna följer med

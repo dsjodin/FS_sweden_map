@@ -27,7 +27,7 @@ git checkout claude/sweet-darwin-u1j646   # tills arbetet är ihopslaget med mai
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements.lock
 ```
 
 `rasterio` levereras med GDAL inbyggt, så inga GDAL-paket från apt behövs.
@@ -60,7 +60,13 @@ SLUT
 ```
 
 `UID` och `GID` är din användares (`id -u` och `id -g`), så att filerna som containern skriver
-blir dina. Lämna `ANTHROPIC_API_KEY` tom om Claude inte ska användas. Bygg och starta:
+blir dina. Lämna `ANTHROPIC_API_KEY` tom om Claude inte ska användas. Med `BIND=<adress>` lyssnar
+byggeditorn bara på det nätverkskortet (till exempel serverns adress på hemnätet, eller `127.0.0.1` för
+bara servern själv). Utan den lyssnar den på alla.
+
+Byggeditorn har ingen inloggning. Den stoppar sparningar och andra ändringar som kommer från en annan
+webbsida i webbläsaren, men den som själv når porten kan ändra filerna, starta byggen och använda
+Claude på din API-nyckel. Släpp därför inte fram porten utanför hemnätet. Bygg och starta:
 
 ```bash
 docker compose build

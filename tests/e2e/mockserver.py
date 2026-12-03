@@ -1,7 +1,7 @@
 """Testserver för byggeditorn med påhittad data: ingen riktig kartdata, inga spelfiler och ingen
 API-nyckel behövs. Förhandsvisningen och geometrin är byggeditorns egna, Claude är låtsad.
 
-    python tests/e2e/mockserver.py [port]      # den nya editorn på /, den gamla på /gammal
+    python tests/e2e/mockserver.py [port]      # editorn på /
 
 Det som editorn sparar går att läsa på /api/saved."""
 import json, sys
@@ -11,7 +11,6 @@ sys.path.insert(0, str(REPO / "scripts"))
 import byggeditor, drawings as drawn
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DIST = REPO / "tools" / "editor_dist"
-OLD = REPO / "tools" / "byggeditor.html"
 saved = {}
 import types, tempfile, numpy as np
 from PIL import Image
@@ -92,16 +91,13 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         p = self.path.split("?")[0]
         if p == "/": return self.send(200, (DIST / "index.html").read_bytes(), "text/html; charset=utf-8")
-        if p == "/gammal": return self.send(200, OLD.read_bytes(), "text/html; charset=utf-8")
         if p.startswith("/assets/"):
             f = DIST / "assets" / Path(p).name
             ct = {".js": "text/javascript", ".css": "text/css"}.get(f.suffix, "application/octet-stream")
             if f.exists(): return self.send(200, f.read_bytes(), ct)
         if p == "/api/data": return self.send(200, json.dumps(DATA).encode())
         if p == "/api/saved": return self.send(200, json.dumps(saved).encode())
-        if p == "/js/claude_panel.js": return self.send(200, REPO / "tools" / "claude_panel.js".read_bytes(), "text/javascript")
         if p == "/api/claude": return self.send(200, json.dumps({"available": True, "why": "", **SESS.status()}).encode())
-        if p == "/js/editor3d.js": return self.send(200, REPO / "tools" / "editor3d.js".read_bytes(), "text/javascript")
         if p == "/api/texturer": return self.send(200, json.dumps({"files": ["grass01_diffuse", "mudDark01_diffuse", "asphalt01_diffuse"],
             "unitSize": speltexturer.unit_sizes(), "layers": bm.GROUND_NAMES, "colors": {k: list(v) for k, v in bm.OVERVIEW_COLORS.items()}}).encode())
         if p.startswith("/tex/"): return self.send(200, (TEX / Path(p).name).read_bytes(), "image/png")
@@ -112,8 +108,10 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/api/modell") or p.startswith("/api/tradmodell"):
             return self.send(200, b'{"ok": false, "fel": "inga modeller i testet", "fil": "x.glb"}')
         if p.startswith("/prev/"):
-            f = {"index.png": "nu_index.png", "marklager.png": "nu_marklager.png", "hojd.bin": "nu_hojd.bin"}[Path(p).name]
-            return self.send(200, (pv / f).read_bytes(), "application/octet-stream")
+            f = pv / ("nu_" + Path(p).name)                # samma filer som byggeditor.py serverar under /prev/
+            if f.name in ("nu_index.png", "nu_marklager.png", "nu_hojdandring.png", "nu_hojd.bin") and f.exists():
+                return self.send(200, f.read_bytes(), "application/octet-stream")
+            return self.send(404, b"{}")
         if p == "/api/build": return self.send(200, b'{"running": false, "log": ""}')
         self.send(404, b"{}")
     def do_POST(self):

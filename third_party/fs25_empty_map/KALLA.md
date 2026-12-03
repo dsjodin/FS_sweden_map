@@ -11,6 +11,14 @@ Vi använder det som grund för att generera egna kartor utan MapToPlay. Ändrin
 görs i våra egna skript under `scripts/`, inte här, så att det går att uppdatera
 kopian från källan.
 
+Ändringar i kopian (gör om dem om kopian uppdateras från källan):
+
+- `tools/binfmt.py`, `flat_dem()`: `Image.fromarray(arr)` utan `mode="I;16"`, som Pillow 13 vägrar
+  för en uint16-array (den blir I;16 ändå).
+- `tools/gen_i3d.py`: `build()` och `build_terrain()` tar `emit_layers`, en egen funktion för
+  terrängens lagerblock. `build_map.py` skickar sin, med kartans egna weight-filer, i stället för att
+  skriva över `gen_i3d.emit_layer_block`.
+
 Testbygge av en tom 4×4 km-karta:
 
     python third_party/fs25_empty_map/tools/build.py 4

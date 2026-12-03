@@ -11,6 +11,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import build_map as bm  # noqa: E402
 import drawings as drawn  # noqa: E402
 import water  # noqa: E402
+from analyze_area import Land  # noqa: E402
 
 SIZE = 256
 
@@ -70,15 +71,15 @@ def test_vagdiken_som_vattendiken():
          "dike": {"bredd": 1.2, "djup": 0.5}, "vagren": {"bredd": 1, "typ": "gräs"}}
     cross = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[-40, 40], [40, -50]]}
     ds = drawn.parse([d, cross], w)
-    osm = drawn.apply_land(([], [], [], [], [], []), ds, dict(bm.ROAD_STYLE), dict(bm.WATER_CUT))
-    ditches = [(k, ln) for k, ln in osm[2] if k.startswith("vägdike")]
+    osm = drawn.apply_land(Land([], [], [], [], [], []), ds, dict(bm.ROAD_STYLE), dict(bm.WATER_CUT))
+    ditches = [(k, ln) for k, ln in osm.waterways if k.startswith("vägdike")]
     assert len(ditches) == 2 and all(water.STREAM_PARAMS[k] == (1.2, 0.5) for k, _ in ditches)
     road = ds[0]["geom"]
     for _, ln in ditches:                                    # mitten 2 + 1 + 0,6 m från vägens mitt
         assert abs(road.distance(ln.interpolate(0.5, normalized=True)) - 3.6) < 0.05
-    roads = [(4.0, ln) for c, ln in osm[1]]
+    roads = [(4.0, ln) for c, ln in osm.roads]
     drawn.roadbed(game, w, ds)
-    meshes = water.build_water(game, w, osm[0], osm[2], roads)
+    meshes = water.build_water(game, w, osm.areas, osm.waterways, roads)
     strips = [m for m in meshes if m[0].startswith("stream")]
     assert len(strips) >= 4                                  # två diken, delade där den andra vägen korsar
     for _, verts, _ in strips:                               # remsan är dikets bredd

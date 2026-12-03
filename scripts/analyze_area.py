@@ -14,6 +14,7 @@ Användning:
 import argparse
 import json
 from collections import defaultdict
+from typing import NamedTuple
 
 import numpy as np
 import shapely
@@ -89,6 +90,17 @@ def relation_polygon(rel):
     return outer if not outer.is_empty else None
 
 
+class Land(NamedTuple):
+    """Kartdatan som bygget arbetar med, i SWEREF 99 TM. Från OSM (load_features), där Lantmäteriets
+    data ersätter delar (build_map.load_land), med byggeditorns ritningar (drawings.apply_land)."""
+    areas: list         # [(klass, polygon)]: farmland, forest, barrskog, water, farmyard, residential ...
+    roads: list         # [(vägklass, linje)], vägklasserna i ROAD_CLASSES
+    waterways: list     # [(typ, linje)]: stream, ditch, river ... eller Topografi 10:s klasser
+    rail: list          # [linje]
+    buildings: list     # [polygon]
+    places: list        # [(punkt, namn, typ)]
+
+
 def load_features(osm_path):
     data = json.loads(osm_path.read_text(encoding="utf-8"))
     areas, roads, waterways, rail, buildings, places = [], [], [], [], [], []
@@ -123,7 +135,7 @@ def load_features(osm_path):
             cls = classify_area(tags)
             if cls:
                 areas.append((cls, Polygon(coords).buffer(0)))
-    return areas, roads, waterways, rail, buildings, places
+    return Land(areas, roads, waterways, rail, buildings, places)
 
 
 def stats_for(square, areas, roads, waterways, buildings, places):

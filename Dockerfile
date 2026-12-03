@@ -19,8 +19,8 @@ RUN npm run build                                    # till /src/tools/editor_di
 FROM python:3.12-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends libexpat1 && rm -rf /var/lib/apt/lists/*   # för rasterio
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.lock .
+RUN pip install --no-cache-dir -r requirements.lock
 # Avkodaren för spelets modellformat (GPL-3, ett eget program, se tools/i3d_gpl/README.md), på den
 # provade versionen. Den hamnar bara i avbildningen du bygger själv.
 ARG I3D_COMMIT=c1526968b64be9a6e7de04f1c16e2d0a12ce9446

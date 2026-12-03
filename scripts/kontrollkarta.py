@@ -142,7 +142,7 @@ def main():
         canopy_png(chm, (x0, y0, x1, y1), out / "krontak.png")
 
     osm, _ = bm.load_land(project, world)
-    areas, roads, waterways = osm[0], osm[1], osm[2]
+    areas, roads, waterways = osm.areas, osm.roads, osm.waterways
     inner = world.square()
     forest = [r for c, g in areas if c in ("forest", "barrskog") and g.intersects(inner)
               for r in rings(g.intersection(inner))]

@@ -75,6 +75,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 import water
+from analyze_area import Land
 
 AREA_LAYER = {"gräs": "grass01", "åker": "mudDark01", "gårdsplan": "gravelSmall01",
               "asfaltyta": "asphalt01", "skog": "forestLeaves01", "sudda vägar": "grass01", "tomt": "grass01",
@@ -106,7 +107,7 @@ SPLINE_STEP = 2.0                                                          # m m
 
 def spline(points, kurva=0.0, step=SPLINE_STEP):
     """Kurva genom styrpunkterna (kardinal-spline, Catmull-Rom vid kurva = 1). kurva = 0 ger
-    styrpunkterna som de är. Samma formel som curve() i tools/byggeditor.html."""
+    styrpunkterna som de är. Samma formel som curve() i editor/src/lib/geo.ts."""
     pts = [tuple(map(float, p)) for p in points]
     k = max(0.0, min(1.0, float(kurva or 0)))
     if k == 0 or len(pts) < 3:
@@ -231,7 +232,7 @@ def save_for_editor(build_dir, osm, world):
 
     def rel(coords):
         return [[round(x - world.e0, 1), round(y - world.n0, 1)] for x, y in coords]
-    areas, roads, waterways = osm[0], osm[1], osm[2]
+    areas, roads, waterways = osm.areas, osm.roads, osm.waterways
     vagar = [{"id": feature_id(c, ln), "klass": c, "points": rel(ln.simplify(0.5).coords)}
              for c, ln in roads if ln.intersects(sq)]
     vatten = [{"id": feature_id(k, ln), "klass": k, "linje": True, "points": rel(ln.simplify(0.5).coords)}
@@ -417,7 +418,7 @@ def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
     areas = areas + [("forest", g) for g in areas_of(drawings, {"skog"})] \
                   + [("farmyard", g) for g in areas_of(drawings, {"gårdsplan", "asfaltyta"})] \
                   + [("residential", g) for g in areas_of(drawings, {"tomt"})]
-    return areas, roads, waterways, rail, buildings, places
+    return Land(areas, roads, waterways, rail, buildings, places)
 
 
 def apply_fields(fields, drawings, cut, inner, shrink):
@@ -708,7 +709,7 @@ def tree_types():
 #  "forskjutning": m, "jitter": 0..1, "blandad": bool, "seed": heltal}: träd längs linjen, på en sida
 #  eller båda, forskjutning meter från linjen. {"kind": "plantering", ..., "points": yta, "kant": m}:
 #  träd i ett skakat rutnät inne i ytan, minst kant meter från kanten. Samma seed ger samma träd, och
-#  byggeditorn räknar ut träden på samma sätt (treesOf() i tools/byggeditor.html).
+#  byggeditorn räknar ut träden på samma sätt (treesOf() i editor/src/lib/geo.ts).
 MAX_PLANTED = 5000
 
 

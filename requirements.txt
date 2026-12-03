@@ -1,3 +1,8 @@
+# Paketen som skripten behöver, med lägsta version. Installera från den låsta listan, så att alla
+# datorer och containern får samma versioner:
+#     pip install -r requirements.lock
+# Efter en ändring här (eller för att uppdatera versionerna) görs låsfilen om med uv:
+#     uv pip compile requirements.txt --universal --python-version 3.11 --no-header -o requirements.lock
 shapely>=2.0
 pyproj>=3.6
 numpy>=1.26

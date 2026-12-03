@@ -31,6 +31,7 @@ import build_map as bm
 import drawings as drawn
 import broar
 import water
+from analyze_area import Land
 
 HEIGHT_STEP = 2           # var annan höjdpunkt: 4 m mellan punkterna i 3D-vyn
 
@@ -91,7 +92,7 @@ class Preview:
         lines = [(f["klass"], LineString(ab(f["points"]))) for f in water_ if f.get("linje") and len(f["points"]) >= 2]
         areas = [("water", Polygon(ab(f["points"])).buffer(0)) for f in water_
                  if not f.get("linje") and len(f["points"]) >= 3]
-        return areas, roads, lines, [], [], []
+        return Land(areas, roads, lines, [], [], [])
 
     def _json(self, name):
         path = self.project.build / name

@@ -26,12 +26,18 @@ läste med varje sparning, och servern vägrar (409) om filen har ändrats sedan
 dess, till exempel från en annan flik. Då skrivs inget över.
 
 Ortofotot visas bara här, på dina egna datorer. Servern lyssnar på hela
-hemnätverket men inte utanför det, om routern inte vidarebefordrar porten.
+hemnätverket men inte utanför det, om routern inte vidarebefordrar porten. Med
+--host väljs ett nätverkskort (t.ex. 127.0.0.1 för bara den här datorn).
+
+Servern har ingen inloggning, men vägrar sparningar och andra POST som kommer från en
+annan webbsida i webbläsaren (cross_site). Därmed kan en sida du besöker medan editorn
+är igång inte skriva över filerna, starta byggen eller anrop till Claude.
 
 Användning:
-    python scripts/byggeditor.py [--map tysslinge] [--port 8080]
+    python scripts/byggeditor.py [--map tysslinge] [--port 8080] [--host 0.0.0.0]
 """
 import argparse
+import errno
 import hashlib
 import json
 import re
@@ -49,13 +55,26 @@ from rasterio.windows import from_bounds
 
 from area import ROOT, add_map_argument, open_map
 
-TEMPLATE = ROOT / "tools" / "byggeditor.html"            # den gamla editorn, på /gammal tills den nya har allt
-EDITOR = ROOT / "tools" / "editor_dist"                   # den nya (editor/, byggs med npm run build)
+EDITOR = ROOT / "tools" / "editor_dist"                   # editorn (editor/, byggs med npm run build)
 CATALOG = ROOT / "build" / "mod_katalog"
 MIN_AREA = 12.0          # m², mindre byggnader visas inte
 ORTHO_RES = 1.0          # m per pixel för bakgrunden
 DEFAULT_SIZE = 10.0      # m, för byggnader utan mått i moddens XML
 DOORS = ROOT / "maps" / "modellriktning.json"   # dörrens sida per modell (grader från lokal +z), gemensam för kartorna
+
+
+def cross_site(headers):
+    """Kommer frågan från en annan webbsida i webbläsaren? Webbläsaren sätter Sec-Fetch-Site och Origin
+    själv, och en sida kan inte ändra dem. Frågor utan dem (curl, PowerShell, äldre webbläsare) släpps
+    igenom: de kommer inte från en webbsida."""
+    if (headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
+        return True
+    origin = headers.get("Origin")
+    if not origin:
+        return False
+    if origin == "null":                                 # sandlådor, filer och omdirigeringar mellan sajter
+        return True
+    return urlparse(origin).netloc.lower() != (headers.get("Host") or "").lower()
 
 
 def file_version(path):
@@ -73,7 +92,7 @@ def land_shapes(project, world):
     except SystemExit as e:                  # osm.json saknas: editorn fungerar ändå, utan dessa varningar
         print(f"  Vägar och vatten saknas, så de varningarna blir inte av: {e}", file=sys.stderr)
         return {"roads": [], "water": [], "streams": []}
-    areas, roads, waterways = osm[0], osm[1], osm[2]
+    areas, roads, waterways = osm.areas, osm.roads, osm.waterways
     sq = world.square(-20)
 
     def rel(coords):
@@ -227,8 +246,12 @@ def main():
     parser = argparse.ArgumentParser()
     add_map_argument(parser)
     parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--host", default="0.0.0.0",
+                        help="nätverkskortets adress. Standard 0.0.0.0: alla, så att Windows-datorn når servern")
     args = parser.parse_args()
     project = open_map(args.map)
+    if not (EDITOR / "index.html").exists():
+        sys.exit("tools/editor_dist/index.html saknas: bygg editorn med  cd editor && npm install && npm run build")
 
     import build_map as bm
     import broar
@@ -332,7 +355,7 @@ def main():
         import importlib.util
         import os
         if importlib.util.find_spec("anthropic") is None:
-            return False, "Python-paketet anthropic saknas: pip install -r requirements.txt"
+            return False, "Python-paketet anthropic saknas: pip install -r requirements.lock"
         if os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN") \
                 or (Path.home() / ".config" / "anthropic").exists():
             return True, ""
@@ -361,11 +384,7 @@ def main():
             return str(project.build / mod_name / "maps" / "trees" / art / f"{stage}.i3d")
         return f"{obj.TREE_DIR}/{art}/{stage}.i3d"
 
-    new = EDITOR / "index.html"
-    files = {"/": (new if new.exists() else TEMPLATE, "text/html; charset=utf-8"),
-             "/gammal": (TEMPLATE, "text/html; charset=utf-8"),
-             "/js/editor3d.js": (ROOT / "tools" / "editor3d.js", "text/javascript; charset=utf-8"),
-             "/js/claude_panel.js": (ROOT / "tools" / "claude_panel.js", "text/javascript; charset=utf-8"),
+    files = {"/": (EDITOR / "index.html", "text/html; charset=utf-8"),
              "/prev/index.png": (preview.dir / "nu_index.png", "image/png"),
              "/prev/marklager.png": (preview.dir / "nu_marklager.png", "image/png"),
              "/prev/hojdandring.png": (preview.dir / "nu_hojdandring.png", "image/png"),
@@ -503,7 +522,7 @@ def main():
                     return self.send(200, f.read_bytes(), "image/png")
             if path in files and files[path][0].exists():
                 return self.send(200, files[path][0].read_bytes(), files[path][1])
-            if path.startswith("/assets/"):              # den nya editorns filer (namnen ändras vid varje bygge)
+            if path.startswith("/assets/"):              # editorns filer (namnen ändras vid varje bygge)
                 f = EDITOR / "assets" / Path(path).name
                 types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
                          ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
@@ -521,6 +540,10 @@ def main():
 
         def do_POST(self):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
+            if cross_site(self.headers):
+                return self.send(403, json.dumps({"error": "Frågan kom från en annan webbsida och stoppades. Öppna "
+                                                           "editorn direkt på serverns adress."},
+                                                 ensure_ascii=False).encode())
             if self.path in stores:
                 key, path, empty, opts, *clean = stores[self.path]
                 try:
@@ -591,11 +614,15 @@ def main():
 
     ThreadingHTTPServer.allow_reuse_address = True
     try:
-        server = ThreadingHTTPServer(("0.0.0.0", args.port), Handler)
-    except OSError:
+        server = ThreadingHTTPServer((args.host, args.port), Handler)
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE:
+            sys.exit(f"Kan inte lyssna på {args.host}:{args.port} ({e.strerror}). Stämmer adressen i --host?")
         sys.exit(f"Port {args.port} används redan, troligen av en editor som fortfarande körs. Stoppa den med "
                  f"Ctrl+C i dess terminal eller med: pkill -f byggeditor.py  (eller välj en annan port med --port).")
-    print(f"Byggeditorn körs. Öppna http://<serverns namn eller IP>:{args.port} i webbläsaren. Avsluta med Ctrl+C.")
+    where = "<serverns namn eller IP>" if args.host in ("0.0.0.0", "::", "") else args.host
+    print(f"Byggeditorn körs på {args.host}:{args.port}. Öppna http://{where}:{args.port} i webbläsaren. "
+          "Avsluta med Ctrl+C.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
