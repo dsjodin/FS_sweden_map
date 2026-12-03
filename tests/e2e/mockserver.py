@@ -3,15 +3,17 @@ API-nyckel behövs. Förhandsvisningen och geometrin är byggeditorns egna, Clau
 
     python tests/e2e/mockserver.py [port]      # editorn på /
 
-Det som editorn sparar går att läsa på /api/saved."""
+Det som editorn sparar går att läsa på /api/saved. Sparningarna kontrolleras mot formaten i
+scripts/sparfiler.py som i byggeditor.py, och de som inte stämmer listas på /api/sparfel."""
 import json, sys
 from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts"))
-import byggeditor, drawings as drawn
+import byggeditor, drawings as drawn, sparfiler
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 DIST = REPO / "tools" / "editor_dist"
 saved = {}
+save_errors = []     # sparningar med fel format (sparfiler.problems)
 import types, tempfile, numpy as np
 from PIL import Image
 import build_map as bm, forhandsvisning, speltexturer
@@ -97,6 +99,7 @@ class H(BaseHTTPRequestHandler):
             if f.exists(): return self.send(200, f.read_bytes(), ct)
         if p == "/api/data": return self.send(200, json.dumps(DATA).encode())
         if p == "/api/saved": return self.send(200, json.dumps(saved).encode())
+        if p == "/api/sparfel": return self.send(200, json.dumps(save_errors, ensure_ascii=False).encode())
         if p == "/api/claude": return self.send(200, json.dumps({"available": True, "why": "", **SESS.status()}).encode())
         if p == "/api/texturer": return self.send(200, json.dumps({"files": ["grass01_diffuse", "mudDark01_diffuse", "asphalt01_diffuse"],
             "unitSize": speltexturer.unit_sizes(), "layers": bm.GROUND_NAMES, "colors": {k: list(v) for k, v in bm.OVERVIEW_COLORS.items()}}).encode())
@@ -131,7 +134,12 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/geom":
             return self.send(200, json.dumps(byggeditor.geom_op(json.loads(body))).encode())
         if self.path == "/api/reset":                 # nytt test: glöm det som sparats
-            saved.clear(); return self.send(200, b"{}")
+            saved.clear(); save_errors.clear(); return self.send(200, b"{}")
+        if self.path in sparfiler.KEY_OF_PATH:
+            wrong = sparfiler.problems(sparfiler.KEY_OF_PATH[self.path], body or b"null")
+            if wrong:
+                save_errors.extend(wrong)
+                return self.send(400, json.dumps({"error": "Sparades inte, fel format: " + "; ".join(wrong)}).encode())
         saved[self.path] = json.loads(body or b"null")
         self.send(200, b'{"ok": true}')
 CD = {**{k: DATA[k] for k in ("half", "buildings", "catalog", "treeTypes", "fields")}, "roads": json.loads((proj.build / "vagar.json").read_text()),

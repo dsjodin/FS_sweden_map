@@ -184,6 +184,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(await until(s => D(s).length === n0 + 2), 'Claude: två förslag godkänns');
   await shot('claude');
 
+  const sparfel = await (await fetch(URL + '/api/sparfel')).json();
+  ok(sparfel.length === 0, 'sparningarna har rätt format (sparfiler.py)' + (sparfel.length ? ': ' + sparfel.join(' | ') : ''));
   ok(errs.length === 0, 'inga fel i sidan' + (errs.length ? ': ' + errs.join(' | ') : ''));
   await b.close();
   process.exit(failed ? 1 : 0);

@@ -23,7 +23,8 @@ kartan" kör build_map.py.
 
 Varje fil har en version (början av en SHA-1). Webbsidan skickar versionen den
 läste med varje sparning, och servern vägrar (409) om filen har ändrats sedan
-dess, till exempel från en annan flik. Då skrivs inget över.
+dess, till exempel från en annan flik. Då skrivs inget över. En sparning som inte
+stämmer med filens format (sparfiler.py) vägras också (400), med vad som var fel.
 
 Ortofotot visas bara här, på dina egna datorer. Servern lyssnar på hela
 hemnätverket men inte utanför det, om routern inte vidarebefordrar porten. Med
@@ -283,6 +284,9 @@ def main():
               "/api/fields": ("falt", field_edits, "{}", {"ensure_ascii": False}),
               "/api/broar": ("broar", project.dir / "broar.json", "[]", {"ensure_ascii": False}),
               "/api/kanter": ("kanter", edges, "{}", {}, bm.clean_edges)}
+    # Formatet för varje fil står i sparfiler.py, som också skriver editorns typer.
+    import sparfiler
+    assert {p: k for p, (k, *_) in stores.items()} == sparfiler.KEY_OF_PATH, "sparfiler.FILES och stores skiljer sig"
     lock = threading.Lock()
     import fordon
     import drawings as drawn
@@ -546,6 +550,11 @@ def main():
                                                  ensure_ascii=False).encode())
             if self.path in stores:
                 key, path, empty, opts, *clean = stores[self.path]
+                wrong = sparfiler.problems(key, body or empty)   # fel format: sparas inte (sparfiler.py)
+                if wrong:
+                    print(f"  Sparades inte ({key}): " + "; ".join(wrong), file=sys.stderr)
+                    return self.send(400, json.dumps({"error": "Sparades inte, fel format: " + "; ".join(wrong),
+                                                      "fel": wrong}, ensure_ascii=False).encode())
                 try:
                     value = json.loads(body or empty)
                     if clean:
