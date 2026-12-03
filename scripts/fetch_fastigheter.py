@@ -22,6 +22,7 @@ och filen under data/ checkas inte in.
 import argparse
 import json
 import re
+import ssl
 import sys
 import urllib.error
 import urllib.parse
@@ -41,10 +42,59 @@ class SourceError(Exception):
     pass
 
 
+CA_ISSUERS = bytes.fromhex("06082b06010505073002")      # OID 1.3.6.1.5.5.7.48.2 (AIA, caIssuers)
+_contexts = {}                                           # värd -> SSLContext med kompletterad certifikatkedja
+
+
 def get(url, timeout=120):
+    host = urllib.parse.urlsplit(url).hostname
     req = urllib.request.Request(url, headers=HEADERS)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_contexts.get(host)) as resp:
+            return resp.read()
+    except urllib.error.URLError as e:
+        if not isinstance(e.reason, ssl.SSLCertVerificationError) or host in _contexts:
+            raise
+    try:
+        _contexts[host] = complete_chain(host)      # en server som inte skickar sitt mellancertifikat
+    except (OSError, ValueError, IndexError) as e:
+        raise urllib.error.URLError(f"certifikatet går inte att verifiera, och mellancertifikatet gick inte att "
+                                    f"hämta ({e})") from None
+    with urllib.request.urlopen(req, timeout=timeout, context=_contexts[host]) as resp:
         return resp.read()
+
+
+def issuer_url(der):
+    """Adressen till utfärdarens certifikat (AIA caIssuers) i ett certifikat i DER, eller None."""
+    i = der.find(CA_ISSUERS)
+    if i < 0 or der[i + len(CA_ISSUERS)] != 0x86:  # [6] uniformResourceIdentifier
+        return None
+    n = der[i + len(CA_ISSUERS) + 1]
+    start = i + len(CA_ISSUERS) + 2
+    if n & 0x80:                                     # längd i flera byte
+        k, n = n & 0x7F, int.from_bytes(der[start:start + (n & 0x7F)], "big")
+        start += k
+    return der[start:start + n].decode("ascii", "replace")
+
+
+def complete_chain(host, port=443, levels=3):
+    """En SSLContext som litar på de vanliga rotcertifikaten och kan bygga kedjan till dem med mellancertifikat
+    som hämtas via AIA. Webbläsare gör samma sak när en server bara skickar sitt eget certifikat. Kedjan
+    verifieras fortfarande mot rotcertifikaten, så ett falskt certifikat godtas inte."""
+    print(f"  {host} skickar inte hela certifikatkedjan, hämtar mellancertifikatet ...", flush=True)
+    ctx = ssl.create_default_context()
+    der = ssl.PEM_cert_to_DER_cert(ssl.get_server_certificate((host, port), timeout=30))
+    for _ in range(levels):
+        url = issuer_url(der)
+        if not url:
+            break
+        req = urllib.request.Request(url, headers=HEADERS)
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            der = resp.read()
+        if der.lstrip().startswith(b"-----BEGIN"):
+            der = ssl.PEM_cert_to_DER_cert(der.decode("ascii"))
+        ctx.load_verify_locations(cadata=der)
+    return ctx
 
 
 def _text(url):
