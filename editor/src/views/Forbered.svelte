@@ -261,8 +261,8 @@
           <section class="card">
             <h2>Fastighetsgränser <span class="muted">(valfritt)</span></h2>
             <p class="small muted">Fastigheterna som polygoner. Då blir varje fält ett eget köpbart markområde med resten av
-              fastigheten. Utan dem används Jordbruksverkets block. De hämtas ur kommunernas webbkartor (Örebro och Lekeberg, hela
-              kommunens lager som klipps till kartan), eller laddas upp som GeoJSON.</p>
+              fastigheten. Utan dem används Jordbruksverkets block. De hämtas ur kommunernas webbkartor (Örebro och Lekeberg), eller
+              laddas upp som GeoJSON.</p>
             {#if st.kallor.fastigheter}<p class="ok"><CircleCheck size={15} /><span>Finns, från {when(st.kallor.fastigheter)}.</span></p>{/if}
             <div class="row">
               <button class="btn primary" disabled={working} onclick={fetchParcels}>

@@ -2,9 +2,11 @@
 import json
 import sys
 import urllib.error
+import urllib.parse
 from pathlib import Path
 
 import pytest
+from shapely.geometry import box, shape
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -45,9 +47,28 @@ def web(monkeypatch):
             return CAPS.encode()
         if "request=getfeatures" in url:
             return json.dumps({"type": "FeatureCollection", "features": layers[url.rsplit("=", 1)[1]]}).encode()
+        if url.startswith("https://wfs.test.se/"):
+            return wfs(url)
         raise AssertionError(url)
+
+    def wfs(url):
+        """GeoServer: fastighetsytorna i bbox (öst, norr), med Lantmäteriets fält."""
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        assert q["version"] == ["1.0.0"] and q["srsName"] == ["EPSG:3006"] and q["typeName"] == ["ws:registerenhetsomradesyta"]
+        e0, n0, e1, n1 = (float(v) for v in q["bbox"][0].split(",")[:4])
+        out = []
+        for i, (title, kind, de, dn) in enumerate([("Lanna 1:2", "fastighetsområde", 0, 0), ("Lanna 1:2", "fastighetsområde", 900, 0),
+                                                   ("Lanna s:1", "samfällighetsområde", 0, 400), ("Bort 1:1", "fastighetsområde", 30_000, 0)]):
+            g = square(e + de, n + dn)
+            if shape(g).intersects(box(e0, n0, e1, n1)):
+                out.append({"type": "Feature", "id": f"registerenhetsomradesyta.{i}", "geometry": g,
+                            "properties": {"kommunnamn": "Lekeberg", "fastighet": title, "objekttyp": kind}})
+        return json.dumps({"type": "FeatureCollection", "features": out}).encode()
     monkeypatch.setattr(ff, "get", get)
-    monkeypatch.setattr(ff, "KOMMUNKARTOR", {"test": ("Test", "https://karta.test.se/"), "nere": ("Nere", "https://karta.nere.se/")})
+    monkeypatch.setattr(ff, "KOMMUNKARTOR", {
+        "test": {"namn": "Test", "mycarta": "https://karta.test.se/"},
+        "wfs": {"namn": "Wfs", "wfs": "https://wfs.test.se/geoserver/ws/wfs", "lager": "ws:registerenhetsomradesyta"},
+        "nere": {"namn": "Nere", "mycarta": "https://karta.nere.se/"}})
     return seen
 
 
@@ -71,9 +92,27 @@ def test_hittar_mycarta_och_lagret(web):
 def test_skriver_fastigheterna_inom_kartan(web, project, capsys):
     assert ff.main(["--map", "byn"]) == 0
     data = json.loads((project / "data" / "byn" / "fastigheter.geojson").read_text(encoding="utf-8"))
-    assert [f["properties"]["TITEL"] for f in data["features"]] == ["BY 1:2", "BY S:1"]   # inte den 20 km bort
+    assert sorted(f["properties"]["TITEL"] for f in data["features"]) == \
+        ["BY 1:2", "BY S:1", "LEKEBERG LANNA 1:2", "LEKEBERG LANNA 1:2", "LEKEBERG LANNA S:1"]   # inte de långt bort
+    assert data["features"][2]["properties"]["BESKRIVNING"] == "Fastighetsområde"
     out = capsys.readouterr().out
-    assert "Nere" in out and "svarar inte" in out and "1 fastigheter (2 ytor). Nere saknas." in out
+    assert "Nere" in out and "svarar inte" in out and "2 fastigheter (5 ytor). Nere saknas." in out
+    assert "Objekttyp: fastighetsområde (2), samfällighetsområde (1)" in out
+
+
+def test_wfs_i_rutor_utan_dubbletter(web, monkeypatch):
+    e, n = area.to_sweref(15.0, 59.25)
+    bbox = (e - 1500, n - 1500, e + 1500, n + 1500)
+    assert len(list(ff.tiles(bbox))) == 9
+    feats = ff.fetch_wfs("https://wfs.test.se/geoserver/ws/wfs", "ws:registerenhetsomradesyta", bbox, log=lambda t: None)
+    assert len(feats) == 3                                              # ytan på rutgränsen kommer med en gång
+    monkeypatch.setattr(ff, "SPLIT_AT", 2)                              # serverns gräns nådd: rutan delas
+    calls = len(web)
+    ff.wfs_features("https://wfs.test.se/geoserver/ws/wfs", "ws:registerenhetsomradesyta", bbox)
+    assert len(web) - calls > 1
+    assert ff.as_parcel({"properties": {"KOMMUNNAMN": "Lekeberg", "TRAKT": "Lanna", "BLOCK": "1", "ENHET": "3",
+                                        "OBJEKTTYP": "Fastighetsområde"}})["properties"] == \
+        {"TITEL": "LEKEBERG LANNA 1:3", "BESKRIVNING": "Fastighetsområde"}
 
 
 def test_ingen_fil_utan_fastigheter(web, project, capsys):
