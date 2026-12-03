@@ -184,6 +184,28 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(await until(s => D(s).length === n0 + 2), 'Claude: två förslag godkänns');
   await shot('claude');
 
+  // --- Filer: ladda upp en modd, katalogen läses in igen, och modden tas bort
+  const zip = require('child_process').execFileSync('python3', ['-c', 'import io, sys, zipfile; b = io.BytesIO(); '
+    + 'z = zipfile.ZipFile(b, "w"); z.writestr("modDesc.xml", "<modDesc/>"); z.close(); sys.stdout.buffer.write(b.getvalue())']);
+  await p.click('.bar button:has-text("Filer")');
+  const panel = p.locator('[aria-label="Filer på servern"]');
+  await panel.waitFor();
+  ok(await panel.locator('text=FS25_Saknas.zip').isVisible(), 'Filer: moddar som kartan saknar på servern visas');
+  await panel.locator('input[accept]').setInputFiles([{ name: 'FS25_Ny (1).zip', mimeType: 'application/zip', buffer: zip },
+                                                     { name: 'bild.png', mimeType: 'image/png', buffer: Buffer.from('x') }]);
+  await panel.locator('.mods li', { hasText: 'FS25_Ny' }).waitFor({ timeout: 10000 });
+  ok(await panel.locator('.ups li', { hasText: 'bild.png' }).locator('.err').isVisible(), 'Filer: en okänd fil vägras med en förklaring');
+  ok(await p.waitForFunction(() => window.byggeditor.editor.data.catalog.some(c => c.mod === 'FS25_Ny'), null, { timeout: 10000 })
+    .then(() => true, () => false), 'Filer: katalogen läses in igen efter uppladdningen');
+  ok(await panel.locator('text=Katalogerna är klara').isVisible(), 'Filer: katalogskripten är klara');
+  await shot('filer');
+  p.once('dialog', d => d.accept());
+  await panel.locator('.mods li', { hasText: 'FS25_Ny' }).locator('button').click();
+  ok(await panel.locator('.mods li', { hasText: 'FS25_Ny' }).waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false),
+     'Filer: modden tas bort');
+  await p.keyboard.press('Escape');
+  ok(!(await panel.isVisible()), 'Filer: Esc stänger panelen');
+
   const sparfel = await (await fetch(URL + '/api/sparfel')).json();
   ok(sparfel.length === 0, 'sparningarna har rätt format (sparfiler.py)' + (sparfel.length ? ': ' + sparfel.join(' | ') : ''));
   ok(errs.length === 0, 'inga fel i sidan' + (errs.length ? ': ' + errs.join(' | ') : ''));

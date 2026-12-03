@@ -85,3 +85,16 @@ export interface MapFile {
   finns: boolean; namn: string; storlek: number; tid: string | null; bygger: boolean;
   beroenden: { namn: string; finns: boolean }[];
 }
+
+/** Vad en uppladdad fil kändes igen som (scripts/uppladdning.py). */
+export type UploadSort = 'modd' | 'byggnader' | 'fordon' | 'speltexturer' | 'sparfil';
+export interface ServerFile { fil: string; storlek: number; tid: string }
+/** Panelen Filer (byggeditor.py /api/filer): filerna på servern och katalogskripten efter uppladdningen. */
+export interface FilesInfo {
+  moddar: { namn: string; fil: string; storlek: number | null; tid: string | null; anvands: boolean; prefab: boolean; mapp?: boolean }[];
+  spel: { byggnader: ServerFile[]; fordon: ServerFile[]; speltexturer: ServerFile[] };
+  sparfil: ServerFile[];
+  /** Moddar som kartan beror på men som inte finns i data/mods. */
+  saknas: string[];
+  arbetar: boolean; logg: string; omgang: number; fel: boolean; bygger: boolean; karta: string;
+}

@@ -10,8 +10,10 @@
   import Toasts from './components/Toasts.svelte';
   import Toolbar from './components/Toolbar.svelte';
   import DownloadPanel from './components/DownloadPanel.svelte';
-  import { api } from './lib/api';
+  import FilesPanel from './components/FilesPanel.svelte';
+  import { api, saved } from './lib/api';
   import { claude } from './lib/claude.svelte';
+  import { files } from './lib/filer.svelte';
   import { onKey } from './lib/keys';
   import { editor } from './lib/state.svelte';
   import { ui } from './lib/ui.svelte';
@@ -22,6 +24,9 @@
   let map2d: Map2D | undefined = $state();
   let view3d: View3D | undefined = $state();
   let seen3d = $state(false);
+  /** Filer dras in över fönstret: släpps de laddas de upp till servern (panelen Filer). */
+  let dragging = $state(false);
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes('Files');
 
   $effect(() => { document.documentElement.dataset.theme = ui.theme; });
   $effect(() => { if (editor.view === '3d') seen3d = true; });
@@ -50,6 +55,12 @@
     ui.onPreview = m => view3d?.preview(m);
     ui.refreshMapFile();
     ui.onBuilt = async () => { await load().catch(() => {}); ui.version++; ui.runPreview(); view3d?.reload(); };
+    // Nya moddar, maskiner, spelets texturer eller en importerad sparfil: läs om datan (det som sparats först).
+    files.onChanged = async () => {
+      await saved(); await load().catch(() => {}); view3d?.reload();
+      editor.note('Filerna på servern är uppdaterade och katalogen är inläst.', 'info');
+    };
+    files.refresh();
     claude.view = () => (editor.view === '3d' && view3d?.bounds()) || map2d?.bounds() || [0, 0, 0, 0];
     claude.show = pts => { if (editor.view === '3d') view3d?.lookAt(pts[0]); else map2d?.show(pts); };
     // För testerna (tests/e2e): tillståndet och kartpunkt till skärmpunkt i den vy som visas.
@@ -60,6 +71,14 @@
     return () => window.removeEventListener('keydown', onKey);
   });
 </script>
+
+<svelte:window
+  ondragenter={e => { if (hasFiles(e) && editor.data) { e.preventDefault(); dragging = true; } }}
+  ondragover={e => { if (hasFiles(e) && editor.data) e.preventDefault(); }}
+  ondragleave={e => { if (!e.relatedTarget) dragging = false; }}
+  ondrop={e => { dragging = false;                 // panelens egen yta har redan tagit emot filerna (defaultPrevented)
+                 if (!hasFiles(e) || !editor.data || e.defaultPrevented) return;
+                 e.preventDefault(); if (e.dataTransfer?.files.length) files.upload(e.dataTransfer.files); }} />
 
 {#if error}
   <div class="center"><div class="box"><h2>Kunde inte läsa kartan</h2><p>{error}</p>
@@ -82,6 +101,8 @@
   </div>
   <Catalog />
   <DownloadPanel />
+  <FilesPanel />
+  {#if dragging && !files.open}<div class="dropall" role="presentation"><div>Släpp för att ladda upp till servern</div></div>{/if}
   <Shortcuts />
   <Toasts />
 {/if}
@@ -93,5 +114,8 @@
   .v3 { position: absolute; inset: 0; z-index: 900; }
   .v3.hidden { visibility: hidden; pointer-events: none; }
   .center { display: grid; place-items: center; height: 100%; }
+  .dropall { position: fixed; inset: 0; z-index: 1600; display: grid; place-items: center; pointer-events: none;
+             background: color-mix(in srgb, var(--accent) 18%, transparent); border: 3px dashed var(--accent); }
+  .dropall div { padding: 14px 22px; border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); font-size: 15px; font-weight: 600; }
   .box { max-width: 520px; padding: 20px 24px; background: var(--panel); border-radius: 12px; box-shadow: var(--shadow); }
 </style>

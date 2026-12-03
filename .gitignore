@@ -17,6 +17,8 @@ data/*/savegame*/
 
 # Moddar, spelets maskinfiler och fastighetsgränser: bara på våra egna datorer
 data/mods/
+data/uppladdning/
+data/FS25_speltexturer.zip
 data/fordon/
 data/byggnader/
 data/spel/

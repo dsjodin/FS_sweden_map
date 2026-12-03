@@ -7,12 +7,14 @@
 #   powershell -ExecutionPolicy Bypass -File fordon_export.ps1
 #   powershell -ExecutionPolicy Bypass -File fordon_export.ps1 -Spel "D:\SteamLibrary\steamapps\common\Farming Simulator 25" -UtanBilder
 #
-# Kopiera sedan zip-filen till servern:
-#   scp "$env:USERPROFILE\Downloads\FS25_fordon_data.zip" root@ClaudeVM:~/FS_sweden_map/data/fordon/
+# Med -Server laddas zip-filen upp till byggeditorn, som lägger den i data/fordon och gör om maskinkatalogen:
+#   powershell -ExecutionPolicy Bypass -File fordon_export.ps1 -Server ClaudeVM:8080
+# Utan -Server hamnar den i Hämtade filer, och då släpps den under Filer i byggeditorn.
 param(
     [string]$Spel = "D:\SteamLibrary\steamapps\common\Farming Simulator 25",
     [string]$Ut = "$env:USERPROFILE\Downloads\FS25_fordon_data.zip",
-    [switch]$UtanBilder
+    [switch]$UtanBilder,
+    [string]$Server = ""
 )
 $ErrorActionPreference = "Stop"
 $fordon = Join-Path $Spel "data\vehicles"
@@ -34,4 +36,17 @@ Compress-Archive -Path (Join-Path $tmp "data") -DestinationPath $Ut
 Remove-Item $tmp -Recurse -Force
 $mb = [math]::Round((Get-Item $Ut).Length / 1MB, 1)
 Write-Host "Skrev $Ut ($($filer.Count) filer, $mb MB)."
-Write-Host "Kopiera den till servern: scp `"$Ut`" root@ClaudeVM:~/FS_sweden_map/data/fordon/"
+if ($Server) {
+    # Direkt till byggeditorn (Filer), som lägger filen rätt och gör om katalogen (scripts/uppladdning.py)
+    $url = "http://$Server/api/filer/ladda_upp?namn=$([uri]::EscapeDataString((Split-Path $Ut -Leaf)))&klart=1"
+    Write-Host "Laddar upp till byggeditorn på $Server ..."
+    try { $svar = Invoke-RestMethod -Method Post -Uri $url -InFile $Ut -ContentType "application/zip" }
+    catch {
+        $fel = $_.Exception.Message
+        try { $fel = ($_.ErrorDetails.Message | ConvertFrom-Json).error } catch { }
+        throw "Kunde inte ladda upp till $url. Är byggeditorn igång? ($fel)"
+    }
+    Write-Host "Uppladdad till $($svar.fil). Servern gör om katalogen, och byggeditorn läser in den när den är klar."
+} else {
+    Write-Host "Ladda upp den under Filer i byggeditorn, eller kör skriptet med -Server ClaudeVM:8080 så laddas den upp direkt."
+}

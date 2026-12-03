@@ -388,9 +388,9 @@ def main():
         mods = [(m, p) for m, p in mods if any(w.lower() in m.lower() for w in args.sok)]
     game_dir = Path(args.spel).expanduser()
     games = sorted(game_dir.glob("*.zip")) if game_dir.exists() else []
-    if not mods and not games:
-        sys.exit(f"Inga moddar (zip-filer eller mappar med modDesc.xml) i {folder} och ingen export av spelets "
-                 f"byggnader i {game_dir}.")
+    if not mods and not games:                       # katalogen blir tom, så att en borttagen modd försvinner ur editorn
+        print(f"Inga moddar (zip-filer eller mappar med modDesc.xml) i {folder} och ingen export av spelets "
+              f"byggnader i {game_dir}. Katalogen blir tom.")
     print(f"{len(mods)} moddar i {folder}")
     (OUT / "img").mkdir(parents=True, exist_ok=True)
     items = []
@@ -398,8 +398,8 @@ def main():
         for path in games:
             scan_game(path, items)
     else:
-        print(f"  Spelets byggnader saknas: kör tools/byggnader_export.ps1 på Windows och kopiera zip-filen "
-              f"till {game_dir}.")
+        print(f"  Spelets byggnader saknas: kör tools/byggnader_export.ps1 -Server <serverns namn>:8080 på Windows, "
+              f"eller ladda upp zip-filen under Filer i byggeditorn (den hamnar i {game_dir}).")
     archives = []
     for mod, path in mods:
         if path.is_dir():

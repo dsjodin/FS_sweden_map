@@ -9,9 +9,10 @@ kartan laddas ner och provas i spelet.
 ## Starta
 
 ```bash
-python scripts/mod_katalog.py                    # katalog över byggnaderna i data/mods och i spelet
 python scripts/byggeditor.py --map tysslinge     # öppna http://ClaudeVM:8080 i webbläsaren
 ```
+
+Moddarna och spelets filer laddas upp i editorn, under **Filer** (se nedan).
 
 Med Docker körs editorn med `docker compose up -d` (se [installation.md](installation.md)). `--host` väljer
 nätverkskort, standard är alla, så att Windows-datorn når servern.
@@ -32,6 +33,39 @@ väljs med solen/månen.
 med knappen bredvid: den visar zip-filen och moddarna kartan beror på, och en PowerShell-rad som hämtar
 kartan direkt till spelets mods-mapp.
 
+## Filer
+
+Knappen **Filer** tar filer från Windows-datorn till servern, i stället för scp och ssh. Dra in zip-filerna
+var som helst i editorn, eller i panelen, så känner servern igen vad varje fil är, lägger den där skripten
+letar och gör om katalogerna (`scripts/uppladdning.py`). När det är klart läser editorn in den nya
+katalogen, och nya moddbyggnader och maskiner går att välja direkt. Kartan får dem vid nästa bygge.
+
+| Fil | Känns igen på | Hamnar i | Sedan |
+|---|---|---|---|
+| Modd | `modDesc.xml` överst, eller prefab-paketet med granar | `data/mods/` | moddkatalogen och maskinkatalogen |
+| Spelets byggnader | `byggnader_export.ps1` | `data/byggnader/` | moddkatalogen |
+| Spelets maskiner | `fordon_export.ps1` | `data/fordon/` | maskinkatalogen |
+| Spelets texturer och modeller | `spel_export.ps1` | `data/spel/`, `build/speltexturer/` | `speltexturer.py` |
+| Sparfil | `placeables.xml` och `vehicles.xml` | `data/<namn>/savegame_uppladdad/` | `import_savegame.py` |
+
+En modd med samma namn som en som redan finns ersätter den, så en ny version laddas upp på samma sätt.
+Webbläsarens tillägg för dubbletter, som i `FS25_Lada (1).zip`, tas bort, eftersom spelet bara läser moddar
+vars namn har bokstäver, siffror och understreck. En zip-fil där `modDesc.xml` ligger i en mapp vägras med
+en förklaring, eftersom spelet inte heller läser den. Panelen listar moddarna på servern, vilka av dem kartan
+använder och vilka kartan använder men som saknas på servern. En modd tas bort med papperskorgen.
+
+**Sparfilen** väljs som mapp (`Dokument\My Games\FarmingSimulator2025\savegameN`). Bara `placeables.xml`
+och `vehicles.xml` skickas. Byggnaderna och objekten läggs till i `placeringar.json`, och med rutan
+**Maskiner** ersätter gårdens maskiner startgårdens (se [arbetsgang.md](arbetsgang.md), fas 6).
+
+**Spelets filer** exporteras på Windows-datorn. Panelen visar en PowerShell-rad per exportskript som hämtar
+skriptet från editorn (`/verktyg/<skript>.ps1`) och kör det med `-Server`, så att zip-filen laddas upp
+direkt. Repot behöver därmed inte finnas på Windows-datorn. Utan `-Server` hamnar zip-filen i Hämtade filer,
+och då dras den in i editorn.
+
+Uppladdningen och katalogerna väntar på ett pågående bygge, och tvärtom. Skydden är desamma som för
+sparningarna: en uppladdning från en annan webbsida stoppas, men den som når porten kan ladda upp filer.
+
 ## Byggnader
 
 Klicka på en verklig byggnad (Topografi 10), välj en moddbyggnad, dra och vrid
@@ -43,7 +77,7 @@ bäst i storlek, bland dem som filtret visar. **Placera fritt** sätter ut moddb
 exempel på gårdsplanen.
 
 Spelets egna byggnader (försäljningsställen, produktioner, silor med mera) kommer med i katalogen om du kör
-`tools/byggnader_export.ps1` på Windows-datorn och kopierar zip-filen till `data/byggnader/`. Exporten tar bara
+`tools/byggnader_export.ps1` på Windows-datorn (raden finns under **Filer**). Exporten tar bara
 med XML-filer, butiksbilder och mapEU:s butikslista. I editorn ligger de under **Spelet** i moddlistan, med
 kategorierna `sellingPoints` och `productionPoints`, och blir inga beroenden. Byggnader som hör till spelets andra
 kartor (mapUS med flera) tas bara med om de står i mapEU:s butik, eftersom kartan bara laddar den.
@@ -185,9 +219,8 @@ låter dem vara. Ändringarna sparas i `maps/<namn>/faltandringar.json` och gör
 Läget **Maskiner** visar startgårdens maskiner (från `import_savegame.py --fordon`, se
 [arbetsgang.md](arbetsgang.md)). Dra en maskin för att flytta den, med påkopplade redskap, och vrid med
 <kbd>Q</kbd>/<kbd>E</kbd>. Bygget sätter den på marken där den hamnar. Nya maskiner väljs ur en katalog: kör
-`tools/fordon_export.ps1` på Windows-datorn (spelets maskinfiler och butiksbilder i en zip), kopiera zip-filen till
-`data/fordon/` och kör `python scripts/fordon_katalog.py`. Moddarnas maskiner i `data/mods`
-kommer också med. Ändringarna sparas i `maps/<namn>/fordon_andringar.json`.
+`tools/fordon_export.ps1` på Windows-datorn (spelets maskinfiler och butiksbilder i en zip, raden finns under
+**Filer**). Moddarnas maskiner i `data/mods` kommer också med. Ändringarna sparas i `maps/<namn>/fordon_andringar.json`.
 
 ## Förhandsvisning och 3D
 
@@ -222,16 +255,16 @@ git -C data/verktyg/blender-i3d-importer checkout c1526968b64be9a6e7de04f1c16e2d
 python scripts/modeller.py --katalog             # prova alla byggnader i moddkatalogen
 ```
 
-Spelets marktexturer och trädmodeller hämtas från Windows-datorn: kör `tools/spel_export.ps1`,
-kopiera zip-filen till servern och kör `python scripts/speltexturer.py data/FS25_speltexturer.zip`.
+Spelets marktexturer och trädmodeller hämtas från Windows-datorn med `tools/spel_export.ps1` (raden finns under
+**Filer**), som laddar upp zip-filen till editorn. Servern packar upp den med `speltexturer.py`.
 Spelets egna byggnader som kartan använder (spannmålsmottagningen, gårdshuset, maskinhallen och silon) och
 byggnader ur spelet i katalogen visas som spelets modeller när deras filer finns i `data/spel`. Med byggeditorn igång
 hämtar `spel_export.ps1 -Server ClaudeVM:8080` dem, hela byggnadens mapp, och då görs modellerna om direkt.
 
 Moddarnas modeller lånar ofta texturer ur spelet. `modeller.py` listar dem som saknas
 (`build/modeller/saknas.txt`), och med byggeditorn igång hämtar exportskriptet listan själv:
-`spel_export.ps1 -Server ClaudeVM:8080`. Kör sedan `python scripts/modeller.py --katalog --om` så att
-modellerna görs om med texturerna. Delar vars textur saknas visas i materialets egen färg, och
+`spel_export.ps1 -Server ClaudeVM:8080`. När zip-filen är uppladdad görs modellerna som saknade texturer om
+nästa gång de visas. Från kommandoraden gör `python scripts/modeller.py --katalog --om` om alla på en gång. Delar vars textur saknas visas i materialets egen färg, och
 modeller där alla delar är dolda (spelet tänder en variant) visas med alla varianter. Byggnadernas
 färg kommer ur materialens parametrar (`colorScale`, `colorMat0`) och spelets materialmallar.
 `python scripts/modeller.py --material '<modell>'` visar varje materials shader, texturer och

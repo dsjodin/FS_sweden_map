@@ -30,9 +30,12 @@ Ortofotot visas bara här, på dina egna datorer. Servern lyssnar på hela
 hemnätverket men inte utanför det, om routern inte vidarebefordrar porten. Med
 --host väljs ett nätverkskort (t.ex. 127.0.0.1 för bara den här datorn).
 
+Panelen Filer tar emot moddar, exporterna av spelets filer och sparfiler från Windows-datorn,
+lägger dem rätt och gör om katalogerna (uppladdning.py), så att scp och ssh inte behövs.
+
 Servern har ingen inloggning, men vägrar sparningar och andra POST som kommer från en
 annan webbsida i webbläsaren (cross_site). Därmed kan en sida du besöker medan editorn
-är igång inte skriva över filerna, starta byggen eller anrop till Claude.
+är igång inte skriva över filerna, ladda upp filer, starta byggen eller anrop till Claude.
 
 Användning:
     python scripts/byggeditor.py [--map tysslinge] [--port 8080] [--host 0.0.0.0]
@@ -210,13 +213,20 @@ def prepare(project, world, out):
         backgrounds.append({"name": "Marklager", "file": "bg/marklager.png", "half": world.half})
     if (project.build / "markomraden.png").exists():            # build_map.py: markområdena i olika färger
         backgrounds.append({"name": "Markområden", "file": "bg/markomraden.png", "half": world.half})
-    catalog = json.loads((CATALOG / "katalog.json").read_text(encoding="utf-8")) if (CATALOG / "katalog.json").exists() else []
+    return {"title": project.config.get("title", project.name), "half": world.half,
+            "buildings": blds, "backgrounds": backgrounds, "catalog": load_catalog(),
+            "land": land_shapes(project, world)}, overview
+
+
+def load_catalog():
+    """Moddkatalogen (mod_katalog.py). Läses om när en modd har laddats upp."""
+    path = CATALOG / "katalog.json"
+    catalog = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
     for c in catalog:              # mått saknas i XML-filen: anta 10 × 10 m, kan ändras i editorn
         c["guess"] = not (c.get("width") and c.get("length"))
         if c["guess"]:
             c["width"] = c["length"] = DEFAULT_SIZE
-    return {"title": project.config.get("title", project.name), "half": world.half,
-            "buildings": blds, "backgrounds": backgrounds, "catalog": catalog, "land": land_shapes(project, world)}, overview
+    return catalog
 
 
 def _rings(geom, simplify=0.3):
@@ -329,6 +339,25 @@ def main():
     import kartfil
     map_name = kartfil.mod_name(project)
 
+    import uppladdning
+
+    def after_upload(sorts):
+        """Efter katalogskripten: editorn får den nya katalogen, Claude en ny konversation med den, och
+        modellerna som saknade spelets texturer görs om när de visas nästa gång."""
+        data["catalog"] = load_catalog()
+        claude["session"] = None
+        if "speltexturer" in sorts:
+            n = modeller.forget_incomplete()
+            if n:
+                print(f"  {n} modeller görs om med spelets texturer när de visas")
+    jobs = uppladdning.Jobs(after_upload)
+
+    def upload_info():
+        deps = kartfil.dependencies(project.build / map_name / "modDesc.xml")
+        return {**uppladdning.inventory(project, deps), **jobs.status(), "bygger": build["running"],
+                "karta": project.name,
+                "saknas": [d for d in deps if not kartfil.mod_zip(d, modeller.MODS)]}
+
     def run_build():
         proc = subprocess.Popen([sys.executable, "-u", str(ROOT / "scripts" / "build_map.py"), "--map", project.name],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -428,6 +457,33 @@ def main():
             except (BrokenPipeError, ConnectionResetError):
                 pass                                    # nedladdningen avbröts i webbläsaren
 
+        def upload(self):
+            """POST /api/filer/ladda_upp?namn=<fil>[&klart=1]: filen som den är i kroppen (webbläsaren och
+            exportskripten med -Server). Med klart=1 körs katalogskripten direkt efteråt."""
+            q = parse_qs(urlparse(self.path).query)
+            name = q.get("namn", [""])[0]
+            try:
+                length = int(self.headers.get("Content-Length") or -1)
+            except ValueError:
+                length = -1
+            if length < 0:
+                self.close_connection = True
+                return self.error(411, "Content-Length saknas.")
+            if build["running"]:
+                self.close_connection = True
+                return self.error(409, "Kartan byggs just nu. Ladda upp när bygget är klart.")
+            try:
+                res = uppladdning.receive(self.rfile, length, name, project)
+            except uppladdning.UploadError as e:
+                self.close_connection = True
+                print(f"  Uppladdningen togs inte emot: {e}", file=sys.stderr)
+                return self.error(400, str(e))
+            print(f"  Tog emot {res['fil']} ({uppladdning.LABELS[res['sort']]}"
+                  + (", ersatte den förra" if res["ersatte"] else "") + ")")
+            if q.get("klart", [""])[0] in ("1", "ja", "true"):
+                jobs.add(uppladdning.steps([res["sort"]], project), [res["sort"]])
+            return self.send(200, json.dumps({"ok": True, **res}, ensure_ascii=False).encode())
+
         def do_GET(self):
             path = unquote(self.path.split("?")[0])
             if path == "/api/karta":                     # kartans zip-fil och moddberoenden (kartfil.py)
@@ -477,6 +533,11 @@ def main():
                                                   "versions": versions, "farmSize": obj.FARM_SIZE}).encode())
             if path == "/api/build":
                 return self.send(200, json.dumps(build).encode())
+            if path == "/api/filer":                     # panelen Filer (uppladdning.py)
+                return self.send(200, json.dumps(upload_info(), ensure_ascii=False).encode())
+            if path.startswith("/verktyg/") and Path(path).name in uppladdning.EXPORT_SCRIPTS:
+                # exportskripten till Windows-datorn, så att repot inte behöver finnas där (panelen Filer)
+                return self.send(200, (ROOT / "tools" / Path(path).name).read_bytes(), "text/plain; charset=utf-8")
             if path == "/api/claude":
                 ok, why = claude_available()
                 st = claude["session"].status() if claude["session"] else {"running": False, "proposals": [], "log": []}
@@ -542,12 +603,35 @@ def main():
                     return self.send(200, f.read_bytes(), "image/png")
             self.send(404, b"{}")
 
+        def error(self, code, text):
+            return self.send(code, json.dumps({"error": text}, ensure_ascii=False).encode())
+
         def do_POST(self):
-            body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
             if cross_site(self.headers):
-                return self.send(403, json.dumps({"error": "Frågan kom från en annan webbsida och stoppades. Öppna "
-                                                           "editorn direkt på serverns adress."},
-                                                 ensure_ascii=False).encode())
+                self.close_connection = True              # kroppen läses inte
+                return self.error(403, "Frågan kom från en annan webbsida och stoppades. Öppna editorn direkt på "
+                                       "serverns adress.")
+            if self.path.startswith("/api/filer/ladda_upp"):
+                return self.upload()                     # läses i bitar, kan vara flera GB
+            body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
+            if self.path == "/api/filer/klart":          # efter uppladdningen: katalogerna och sparfilens import
+                req = json.loads(body or b"{}")
+                sorts = [s for s in req.get("sorter", []) if s in uppladdning.SORTS]
+                if build["running"]:
+                    return self.error(409, "Kartan byggs just nu. Försök igen när bygget är klart.")
+                choice = req.get("sparfil") if isinstance(req.get("sparfil"), dict) else None
+                jobs.add(uppladdning.steps(sorts, project, choice), sorts)
+                return self.send(200, json.dumps(jobs.status(), ensure_ascii=False).encode())
+            if self.path == "/api/filer/ta_bort":
+                if build["running"] or jobs.running:
+                    return self.error(409, "Vänta tills bygget eller katalogerna är klara.")
+                try:
+                    name = uppladdning.remove_mod(json.loads(body or b"{}").get("fil", ""))
+                except uppladdning.UploadError as e:
+                    return self.error(404, str(e))
+                print(f"  Moddfilen {name} togs bort ur data/mods")
+                jobs.add(uppladdning.steps(["modd"], project), ["modd"])
+                return self.send(200, json.dumps(jobs.status(), ensure_ascii=False).encode())
             if self.path in stores:
                 key, path, empty, opts, *clean = stores[self.path]
                 wrong = sparfiler.problems(key, body or empty)   # fel format: sparas inte (sparfiler.py)
@@ -615,6 +699,8 @@ def main():
                     return self.send(200, json.dumps(geom_op(json.loads(body or b"{}"))).encode())
                 except (ValueError, KeyError, TypeError) as e:
                     return self.send(400, json.dumps({"error": str(e)}).encode())
+            if self.path == "/api/build" and jobs.running:
+                return self.error(409, "Katalogerna görs om efter uppladdningen. Bygg när det är klart.")
             if self.path == "/api/build" and not build["running"]:
                 build.update(running=True, log="")       # innan tråden startar, så att webbsidan ser bygget direkt
                 threading.Thread(target=run_build, daemon=True).start()

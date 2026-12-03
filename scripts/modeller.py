@@ -800,6 +800,20 @@ def ensure(ref, colors=None):
         return _convert_and_store(ref, key, dst, colors)
 
 
+def forget_incomplete():
+    """Glöm modellerna som saknade texturer, och misslyckandena, så att de görs om nästa gång de behövs. Efter
+    att spelets filer har kommit (speltexturer.py från byggeditorns uppladdning) får de då texturerna, utan att
+    hela katalogen görs om som med --katalog --om. Returnerar hur många som glömdes."""
+    with _lock:
+        idx = index()
+        keep = {k: v for k, v in idx.items() if not v.get("antal_saknade", len(v.get("saknade_texturer") or []))}
+        gone = len(idx) - len(keep) + len(_failed)
+        _failed.clear()
+        if len(keep) != len(idx):
+            (OUT / "index.json").write_text(json.dumps(keep, indent=1, ensure_ascii=False), encoding="utf-8")
+    return gone
+
+
 def _convert_and_store(ref, key, dst, colors=None):
     try:
         with _work:

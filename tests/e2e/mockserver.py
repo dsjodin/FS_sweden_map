@@ -3,6 +3,8 @@ API-nyckel behövs. Förhandsvisningen och geometrin är byggeditorns egna, Clau
 
     python tests/e2e/mockserver.py [port]      # editorn på /
 
+Panelen Filer tar emot filerna med uppladdning.py, i en tillfällig mapp, och katalogskripten är låtsade.
+
 Det som editorn sparar går att läsa på /api/saved. Sparningarna kontrolleras mot formaten i
 scripts/sparfiler.py som i byggeditor.py, och de som inte stämmer listas på /api/sparfel."""
 import json, sys
@@ -44,6 +46,19 @@ np.save(pv / "hojd_bas.npy", (30 + 0.02 * xs + 4 * np.sin(ys / 25.0) + 2 * np.co
 (proj.build / "vatten.json").write_text(json.dumps([{"id": "w1", "klass": "vattendrag", "linje": True, "points": [[-400, 200], [-100, 180], [300, 230]]},
              {"id": "w2", "klass": "vattenyta", "linje": False, "points": [[200, 300], [320, 300], [300, 400], [210, 380]]}]))
 PREV = forhandsvisning.Preview(proj, world)
+import uppladdning as up                       # panelen Filer: riktig mottagning i en tillfällig mapp
+UP = Path(tempfile.mkdtemp())
+up.ROOT, up.MODS, up.GAME_BUILDINGS, up.GAME_VEHICLES = UP, UP / "data" / "mods", UP / "data" / "byggnader", UP / "data" / "fordon"
+up.TEXTURES_ZIP, up.STAGING = UP / "data" / "FS25_speltexturer.zip", UP / "data" / "uppladdning"
+UPROJ = types.SimpleNamespace(name="test", root=UP, dir=UP / "maps" / "test"); UPROJ.dir.mkdir(parents=True)
+def fake_script(argv, write):
+    import time; time.sleep(0.3); write(f"körde {Path(argv[2]).name}\n"); return 0
+def after_upload(sorts):                       # en ny modd blir en ny byggnad i katalogen, som efter mod_katalog.py
+    for m in up.inventory(UPROJ)["moddar"]:
+        if not any(c["mod"] == m["namn"] for c in DATA["catalog"]):
+            DATA["catalog"].append({"path": f"$moddir${m['namn']}/a.i3d", "mod": m["namn"], "name": m["namn"], "category": "uppladdad",
+                                    "file": "a.xml", "width": 10, "length": 10, "thumb": None})
+JOBS = up.Jobs(after_upload, runner=fake_script)
 import threading, claude_editor
 from types import SimpleNamespace as NS
 U = NS(input_tokens=12000, output_tokens=900, cache_read_input_tokens=0, cache_creation_input_tokens=0)
@@ -116,9 +131,24 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, f.read_bytes(), "application/octet-stream")
             return self.send(404, b"{}")
         if p == "/api/build": return self.send(200, b'{"running": false, "log": ""}')
+        if p == "/api/filer": return self.send(200, json.dumps({**up.inventory(UPROJ), **JOBS.status(), "bygger": False,
+                                                                 "karta": "test", "saknas": ["FS25_Saknas"]}).encode())
         self.send(404, b"{}")
     def do_POST(self):
+        if self.path.startswith("/api/filer/ladda_upp"):
+            from urllib.parse import parse_qs, urlparse
+            try:
+                res = up.receive(self.rfile, int(self.headers["Content-Length"]), parse_qs(urlparse(self.path).query)["namn"][0], UPROJ)
+            except up.UploadError as e:
+                return self.send(400, json.dumps({"error": str(e)}).encode())
+            return self.send(200, json.dumps({"ok": True, **res}).encode())
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
+        if self.path == "/api/filer/klart":
+            req = json.loads(body); JOBS.add(up.steps(req["sorter"], UPROJ, req.get("sparfil")), req["sorter"])
+            return self.send(200, json.dumps(JOBS.status()).encode())
+        if self.path == "/api/filer/ta_bort":
+            up.remove_mod(json.loads(body)["fil"]); JOBS.add(up.steps(["modd"], UPROJ), ["modd"])
+            return self.send(200, json.dumps(JOBS.status()).encode())
         if self.path.startswith("/api/claude"):
             req = json.loads(body or b"{}")
             if self.path == "/api/claude/rensa":

@@ -4,6 +4,7 @@
   import FileText from '@lucide/svelte/icons/file-text';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import { claude } from '../lib/claude.svelte';
+  import { files } from '../lib/filer.svelte';
   import { editor } from '../lib/state.svelte';
   import { ui } from '../lib/ui.svelte';
 
@@ -27,6 +28,8 @@
       {#if ui.building}<LoaderCircle size={12} class="spin" /> Bygger …{:else if built}<FileText size={12} /> Byggd{:else}<span class="err"><CircleAlert size={12} /> Bygget misslyckades</span>{/if}
     </button>
   {/if}
+  {#if files.busy}<button class="link" onclick={() => (files.open = true)}><LoaderCircle size={12} class="spin" /> Laddar upp {Math.round(100 * files.progress)} %</button>
+  {:else if files.info?.arbetar}<button class="link" onclick={() => (files.open = true)}><LoaderCircle size={12} class="spin" /> Gör om katalogerna …</button>{/if}
   {#if claude.running}<span class="claude"><LoaderCircle size={12} class="spin" /> Claude arbetar</span>
   {:else if claude.proposals.length}<button class="link claude" onclick={() => (ui.claudeOpen = true)}>{claude.proposals.length} förslag från Claude</button>{/if}
 </footer>

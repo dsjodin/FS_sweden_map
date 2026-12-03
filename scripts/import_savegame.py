@@ -19,7 +19,8 @@ sparfilens (spelets egen karta har likadana vehicles.xml), så fordonen kopieras
 som de är, med position, vridning, utrustning och vad som är kopplat till vad,
 och märks som startgårdens (defaultFarmProperty).
 
-Kopiera först sparfilen från Windows till servern, till exempel:
+Enklast laddas sparfilen upp under Filer i byggeditorn, som sedan kör det här skriptet
+(uppladdning.py). Från kommandoraden: kopiera först sparfilen från Windows till servern, till exempel:
     scp -r "$env:USERPROFILE\\Documents\\My Games\\FarmingSimulator2025\\savegame1" root@ClaudeVM:~/FS_sweden_map/data/tysslinge/
 
 Användning:
