@@ -72,12 +72,22 @@ def output(project, step):
     if rel.startswith("build/"): return project.build / rel[6:]
     if rel.startswith(("raw/", "lm/")): return (project.raw if rel.startswith("raw/") else project.lm) / rel.split("/", 1)[1]
     return project.dir / rel
+import io, zipfile
+def _zip(files):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for n, d in files.items(): z.writestr(n, d)
+    return buf.getvalue()
+up.TOPO.mkdir(parents=True, exist_ok=True)     # ett uttag för Östergötland som kopierats till data/topografi10/
+(up.TOPO / "topografi10_uttag.zip").write_bytes(_zip({"mark_ln05.zip": _zip({"mark_ln05.gpkg": b"x"}), "uttag_ln05.json": b"{}"}))
 for step in ("osm", "valjare", "falt", "hojd", "karta", "kontroll"):          # kartan test är byggd
     f = output(UPROJ, step); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(PICKER if step == "valjare" else "x")
 FAILED = set()
 SCRIPT_STEP = {tuple(cmd): name for name, cmd, _ in pipeline.STEPS}       # samma skript kan vara flera steg (--total)
 def fake_step(argv, write):
     import time; time.sleep(0.25)
+    if Path(argv[2]).name == "uppladdning.py":   # Topografi 10 ur data/topografi10/
+        return up.unpack_topo_folder(write=write)
     i = argv.index("--map")
     step, project = SCRIPT_STEP[(Path(argv[2]).name, *argv[3:i])], kartor.project(argv[i + 1])
     if step == "karta" and project.name not in FAILED:  # första bygget faller som när startgården inte får plats
@@ -187,6 +197,10 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/forbered/hamta":
             todo, skipped = kartor.steps(project, kartor.DATA_STEPS, LM.ok(), bool(req.get("ortofoto")))
             prep(name).add(todo, skipped=skipped, order=kartor.order(kartor.DATA_STEPS)); return self.json(map_status(project))
+        if p == "/api/forbered/topografi":           # som byggeditor.py: uppladdning.py --packa-upp-topografi
+            prep(name).add([("Topografi 10 ur zip-filen", [sys.executable, "-u", str(REPO / "scripts" / "uppladdning.py"),
+                                                           "--packa-upp-topografi"])])
+            return self.json(map_status(project))
         return False
     def do_GET(self):
         name, rest = self.strip()

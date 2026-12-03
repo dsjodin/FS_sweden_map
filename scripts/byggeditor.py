@@ -974,6 +974,15 @@ def main():
                 print(f"  Nytt område för {name}: {project.config['center']}, {project.config['size_m']} m"
                       + (" (OSM hämtas om)" if refetch else ""))
                 return self.send_json(maps.map_status(project))
+            if rest == "/api/forbered/topografi":        # Topografi 10 som ligger som zip-fil i data/topografi10/
+                if why := maps.blocked(name):
+                    return self.error(409, why)
+                if all(z["uppackad"] for z in uppladdning.topo_zips()):
+                    return self.error(400, "Det finns ingen zip-fil att packa upp i data/topografi10/.")
+                script = str(Path(uppladdning.__file__).resolve())
+                maps.prep_jobs(name).add([("Topografi 10 ur zip-filen", [sys.executable, "-u", script,
+                                                                         "--packa-upp-topografi"])])
+                return self.send_json(maps.map_status(project))
             if rest == "/api/forbered/hamta":            # guidens steg: datan, kartan och kontrollkartan
                 req = req or {}
                 if why := maps.blocked(name):

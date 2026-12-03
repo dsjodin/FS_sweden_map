@@ -26,6 +26,11 @@
   let picked = false;
   let pending = $state<{ lat: number; lon: number; size: number } | null>(null);
   let message = $state<{ text: string; kind: 'ok' | 'fel' } | null>(null);
+  let unpacking = $state(false);                       // guiden packar upp Topografi 10 (steg 2)
+  const topoZips = $derived(st?.topografi_zip ?? []);
+  const topoPending = $derived(topoZips.filter(z => !z.uppackad));
+  const size = (b: number) => b >= 1e9 ? `${(b / 1e9).toLocaleString('sv-SE', { maximumFractionDigits: 1 })} GB`
+                                   : `${Math.max(1, Math.round(b / 1e6))} MB`;
   let lmUser = $state('');
   let lmPassword = $state('');
   let lmEdit = $state(false);
@@ -88,6 +93,10 @@
     else note(`${chosen.map(f => f.name).join(', ')} är uppladdad${chosen.length > 1 ? 'e' : ''}.`);
     await guide.refresh();
   }
+  async function unpackTopo() {
+    try { await guide.unpackTopo(); unpacking = true; }
+    catch (e) { note((e as Error).message, 'fel'); }
+  }
   async function fetchData() {
     try { await guide.fetchData(ortho); step = 3; showLog = false; }
     catch (e) { note((e as Error).message, 'fel'); }
@@ -95,6 +104,12 @@
 
   guide.onDone = () => {
     frameKey++;                                          // områdesväljaren kan vara omgjord
+    if (unpacking) {
+      unpacking = false;
+      if (guide.jobs?.fel) note(`Topografi 10 gick inte att packa upp: ${guide.jobs.steg.find(s => s.orsak)?.orsak ?? 'se loggen'}`, 'fel');
+      else note('Topografi 10 är uppackad.');
+      return;
+    }
     if (guide.jobs?.fel) note('Ett steg misslyckades. Se loggen.', 'fel');
   };
   $effect(() => {                                        // första gången: steget som kartan har kommit till
@@ -210,15 +225,24 @@
           <section class="card">
             <h2>Topografi 10 {#if st.lan_namn}<span class="muted">för {st.lan_namn}</span>{/if}</h2>
             <p class="small muted">Lantmäteriets vägar, vattendrag och byggnader. Byggeditorns konturer att sätta byggnader på kommer
-              härifrån. Ladda ner <i>Topografi 10 Nedladdning, vektor</i> för länet från Geotorget (GeoPackage) och släpp zip-filen här.
-              Den är gemensam för alla kartor i länet.</p>
+              härifrån. Ladda ner <i>Topografi 10 Nedladdning, vektor</i> från Geotorget (GeoPackage) och ladda upp zip-filen här.
+              En stor fil kan i stället kopieras till <code>data/topografi10/</code> på servern och packas upp därifrån. Den är
+              gemensam för alla kartor i länet.</p>
             {#if st.topografi_finns}
               <p class="ok"><CircleCheck size={15} /><span>Finns på servern{#if st.lan}{' '}för län {st.lan}{/if}.</span></p>
             {:else}
               <p class="warn"><CircleAlert size={15} /><span>Saknas{#if st.topografi.length}{' '}(finns för län {st.topografi.join(', ')}){/if}.
                 Utan den används OSM för vägar och vatten, och editorn har inga konturer.</span></p>
             {/if}
+            {#each topoZips as z (z.fil)}
+              <p class="small" class:muted={z.uppackad}><code>data/topografi10/{z.fil}</code> ({size(z.storlek)})
+                {z.uppackad ? 'är uppackad.' : 'är inte uppackad än.'}</p>
+            {/each}
             <div class="row">
+              {#if topoPending.length}
+                <button class="btn primary" disabled={working} onclick={unpackTopo}>
+                  {#if unpacking && working}<LoaderCircle size={15} class="spin" />Packar upp …{:else}Packa upp{/if}</button>
+              {/if}
               <button class="btn" disabled={files.busy} onclick={() => topoInput?.click()}>
                 {#if files.busy}<LoaderCircle size={15} class="spin" />{:else}<Upload size={15} />{/if}Ladda upp Topografi 10 …</button>
               {#if files.busy}<span class="small muted">{Math.round(files.progress * 100)} %</span>{/if}

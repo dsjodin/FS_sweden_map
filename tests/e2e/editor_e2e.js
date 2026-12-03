@@ -249,6 +249,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(await p.locator('text=Saknas').first().isVisible(), 'Guiden: Topografi 10 saknas för länet');
   await p.locator('input[accept=".zip,.gpkg"]').setInputFiles({ name: 'byggnadsverk_ln18.gpkg', mimeType: 'application/octet-stream', buffer: Buffer.from('gpkg') });
   ok(await p.locator('text=Finns på servern').waitFor({ timeout: 8000 }).then(() => true, () => false), 'Guiden: Topografi 10 laddas upp för länet');
+  ok(await p.locator('text=topografi10_uttag.zip').isVisible(), 'Guiden: zip-filen i data/topografi10/ visas');
+  await p.click('button:has-text("Packa upp")');
+  ok(await p.locator('text=Topografi 10 är uppackad').waitFor({ timeout: 8000 }).then(() => true, () => false),
+     'Guiden: Topografi 10 packas upp från servern');
+  ok(await p.locator('p', { hasText: 'topografi10_uttag.zip' }).filter({ hasText: 'är uppackad.' }).isVisible() && !(await p.locator('button:has-text("Packa upp")').count()),
+     'Guiden: zip-filen visas som uppackad');
   await shot('guide_data');
   await p.click('button:has-text("Nästa: hämta och bygg")');
   await p.click('button:has-text("Hämta datan och bygg")');

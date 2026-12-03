@@ -116,6 +116,8 @@ export interface MapStatus {
   inaktuell: string[];
   /** Länen (länskoder) som Topografi 10 finns för på servern, och om kartans län är ett av dem. */
   topografi: string[]; topografi_finns: boolean;
+  /** Zip-filerna med Topografi 10 i data/topografi10/ på servern, och om de är uppackade. */
+  topografi_zip?: { fil: string; storlek: number; uppackad: boolean }[];
   byggd: string | null; kontrollkarta: boolean;
   /** Guiden kör steg, eller kartan byggs. */
   arbetar: boolean; bygger: boolean; oppen?: boolean;

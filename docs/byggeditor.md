@@ -84,7 +84,7 @@ katalogen, och nya moddbyggnader och maskiner går att välja direkt. Kartan få
 | Spelets maskiner | `fordon_export.ps1` | `data/fordon/` | maskinkatalogen |
 | Spelets texturer och modeller | `spel_export.ps1` | `data/spel/`, `build/speltexturer/` | `speltexturer.py` |
 | Sparfil | `placeables.xml` och `vehicles.xml` | `data/<namn>/savegame_uppladdad/` | `import_savegame.py` |
-| Topografi 10 | `<tema>_ln<NN>.gpkg`, ensam eller i en zip-fil | `data/topografi10/ln<NN>/` | inget, läses vid nästa bygge |
+| Topografi 10 | `<tema>_ln<NN>.gpkg`, ensam, i en zip-fil eller i en zip per tema och län i en zip-fil | `data/topografi10/ln<NN>/` | inget, läses vid nästa bygge |
 | Fastighetsgränser | GeoJSON med polygoner | `data/<namn>/fastigheter.geojson` | inget, läses vid nästa bygge |
 
 En modd med samma namn som en som redan finns ersätter den, så en ny version laddas upp på samma sätt.
