@@ -39,4 +39,4 @@ COPY tools/ tools/
 COPY third_party/ third_party/
 COPY --from=editor /src/tools/editor_dist tools/editor_dist
 EXPOSE 8080
-CMD ["python", "scripts/byggeditor.py", "--map", "tysslinge", "--port", "8080"]
+CMD ["python", "scripts/byggeditor.py", "--port", "8080"]

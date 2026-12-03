@@ -15,6 +15,7 @@ export interface SavegameChoice { byggnader: boolean; fordon: boolean }
 
 export const SORT_LABEL: Record<UploadSort, string> = {
   modd: 'modd', byggnader: 'spelets byggnader', fordon: 'spelets maskiner', speltexturer: 'spelets texturer', sparfil: 'sparfil',
+  topografi10: 'Topografi 10', fastigheter: 'fastighetsgränser',
 };
 const SAVEGAME = ['placeables.xml', 'vehicles.xml'];
 

@@ -14,6 +14,7 @@
   import Undo2 from '@lucide/svelte/icons/undo-2';
   import Upload from '@lucide/svelte/icons/upload';
   import { claude } from '../lib/claude.svelte';
+  import MapSwitcher from './MapSwitcher.svelte';
   import { files } from '../lib/filer.svelte';
   import { MODES, modeDef, toolDef } from '../lib/modes';
   import { editor } from '../lib/state.svelte';
@@ -28,7 +29,7 @@
 
 <header class="bar">
   <div class="row1">
-    <div class="brand" title={editor.data?.title}>{editor.data?.title || 'Byggeditor'}</div>
+    <MapSwitcher title={editor.data?.title || 'Byggeditor'} />
     <nav class="modes" aria-label="Lägen">
       {#each MODES as m (m.id)}
         <button class="mode" class:on={editor.mode === m.id} onclick={() => editor.setMode(m.id)} title="{m.label} ({m.key})">
@@ -85,7 +86,6 @@
   .row1 { display: flex; align-items: center; gap: 8px; height: 50px; padding: 0 10px; }
   .row2 { display: flex; align-items: center; gap: 4px; height: 42px; padding: 0 10px; border-top: 1px solid var(--line);
           background: var(--panel-2); overflow-x: auto; scrollbar-width: none; }
-  .brand { font-weight: 650; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 6px; }
   .modes { display: flex; gap: 2px; padding: 3px; background: var(--panel-2); border-radius: 8px; }
   .mode { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px; border: 0; border-radius: 6px;
           background: transparent; cursor: pointer; color: var(--muted); white-space: nowrap; }
@@ -110,5 +110,5 @@
   .build { height: 34px; }
   :global(.spin) { animation: spin 1s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (max-width: 1250px) { .mode span { display: none; } .brand { display: none; } }
+  @media (max-width: 1250px) { .mode span { display: none; } }
 </style>

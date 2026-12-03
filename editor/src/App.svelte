@@ -14,6 +14,7 @@
   import { api, saved } from './lib/api';
   import { claude } from './lib/claude.svelte';
   import { files } from './lib/filer.svelte';
+  import { rootUrl } from './lib/kartor.svelte';
   import { onKey } from './lib/keys';
   import { editor } from './lib/state.svelte';
   import { ui } from './lib/ui.svelte';
@@ -43,6 +44,7 @@
   async function load() {
     const d = await api.data();
     editor.load(d);
+    document.title = `${d.title} – Byggeditor`;
   }
 
   onMount(() => {
@@ -81,8 +83,9 @@
                  e.preventDefault(); if (e.dataTransfer?.files.length) files.upload(e.dataTransfer.files); }} />
 
 {#if error}
-  <div class="center"><div class="box"><h2>Kunde inte läsa kartan</h2><p>{error}</p>
-    <p class="muted">Kör <code>python scripts/byggeditor.py &lt;kartmapp&gt;</code> och ladda om sidan.</p></div></div>
+  <div class="center"><div class="box"><h2>Kunde inte öppna kartan</h2><p>{error}</p>
+    <p class="muted">En ny karta behöver sin data innan den går att redigera. Det görs i guiden.</p>
+    <div class="row"><a class="btn primary" href="forbered">Förbered kartan</a><a class="btn" href={rootUrl()}>Alla kartor</a></div></div></div>
 {:else if !editor.data}
   <div class="center muted">Läser kartan …</div>
 {:else}
@@ -117,5 +120,6 @@
   .dropall { position: fixed; inset: 0; z-index: 1600; display: grid; place-items: center; pointer-events: none;
              background: color-mix(in srgb, var(--accent) 18%, transparent); border: 3px dashed var(--accent); }
   .dropall div { padding: 14px 22px; border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); font-size: 15px; font-weight: 600; }
+  a.btn { text-decoration: none; }
   .box { max-width: 520px; padding: 20px 24px; background: var(--panel); border-radius: 12px; box-shadow: var(--shadow); }
 </style>

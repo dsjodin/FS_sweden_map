@@ -49,3 +49,14 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             fn()
     print("byggeditor: ok")
+
+
+def test_kartans_adress():
+    assert byggeditor.split_map_path("/k/tysslinge/api/data") == ("tysslinge", "/api/data")
+    assert byggeditor.split_map_path("/k/vreta_2/") == ("vreta_2", "/")
+    assert byggeditor.split_map_path("/k/vreta_2") == ("vreta_2", "")
+    assert byggeditor.split_map_path("/k/a/assets/x.js") == ("a", "/assets/x.js")
+    assert byggeditor.split_map_path("/api/kartor") == (None, "/api/kartor")
+    assert byggeditor.split_map_path("/") == (None, "/")
+    for bad in ("/k/../api/data", "/k/Tysslinge/api/data", "/k//api", "/k/a.b/"):
+        assert byggeditor.split_map_path(bad)[0] is None

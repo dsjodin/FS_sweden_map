@@ -24,29 +24,34 @@ kartor.
 
 ## Så byggs en karta
 
-Skripten på servern hämtar datan och bygger en färdig modd (`scripts/build_map.py`). I byggeditorn, en
-webbsida som körs på servern, sätts byggnader ut och mark, vägar, vatten, träd, startgård och fält ritas
-eller ändras. Moddar, spelets filer och sparfiler laddas upp till servern under **Filer** i byggeditorn, och
-kartan laddas ner därifrån och provas i spelet. Därmed behövs varken scp eller ssh i det dagliga arbetet.
+Allt görs i byggeditorn, en webbsida som körs på servern och öppnas från Windows-datorn
+(`http://ClaudeVM:8080`). Startsidan listar kartorna. **Ny karta** söker fram en ort eller tar en punkt i
+kartan, och guiden för kartan tar det sedan steg för steg:
+
+1. **Område**: områdesväljaren med OpenStreetMap och statistik per kartstorlek. Flytta rutan, välj storlek
+   och tryck **Använd området**.
+2. **Data**: Lantmäteriets konto (från serverns `.env`, annars ett formulär), Topografi 10 för länet och
+   fastighetsgränserna (valfritt) laddas upp, och ortofotot väljs till eller bort.
+3. **Hämta och bygg**: Jordbruksverkets fält, Lantmäteriets höjdmodell, marktäcke och träd, sedan kartan
+   och kontrollkartan, med status för varje steg.
+
+Sedan öppnas kartan i editorn. Där sätts byggnader ut och mark, vägar, vatten, träd, startgård och fält
+ritas eller ändras. Moddar, spelets filer och sparfiler laddas upp under **Filer**, och kartan laddas ner
+därifrån och provas i spelet. Kartväljaren i editorns verktygsfält byter karta. Därmed behövs varken scp
+eller ssh i det dagliga arbetet.
 
 ```bash
-# 1. Skapa kartan från ett ortnamn (eller --center LAT,LON)
+python scripts/byggeditor.py            # eller docker compose up -d, se docs/installation.md
+```
+
+Samma steg går att köra från skalet, till exempel på en server utan webbläsare:
+
+```bash
 python scripts/new_map.py vreta --title "Vreta kloster" --place "Vreta kloster, Linköping"
-
-# 2. Hämta OSM och bygg områdesväljaren
-python scripts/pipeline.py --map vreta --only osm analys valjare
-
-# 3. Öppna maps/vreta/omradesval.html, flytta rutan och välj storlek.
-#    För in mittpunkt och storlek i maps/vreta/area.json och bygg om väljaren
-#    om du ändrade något.
-
-# 4. Hämta resten och bygg kartan (Lantmäteriets steg kräver LM_USER och LM_PASSWORD)
+python scripts/pipeline.py --map vreta --only osm analys valjare   # maps/vreta/omradesval.html
 export LM_USER=ditt-användarnamn
 read -rsp "Lösenord: " LM_PASSWORD && echo && export LM_PASSWORD
 python scripts/pipeline.py --map vreta --from falt
-
-# 5. Bygg ut kartan i byggeditorn, http://ClaudeVM:8080. Moddarna laddas upp där, under Filer.
-python scripts/byggeditor.py --map vreta
 ```
 
 Varje fas, och det som är valfritt (fastighetsgränser, granar, placering i spelets byggläge), beskrivs i
