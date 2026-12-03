@@ -113,6 +113,8 @@ def test_wfs_i_rutor_utan_dubbletter(web, monkeypatch):
     assert ff.as_parcel({"properties": {"KOMMUNNAMN": "Lekeberg", "TRAKT": "Lanna", "BLOCK": "1", "ENHET": "3",
                                         "OBJEKTTYP": "Fastighetsområde"}})["properties"] == \
         {"TITEL": "LEKEBERG LANNA 1:3", "BESKRIVNING": "Fastighetsområde"}
+    assert ff.as_parcel({"properties": {"fastighet": "Lanna 1:4", "objekttyp": "outrett fastighetsområde"}})["properties"] == \
+        {"TITEL": "LANNA 1:4", "BESKRIVNING": "Fastighetsområde, outrett"}         # kommer med i bygget
 
 
 def test_ingen_fil_utan_fastigheter(web, project, capsys):

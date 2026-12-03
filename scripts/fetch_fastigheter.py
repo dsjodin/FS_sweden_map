@@ -215,6 +215,8 @@ def as_parcel(f):
     if not name and p.get("trakt"):
         name = f"{p['trakt']} {p.get('block') or ''}:{p.get('enhet') or ''}"
     kind = str(p.get("objekttyp") or "")
+    if kind.lower().startswith("outrett "):         # gränsen är inte utredd, men det är en fastighet ändå
+        kind = f"{kind[8:]}, outrett"
     title = " ".join(str(x) for x in (p.get("kommunnamn"), name) if x).strip().upper()
     props = {"TITEL": title if name else "", "BESKRIVNING": kind[:1].upper() + kind[1:]}
     return {"type": "Feature", "properties": props, "geometry": f.get("geometry")}
