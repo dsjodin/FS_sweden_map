@@ -187,3 +187,90 @@ def test_listan_visar_vilka_moddar_kartan_anvander(server):
     inv = up.inventory(server.project)
     assert {m["namn"]: m["anvands"] for m in inv["moddar"]}["FS25_Lada"] is False
     assert inv["spel"] == {"byggnader": [], "fordon": [], "speltexturer": []} and inv["sparfil"] == []
+
+
+def test_topografi10_packas_upp_per_lan(server, monkeypatch):
+    topo = server.root / "data" / "topografi10"
+    monkeypatch.setattr(up, "TOPO", topo)
+    data = zip_bytes({"Topografi10/GPKG/byggnadsverk_ln18.gpkg": b"gpkg", "Topografi10/GPKG/Mark_LN18.gpkg": b"mark",
+                      "Topografi10/las_mig.txt": b"x"})
+    res = send(server, "topografi10_ln18 (1).zip", data)
+    assert res["sort"] == "topografi10" and not res["ersatte"]
+    assert (topo / "ln18" / "byggnadsverk_ln18.gpkg").read_bytes() == b"gpkg"
+    assert (topo / "ln18" / "mark_ln18.gpkg").read_bytes() == b"mark"
+    assert sorted(p.name for p in topo.rglob("*") if p.is_file()) == ["byggnadsverk_ln18.gpkg", "mark_ln18.gpkg"]
+    res = send(server, "vagar_ln3.gpkg", b"vag")                 # en enskild fil, länet med två siffror
+    assert res["sort"] == "topografi10" and (topo / "ln03" / "vagar_ln3.gpkg").read_bytes() == b"vag"
+    assert send(server, "byggnadsverk_ln18.gpkg", b"ny")["ersatte"]
+    assert up.steps(["topografi10"], server.project) == []
+
+
+def test_fastighetsgranser_till_kartan(server):
+    fc = {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"TITEL": "Tysslinge 1:2"},
+         "geometry": {"type": "Polygon", "coordinates": [[[15, 59], [15.01, 59], [15.01, 59.01], [15, 59]]]}}]}
+    res = send(server, "fastigheter.geojson", json.dumps(fc).encode())
+    dst = server.root / "data" / "test" / "fastigheter.geojson"
+    assert res["sort"] == "fastigheter" and json.loads(dst.read_text()) == fc
+    points = {"type": "FeatureCollection", "features": [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [15, 59]}}]}
+    for body in (json.dumps(points).encode(), b"inte json", b"[]"):
+        with pytest.raises(up.UploadError):
+            send(server, "fel.geojson", body)
+    assert json.loads(dst.read_text()) == fc                      # den förra filen finns kvar
+    with pytest.raises(up.UploadError, match="kartans"):       # utan karta (startsidan, exportskripten)
+        up.receive(io.BytesIO(json.dumps(fc).encode()), len(json.dumps(fc)), "f.geojson", None)
+    with pytest.raises(up.UploadError, match="kartans"):
+        up.receive(io.BytesIO(b"<x/>"), 4, "placeables.xml", None)
+
+
+def test_utan_karta(server):
+    send(server, "FS25_Lada.zip", zip_bytes(MOD))
+    info = up.inventory(None)
+    assert [m["namn"] for m in info["moddar"]] == ["FS25_Lada"] and info["sparfil"] == []
+    assert up.steps(["sparfil", "modd"], None) == up.steps(["modd"], None)      # sparfilen kräver en karta
+
+
+def test_kon_stoppar_vid_fel_och_visar_stegen():
+    ran = []
+
+    def runner(argv, write):
+        ran.append(argv[0])
+        write(f"kör {argv[0]}\n")
+        return 1 if argv[0] == "b" else 0
+    done = threading.Event()
+    jobs = up.Jobs(lambda sorts: done.set(), runner, stop_on_error=True)
+    jobs.add([("A", ["a"]), ("B", ["b"]), ("C", ["c"])], skipped=[("X", "konto saknas")])
+    assert done.wait(5)
+    for _ in range(50):
+        if not jobs.running:
+            break
+        time.sleep(0.02)
+    st = jobs.status()
+    assert ran == ["a", "b"] and st["fel"] and not st["arbetar"]
+    assert [(s["titel"], s["status"]) for s in st["steg"]] == [("X", "hoppad"), ("A", "klar"), ("B", "fel"), ("C", "avbruten")]
+    assert st["steg"][0]["orsak"] == "konto saknas"
+
+
+def test_kon_far_miljon(monkeypatch):
+    seen = {}
+
+    class Proc:
+        stdout = iter(["ok\n"])
+
+        def wait(self):
+            return 0
+
+    def popen(argv, **kw):
+        seen.update(kw)
+        return Proc()
+    monkeypatch.setattr(up.subprocess, "Popen", popen)
+    jobs = up.Jobs(env=lambda: {"LM_USER": "anna"})
+    assert jobs._run(["x"], lambda t: None) == 0 and seen["env"] == {"LM_USER": "anna"}
+    up.Jobs()._run(["x"], lambda t: None)
+    assert seen["env"] is None
+
+
+def test_kon_visar_stegen_i_ordning():
+    jobs = up.Jobs(runner=lambda argv, write: 0)
+    jobs.add([("A", ["a"]), ("C", ["c"])], skipped=[("B", "saknas")], order=["A", "B", "C"])
+    assert [s["titel"] for s in jobs.status()["steg"]] == ["A", "B", "C"]

@@ -1,9 +1,12 @@
 """Testserver för byggeditorn med påhittad data: ingen riktig kartdata, inga spelfiler och ingen
 API-nyckel behövs. Förhandsvisningen och geometrin är byggeditorns egna, Claude är låtsad.
 
-    python tests/e2e/mockserver.py [port]      # editorn på /
+    python tests/e2e/mockserver.py [port]      # startsidan på /, editorn för kartan test på /k/test/
 
 Panelen Filer tar emot filerna med uppladdning.py, i en tillfällig mapp, och katalogskripten är låtsade.
+Startsidan och guiden använder kartor.py i samma tillfälliga mapp. Guidens steg är låtsade: de skriver
+bara filerna som stegen skulle ha skrivit, och områdesväljaren är en liten sida med knappen Använd området.
+Alla kartor får samma påhittade editordata.
 
 Det som editorn sparar går att läsa på /api/saved. Sparningarna kontrolleras mot formaten i
 scripts/sparfiler.py som i byggeditor.py, och de som inte stämmer listas på /api/sparfel."""
@@ -47,10 +50,44 @@ np.save(pv / "hojd_bas.npy", (30 + 0.02 * xs + 4 * np.sin(ys / 25.0) + 2 * np.co
              {"id": "w2", "klass": "vattenyta", "linje": False, "points": [[200, 300], [320, 300], [300, 400], [210, 380]]}]))
 PREV = forhandsvisning.Preview(proj, world)
 import uppladdning as up                       # panelen Filer: riktig mottagning i en tillfällig mapp
+import area, kartor, new_map, pipeline
 UP = Path(tempfile.mkdtemp())
 up.ROOT, up.MODS, up.GAME_BUILDINGS, up.GAME_VEHICLES = UP, UP / "data" / "mods", UP / "data" / "byggnader", UP / "data" / "fordon"
-up.TEXTURES_ZIP, up.STAGING = UP / "data" / "FS25_speltexturer.zip", UP / "data" / "uppladdning"
-UPROJ = types.SimpleNamespace(name="test", root=UP, dir=UP / "maps" / "test"); UPROJ.dir.mkdir(parents=True)
+up.TEXTURES_ZIP, up.STAGING, up.TOPO = UP / "data" / "FS25_speltexturer.zip", UP / "data" / "uppladdning", UP / "data" / "topografi10"
+area.ROOT, area.MAPS = UP, UP / "maps"         # startsidan och guiden (kartor.py) i samma mapp
+new_map._nominatim = lambda path, params: {"address": {"ISO3166-2-lvl4": "SE-T"}}     # Örebro län, utan nätet
+PLACES = [{"namn": "Vreta kloster, Linköpings kommun, Östergötlands län", "lat": 58.4898, "lon": 15.5129},
+          {"namn": "Vreta, Uppsala kommun", "lat": 59.98, "lon": 17.55}]
+UPROJ = kartor.create("test", 59.2, 15.0, 2048, "test")
+OUTPUTS = {"osm": "raw/osm.json", "valjare": "omradesval.html", "falt": "raw/jbv_skiften.geojson", "hojd": "lm/hojd/dtm_area.tif",
+           "marktacke": "lm/vektor/marktacke_test", "trad": "lm/trad.json", "ortofoto": "lm/ortofoto/ortofoto.tif",
+           "karta": "build/zip", "kontroll": "build/kontrollkarta/index.html"}
+PICKER = ("<!doctype html><meta charset='utf-8'><title>Områdesväljaren</title><p>Områdesväljaren (test)</p>"
+          "<button id='use' onclick=\"parent.postMessage({typ: 'omradesval', lat: 58.5, lon: 15.52, size: 2048}, location.origin)\">"
+          "Använd området</button>")
+def output(project, step):
+    """Filen som ett steg i guiden skriver (kartor.sources och kartor.phase läser dem)."""
+    rel = OUTPUTS[step]
+    if rel == "build/zip": return project.build / f"{project.config['mod_name']}.zip"
+    if rel.startswith("build/"): return project.build / rel[6:]
+    if rel.startswith(("raw/", "lm/")): return (project.raw if rel.startswith("raw/") else project.lm) / rel.split("/", 1)[1]
+    return project.dir / rel
+for step in ("osm", "valjare", "falt", "hojd", "karta", "kontroll"):          # kartan test är byggd
+    f = output(UPROJ, step); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(PICKER if step == "valjare" else "x")
+SCRIPT_STEP = {tuple(cmd): name for name, cmd, _ in pipeline.STEPS}       # samma skript kan vara flera steg (--total)
+def fake_step(argv, write):
+    import time; time.sleep(0.25)
+    i = argv.index("--map")
+    step, project = SCRIPT_STEP[(Path(argv[2]).name, *argv[3:i])], kartor.project(argv[i + 1])
+    if step in OUTPUTS:                        # analys skriver bara statistik till områdesväljaren
+        f = output(project, step); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(PICKER if step == "valjare" else "x")
+    write(f"körde {Path(argv[2]).name} för {project.name}\n"); return 0
+PREP, LM = {}, kartor.LmKonto({})
+def prep(name):
+    return PREP.setdefault(name, up.Jobs(runner=fake_step, stop_on_error=True))
+def map_status(p):
+    j = PREP.get(p.name)
+    return {**kartor.status(p), "steg": j.status() if j else None, "arbetar": bool(j and j.running), "bygger": False, "lm": LM.status()}
 def fake_script(argv, write):
     import time; time.sleep(0.3); write(f"körde {Path(argv[2]).name}\n"); return 0
 def after_upload(sorts):                       # en ny modd blir en ny byggnad i katalogen, som efter mod_katalog.py
@@ -105,10 +142,54 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body, ct="application/json"):
         self.send_response(code); self.send_header("Content-Type", ct); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    def json(self, value, code=200): return self.send(code, json.dumps(value, ensure_ascii=False).encode())
+    def strip(self):
+        """Kartans adress /k/<namn>/... som byggeditor.py: (namn, resten). Resten blir self.path för anropen nedan."""
+        name, rest = byggeditor.split_map_path(self.path.split("?")[0])
+        if name: self.path = rest + ("?" + self.path.split("?", 1)[1] if "?" in self.path else "")
+        return name, rest
+    def guide_get(self, name, p):
+        if p == "/api/kartor":
+            out = [{**map_status(kartor.project(k["namn"])), "oppen": False} for k in kartor.overview()]
+            return self.json({"kartor": out, "lm": LM.status(), "storlekar": list(new_map.SIZES), "uppladdning": False})
+        if p == "/api/plats":
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query).get("q", [""])[0].lower()
+            return self.json([x for x in PLACES if q and q in x["namn"].lower()])
+        if not name: return False
+        try: project = kartor.project(name)
+        except kartor.MapError as e: return self.json({"error": str(e)}, 404)
+        if p == "/api/forbered": return self.json(map_status(project))
+        if p == "/omradesval.html": return self.send(200, (project.dir / "omradesval.html").read_bytes(), "text/html; charset=utf-8")
+        if p.startswith("/kontrollkarta/"): return self.send(200, b"<!doctype html><p>Kontrollkartan</p>", "text/html; charset=utf-8")
+        return False
+    def guide_post(self, name, p, req):
+        if p == "/api/lm": LM.set(req.get("anvandare"), req.get("losenord")); return self.json(LM.status())
+        if p == "/api/kartor/ny":
+            try: project = kartor.create(req.get("namn"), req.get("lat"), req.get("lon"), req.get("storlek", 4096), req.get("titel"))
+            except kartor.MapError as e: return self.json({"error": str(e)}, 400)
+            todo, skipped = kartor.steps(project, kartor.AREA_STEPS, LM.ok())
+            prep(project.name).add(todo, skipped=skipped, order=kartor.order(kartor.AREA_STEPS))
+            return self.json(map_status(project))
+        if p == "/api/kartor/ta_bort":
+            if req.get("bekrafta") != req.get("namn"): return self.json({"error": "Skriv kartans namn"}, 400)
+            return self.json({"ok": True, "borttaget": kartor.remove(req["namn"])})
+        if not name: return False
+        project = kartor.project(name)
+        if p == "/api/omrade":
+            refetch = kartor.set_area(project, req["lat"], req["lon"], req["size"])
+            todo, skipped = kartor.steps(project, kartor.AREA_STEPS if refetch else kartor.AREA_STEPS[1:], LM.ok())
+            prep(name).add(todo, skipped=skipped, order=kartor.order(kartor.DATA_STEPS)); return self.json(map_status(project))
+        if p == "/api/forbered/hamta":
+            todo, skipped = kartor.steps(project, kartor.DATA_STEPS, LM.ok(), bool(req.get("ortofoto")))
+            prep(name).add(todo, skipped=skipped, order=kartor.order(kartor.DATA_STEPS)); return self.json(map_status(project))
+        return False
     def do_GET(self):
+        name, rest = self.strip()
         p = self.path.split("?")[0]
-        if p == "/": return self.send(200, (DIST / "index.html").read_bytes(), "text/html; charset=utf-8")
-        if p.startswith("/assets/"):
+        if p in ("/", "/forbered"): return self.send(200, (DIST / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if self.guide_get(name, p) is not False: return
+        if "/assets/" in p:
             f = DIST / "assets" / Path(p).name
             ct = {".js": "text/javascript", ".css": "text/css"}.get(f.suffix, "application/octet-stream")
             if f.exists(): return self.send(200, f.read_bytes(), ct)
@@ -135,14 +216,17 @@ class H(BaseHTTPRequestHandler):
                                                                  "karta": "test", "saknas": ["FS25_Saknas"]}).encode())
         self.send(404, b"{}")
     def do_POST(self):
+        name, rest = self.strip()
         if self.path.startswith("/api/filer/ladda_upp"):
             from urllib.parse import parse_qs, urlparse
             try:
-                res = up.receive(self.rfile, int(self.headers["Content-Length"]), parse_qs(urlparse(self.path).query)["namn"][0], UPROJ)
+                res = up.receive(self.rfile, int(self.headers["Content-Length"]), parse_qs(urlparse(self.path).query)["namn"][0],
+                                 kartor.project(name) if name else None)
             except up.UploadError as e:
                 return self.send(400, json.dumps({"error": str(e)}).encode())
             return self.send(200, json.dumps({"ok": True, **res}).encode())
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
+        if self.guide_post(name, self.path, json.loads(body or b"{}") if body[:1] in (b"{", b"") else {}) is not False: return
         if self.path == "/api/filer/klart":
             req = json.loads(body); JOBS.add(up.steps(req["sorter"], UPROJ, req.get("sparfil")), req["sorter"])
             return self.send(200, json.dumps(JOBS.status()).encode())
@@ -164,7 +248,7 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/geom":
             return self.send(200, json.dumps(byggeditor.geom_op(json.loads(body))).encode())
         if self.path == "/api/reset":                 # nytt test: glöm det som sparats
-            saved.clear(); save_errors.clear(); return self.send(200, b"{}")
+            saved.clear(); save_errors.clear(); LM.set(None, None); return self.send(200, b"{}")
         if self.path in sparfiler.KEY_OF_PATH:
             wrong = sparfiler.problems(sparfiler.KEY_OF_PATH[self.path], body or b"null")
             if wrong:

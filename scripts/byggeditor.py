@@ -33,12 +33,20 @@ hemnätverket men inte utanför det, om routern inte vidarebefordrar porten. Med
 Panelen Filer tar emot moddar, exporterna av spelets filer och sparfiler från Windows-datorn,
 lägger dem rätt och gör om katalogerna (uppladdning.py), så att scp och ssh inte behövs.
 
+Servern har alla kartor i maps/. Startsidan (/) listar dem och skapar nya, editorn för en karta ligger på
+/k/<namn>/ och guiden som hämtar dess data på /k/<namn>/forbered (kartor.py). Editorns anrop är relativa,
+så de hamnar under kartans adress. En karta förbereds (open_session) första gången den öppnas, och högst
+Maps.MAX_OPEN hålls i minnet. --map förbereder en karta direkt vid start.
+
 Servern har ingen inloggning, men vägrar sparningar och andra POST som kommer från en
 annan webbsida i webbläsaren (cross_site). Därmed kan en sida du besöker medan editorn
-är igång inte skriva över filerna, ladda upp filer, starta byggen eller anrop till Claude.
+är igång inte skriva över filerna, ladda upp filer, skapa eller ta bort kartor, starta byggen
+eller anrop till Claude.
 
 Användning:
     python scripts/byggeditor.py [--map tysslinge] [--port 8080] [--host 0.0.0.0]
+
+LM_USER och LM_PASSWORD i miljön är Lantmäteriets konto för guiden (annars formuläret i guiden).
 """
 import argparse
 import errno
@@ -48,6 +56,8 @@ import re
 import subprocess
 import sys
 import threading
+import types
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
@@ -57,7 +67,11 @@ import rasterio
 from PIL import Image
 from rasterio.windows import from_bounds
 
-from area import ROOT, add_map_argument, open_map
+import kartor
+import modeller
+import new_map
+import uppladdning
+from area import ROOT, add_map_argument
 
 EDITOR = ROOT / "tools" / "editor_dist"                   # editorn (editor/, byggs med npm run build)
 CATALOG = ROOT / "build" / "mod_katalog"
@@ -253,17 +267,10 @@ def geom_op(req):
     return {"polygons": _rings(out, float(req.get("simplify", 0.3)))}
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    add_map_argument(parser)
-    parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--host", default="0.0.0.0",
-                        help="nätverkskortets adress. Standard 0.0.0.0: alla, så att Windows-datorn når servern")
-    args = parser.parse_args()
-    project = open_map(args.map)
-    if not (EDITOR / "index.html").exists():
-        sys.exit("tools/editor_dist/index.html saknas: bygg editorn med  cd editor && npm install && npm run build")
-
+def open_session(project, shared):
+    """Allt som hör till en karta i editorn: datan (prepare), förhandsvisningen, bygget, Claude och sparfilerna.
+    get(handler, path) och post(handler, path, body) svarar på kartans adresser utan /k/<namn> (path som
+    '/api/data'). get returnerar False för en adress som inte finns. shared är Maps (kön och spärrarna)."""
     import build_map as bm
     import broar
     world = bm.World(project)
@@ -339,25 +346,6 @@ def main():
     import kartfil
     map_name = kartfil.mod_name(project)
 
-    import uppladdning
-
-    def after_upload(sorts):
-        """Efter katalogskripten: editorn får den nya katalogen, Claude en ny konversation med den, och
-        modellerna som saknade spelets texturer görs om när de visas nästa gång."""
-        data["catalog"] = load_catalog()
-        claude["session"] = None
-        if "speltexturer" in sorts:
-            n = modeller.forget_incomplete()
-            if n:
-                print(f"  {n} modeller görs om med spelets texturer när de visas")
-    jobs = uppladdning.Jobs(after_upload)
-
-    def upload_info():
-        deps = kartfil.dependencies(project.build / map_name / "modDesc.xml")
-        return {**uppladdning.inventory(project, deps), **jobs.status(), "bygger": build["running"],
-                "karta": project.name,
-                "saknas": [d for d in deps if not kartfil.mod_zip(d, modeller.MODS)]}
-
     def run_build():
         proc = subprocess.Popen([sys.executable, "-u", str(ROOT / "scripts" / "build_map.py"), "--map", project.name],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -417,8 +405,7 @@ def main():
             return str(project.build / mod_name / "maps" / "trees" / art / f"{stage}.i3d")
         return f"{obj.TREE_DIR}/{art}/{stage}.i3d"
 
-    files = {"/": (EDITOR / "index.html", "text/html; charset=utf-8"),
-             "/prev/index.png": (preview.dir / "nu_index.png", "image/png"),
+    files = {"/prev/index.png": (preview.dir / "nu_index.png", "image/png"),
              "/prev/marklager.png": (preview.dir / "nu_marklager.png", "image/png"),
              "/prev/hojdandring.png": (preview.dir / "nu_hojdandring.png", "image/png"),
              "/prev/hojd.bin": (preview.dir / "nu_hojd.bin", "application/octet-stream"),
@@ -426,6 +413,348 @@ def main():
              "/bg/overview.png": (overview, "image/png"),
              "/bg/marklager.png": (project.build / "marklager.png", "image/png"),
              "/bg/markomraden.png": (project.build / "markomraden.png", "image/png")}
+
+    def get(self, path):
+        if path == "/api/karta":                     # kartans zip-fil och moddberoenden (kartfil.py)
+            return self.send(200, json.dumps({**kartfil.info(project.build, map_name, modeller.MODS),
+                                              "bygger": build["running"]}, ensure_ascii=False).encode())
+        if path.startswith("/karta/"):
+            if build["running"]:
+                return self.send(409, json.dumps({"error": "Kartan byggs just nu, vänta tills bygget är klart."},
+                                                 ensure_ascii=False).encode())
+            rest = path[len("/karta/"):]
+            if rest == f"{map_name}.zip":
+                f = project.build / rest
+            elif rest.startswith("moddar/") and rest.endswith(".zip"):
+                f = kartfil.dependency_zip(project.build, map_name, rest[len("moddar/"):-4], modeller.MODS)
+            else:
+                f = None
+            if f and f.is_file():
+                return self.send_file(f, "application/zip", f.name)
+            return self.send(404, json.dumps({"error": "Filen finns inte. Bygg kartan först."}, ensure_ascii=False).encode())
+        if path == "/api/data":
+            placed = json.loads(store.read_text(encoding="utf-8")) if store.exists() else []
+            doors = json.loads(DOORS.read_text(encoding="utf-8")) if DOORS.exists() else {}
+            saved = json.loads(drawings.read_text(encoding="utf-8")) if drawings.exists() else []
+            chosen = json.loads(start.read_text(encoding="utf-8")) if start.exists() else {}
+            pls = json.loads(imported.read_text(encoding="utf-8")) if imported.exists() else []
+            gone = json.loads(removed.read_text(encoding="utf-8")) if removed.exists() else []
+            fedits = json.loads(field_edits.read_text(encoding="utf-8")) if field_edits.exists() else {}
+            versions = {key: file_version(path) for key, path, *_ in stores.values()}
+            return self.send(200, json.dumps({**data, "placed": placed, "doors": doors, "drawings": saved,
+                                              "treeTypes": drawn.tree_types(), "genTrees": generated_trees(),
+                                              "start": chosen, "fields": build_fields(), **vehicles(),
+                                              "roads": build_json("vagar.json"), "waters": build_json("vatten.json"),
+                                              "fieldsBase": build_json("falt_bas.json"),
+                                              "landAreas": build_json("markytor.json"),
+                                              "kanter": bm.load_edges(project),
+                                              "broar": broar.load(project),
+                                              "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,
+                                              "waterAreas": drawn.WATER_AREAS,
+                                              "roadStyle": {k: v for k, v in bm.ROAD_STYLE.items()},
+                                              "placements": pls, "placementsRemoved": gone,
+                                              "fieldEdits": fedits, "sites": build_sites(),
+                                              "millSize": obj.MILL_SIZE, "millFile": obj.GRAIN_MILL, "fruits": obj.EDITOR_FRUITS,
+                                              "millTrigger": mill_trigger(),
+                                              # spelets gårdsbyggnader (obj.FARM) för 3D-vyn
+                                              "farmBuildings": [{"file": b["file"], "dx": b["dx"], "dz": b["dz"],
+                                                                 "ry": float(b["rot"].split()[1])} for b in obj.FARM],
+                                              "versions": versions, "farmSize": obj.FARM_SIZE}).encode())
+        if path == "/api/build":
+            return self.send(200, json.dumps(build).encode())
+        if path == "/api/claude":
+            ok, why = claude_available()
+            st = claude["session"].status() if claude["session"] else {"running": False, "proposals": [], "log": []}
+            return self.send(200, json.dumps({"available": ok, "why": why, **st}, ensure_ascii=False).encode())
+        if path == "/prev/ruta":
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                win = preview.window(float(q["x"][0]), float(q["y"][0]), min(float(q["r"][0]), 400))
+            except (KeyError, ValueError):
+                win = None
+            return self.send(200, json.dumps(win or {"ok": False}).encode())
+        if path in ("/api/modell", "/api/tradmodell"):
+            q = parse_qs(urlparse(self.path).query)
+            ref = q.get("ref", [""])[0] if path == "/api/modell" else tree_ref(q.get("stage", [""])[0])
+            if not ref:
+                return self.send(400, b'{"ok": false, "fel": "ingen modell"}')
+            try:                                     # egna färger på en miljöbyggnad (farger.py): {"id": "#rrggbb"}
+                colors = json.loads(q.get("farger", ["{}"])[0]) if path == "/api/modell" else None
+            except ValueError:
+                colors = None
+            rep = modeller.ensure(ref, colors if isinstance(colors, dict) else None)
+            glb = modeller.OUT / rep["fil"]
+            version = int(glb.stat().st_mtime) if glb.exists() else 0      # ny URL när filen görs om
+            return self.send(200, json.dumps({**rep, "url": f"modell/{rep['fil']}?v={version}"},
+                                             ensure_ascii=False).encode())
+        if path == "/api/material":                  # modellens material för färgvalet (modeller.material_list)
+            ref = parse_qs(urlparse(self.path).query).get("ref", [""])[0]
+            try:
+                return self.send(200, json.dumps({"ok": True, "material": modeller.material_list(ref)},
+                                                 ensure_ascii=False).encode())
+            except (modeller.ModelError, ValueError, OSError, SyntaxError) as e:      # SyntaxError: trasig XML
+                return self.send(200, json.dumps({"ok": False, "fel": str(e)}, ensure_ascii=False).encode())
+        if path.startswith("/modell/"):
+            f = modeller.OUT / Path(path).name
+            if f.suffix == ".glb" and f.exists():
+                return self.send(200, f.read_bytes(), "model/gltf-binary", "public, max-age=31536000, immutable")
+        if path == "/api/texturer":
+            return self.send(200, json.dumps(textures()).encode())
+        if path.startswith("/tex/"):
+            f = tex_dir / Path(path).name
+            if f.suffix == ".png" and f.exists():
+                return self.send(200, f.read_bytes(), "image/png")
+        if path in files and files[path][0].exists():
+            return self.send(200, files[path][0].read_bytes(), files[path][1])
+        if path.startswith("/fimg/"):
+            f = vehicle_catalog / "img" / Path(path).name
+            if f.exists():
+                return self.send(200, f.read_bytes(), "image/png")
+        if path.startswith("/img/"):
+            f = (CATALOG / "img" / Path(path).name)
+            if f.exists():
+                return self.send(200, f.read_bytes(), "image/png")
+        return False
+
+    def post(self, path, body):
+        if path in stores:
+            key, fpath, empty, opts, *clean = stores[path]
+            wrong = sparfiler.problems(key, body or empty)   # fel format: sparas inte (sparfiler.py)
+            if wrong:
+                print(f"  Sparades inte ({key}): " + "; ".join(wrong), file=sys.stderr)
+                return self.send(400, json.dumps({"error": "Sparades inte, fel format: " + "; ".join(wrong),
+                                                  "fel": wrong}, ensure_ascii=False).encode())
+            try:
+                value = json.loads(body or empty)
+                if clean:
+                    value = clean[0](value)              # kanter: rensas som bygget läser dem
+            except ValueError:
+                return self.send(400, b'{"error": "ogiltig JSON"}')
+            expected = self.headers.get("X-Version")   # saknas från sidor som inte skickar den: ingen kontroll
+            with lock:                                   # jämför och skriv i ett svep
+                if expected is not None and expected != file_version(fpath):
+                    return self.send(409, json.dumps({"conflict": key, "version": file_version(fpath)}).encode())
+                fpath.write_text(json.dumps(value, indent=1, **opts) + "\n", encoding="utf-8")
+                version = file_version(fpath)
+            count = len(value) if isinstance(value, list) else None
+            return self.send(200, json.dumps({"ok": True, "version": version, "count": count}).encode())
+        if path.startswith("/api/claude"):
+            req = json.loads(body or b"{}")
+            ok, why = claude_available()
+            if not ok:
+                return self.send(409, json.dumps({"error": why}, ensure_ascii=False).encode())
+            sess = claude_session(reset=path == "/api/claude/ny")
+            if path == "/api/claude/ny":
+                return self.send(200, b'{"ok": true}')
+            if path == "/api/claude/rensa":
+                with sess.lock:
+                    sess.proposals = [p for p in sess.proposals if p["id"] not in set(req.get("ids", []))]
+                return self.send(200, b'{"ok": true}')
+            if sess.running:
+                return self.send(409, json.dumps({"error": "Claude arbetar redan"}, ensure_ascii=False).encode())
+            state = req.get("state") or {}
+            if path == "/api/claude/byggnader" and req.get("uppskatta"):
+                try:
+                    est = sess.estimate(state, req.get("endast_utan", True), req.get("mod") or None)
+                except Exception as e:
+                    return self.send(502, json.dumps({"error": f"{type(e).__name__}: {e}"}, ensure_ascii=False).encode())
+                return self.send(200, json.dumps(est).encode())
+            if path == "/api/claude/byggnader":
+                job = (sess.auto_buildings, (state, req.get("endast_utan", True), req.get("mod") or None))
+            elif path == "/api/claude" and (req.get("text") or "").strip():
+                job = (sess.ask, (req["text"].strip(), state))
+            else:
+                return self.send(400, b'{"error": "tom fraga"}')
+            sess.running = True                  # innan tråden startar, så att editorn ser att det pågår
+            threading.Thread(target=job[0], args=job[1], daemon=True).start()
+            return self.send(200, b'{"started": true}')
+        if path == "/api/preview":
+            if not preview.ready():
+                return self.send(409, json.dumps({"error": "Bygg kartan en gång (med den här versionen av "
+                                                           "build_map.py) så finns underlaget."}).encode())
+            req = json.loads(body or b"{}")
+            try:
+                result = preview.compute(req.get("drawings", []), req.get("kanter"), req.get("broar"))
+            except forhandsvisning.Busy as e:
+                return self.send(409, json.dumps({"error": f"Bygget skriver underlaget ({e}), försök igen om "
+                                                           "en stund."}).encode())
+            return self.send(200, json.dumps(result).encode())
+        if path == "/api/geom":
+            try:
+                return self.send(200, json.dumps(geom_op(json.loads(body or b"{}"))).encode())
+            except (ValueError, KeyError, TypeError) as e:
+                return self.send(400, json.dumps({"error": str(e)}).encode())
+        if path == "/api/build" and not build["running"] and (why := shared.blocked(project.name)):
+            return self.error(409, why)
+        if path == "/api/build" and not build["running"]:
+            build.update(running=True, log="")       # innan tråden startar, så att webbsidan ser bygget direkt
+            threading.Thread(target=run_build, daemon=True).start()
+            return self.send(200, b'{"started": true}')
+        return self.send(409, b"{}")
+
+    def reload_catalog():
+        """Efter katalogskripten: den nya katalogen, och Claude en ny konversation med den."""
+        data["catalog"] = load_catalog()
+        claude["session"] = None
+
+    def busy():
+        return build["running"] or bool(claude["session"] and claude["session"].running)
+
+    return types.SimpleNamespace(project=project, get=get, post=post, build=build, busy=busy,
+                                 reload_catalog=reload_catalog)
+
+
+def split_map_path(path):
+    """'/k/tysslinge/api/data' -> ('tysslinge', '/api/data'). Utan kartprefix: (None, path). Ett ogiltigt namn
+    ger också (None, path), så att frågan inte når någon karta."""
+    m = re.match(r"^/k/([^/]+)(/.*)?$", path)
+    if not m or not kartor.NAME.match(m.group(1)):
+        return None, path
+    return m.group(1), m.group(2) or ""
+
+
+class Maps:
+    """Kartorna som servern har öppna. En karta förbereds (open_session) första gången den efterfrågas, vilket
+    tar några sekunder, och högst MAX_OPEN hålls i minnet. En karta som byggs eller där Claude arbetar stängs
+    inte. Här finns också det som är gemensamt: uppladdningarnas kö, guidens kö per karta och LM-kontot."""
+    MAX_OPEN = 2
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.open = OrderedDict()                  # namn -> session, senast använd sist
+        self.opening = {}                          # namn -> lås medan kartan förbereds
+        self.prep = {}                             # namn -> uppladdning.Jobs för guidens steg
+        self.lm = kartor.LmKonto()
+        self.jobs = uppladdning.Jobs(self.after_upload)
+
+    def session(self, name):
+        with self.lock:
+            if name in self.open:
+                self.open.move_to_end(name)
+                return self.open[name]
+            lock = self.opening.setdefault(name, threading.Lock())
+        with lock:
+            with self.lock:
+                if name in self.open:
+                    return self.open[name]
+            project = kartor.project(name)
+            if self.preparing(name):
+                raise kartor.MapError(f"Datan för {name} hämtas just nu. Öppna editorn när guiden är klar.")
+            print(f"Förbereder kartan {name} ...")
+            try:
+                sess = open_session(project, self)
+            except Exception as e:                     # t.ex. en karta vars data inte är hämtad
+                raise kartor.MapError(f"Kartan {name} kunde inte öppnas ({type(e).__name__}: {e}). "
+                                      "Hämta datan i guiden först.") from None
+            with self.lock:
+                self.open[name] = sess
+                for old in list(self.open)[:-1]:
+                    if len(self.open) <= self.MAX_OPEN:
+                        break
+                    if not self.open[old].busy():
+                        del self.open[old]
+                        print(f"  Stängde {old} (högst {self.MAX_OPEN} kartor öppna)")
+            return sess
+
+    def get_open(self, name):
+        with self.lock:
+            return self.open.get(name)
+
+    def drop(self, name):
+        """Glöm kartans session: nästa fråga förbereder den på nytt (ny data, nytt område, borttagen)."""
+        with self.lock:
+            self.open.pop(name, None)
+
+    def building(self, name=None):
+        with self.lock:
+            return [n for n, s in self.open.items() if s.build["running"] and name in (None, n)]
+
+    def preparing(self, name):
+        jobs = self.prep.get(name)
+        return bool(jobs and jobs.running)
+
+    def prep_jobs(self, name):
+        with self.lock:
+            if name not in self.prep:
+                self.prep[name] = uppladdning.Jobs(lambda sorts, n=name: self.drop(n), stop_on_error=True,
+                                                   env=self.lm.env)
+            return self.prep[name]
+
+    def blocked(self, name, building_ok=False):
+        """Varför kartan inte kan byggas eller få ny data just nu, annars None."""
+        if self.jobs.running:
+            return "Katalogerna görs om efter uppladdningen. Försök igen när det är klart."
+        if self.preparing(name):
+            return "Guiden hämtar data till kartan. Försök igen när den är klar."
+        if not building_ok and self.building(name):
+            return "Kartan byggs just nu. Försök igen när bygget är klart."
+        return None
+
+    def after_upload(self, sorts):
+        """Efter katalogskripten: de öppna kartorna får den nya katalogen, och modellerna som saknade spelets
+        texturer görs om när de visas nästa gång."""
+        with self.lock:
+            sessions = list(self.open.values())
+        for s in sessions:
+            s.reload_catalog()
+        if "speltexturer" in sorts:
+            n = modeller.forget_incomplete()
+            if n:
+                print(f"  {n} modeller görs om med spelets texturer när de visas")
+
+    def upload_info(self, project=None):
+        import kartfil
+        deps = []
+        if project:
+            deps = kartfil.dependencies(project.build / kartfil.mod_name(project) / "modDesc.xml")
+        return {**uppladdning.inventory(project, deps), **self.jobs.status(), "bygger": bool(self.building()),
+                "karta": project.name if project else None,
+                "saknas": [d for d in deps if not kartfil.mod_zip(d, modeller.MODS)]}
+
+    def map_status(self, project):
+        jobs = self.prep.get(project.name)
+        return {**kartor.status(project), "steg": jobs.status() if jobs else None,
+                "arbetar": self.preparing(project.name), "bygger": bool(self.building(project.name)),
+                "lm": self.lm.status()}
+
+    def overview(self):
+        out = []
+        for st in kartor.overview():
+            out.append({**st, "arbetar": self.preparing(st["namn"]), "bygger": bool(self.building(st["namn"])),
+                        "oppen": self.get_open(st["namn"]) is not None})
+        return {"kartor": out, "lm": self.lm.status(), "storlekar": list(new_map.SIZES),
+                "uppladdning": self.jobs.running}
+
+    def game_files(self):
+        """Spelets filer som modellerna i alla kartor behöver (spel_export.ps1 -Server hämtar listan)."""
+        import fs25_objects as obj
+        own = [obj.GRAIN_MILL] + [("$" + b["file"]) if b["file"].startswith("data/") else b["file"] for b in obj.FARM]
+        for f in sorted(kartor.maps_dir().glob("*/area.json")):
+            own += modeller.map_game_files(f.parent)
+        return sorted(modeller.needed(own))
+
+
+ASSET_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+               ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
+CHECK_TYPES = {".html": "text/html; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".js": "text/javascript",
+               ".css": "text/css", ".json": "application/json"}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    add_map_argument(parser)
+    parser.add_argument("--port", type=int, default=8080)
+    parser.add_argument("--host", default="0.0.0.0",
+                        help="nätverkskortets adress. Standard 0.0.0.0: alla, så att Windows-datorn når servern")
+    args = parser.parse_args()
+    if not (EDITOR / "index.html").exists():
+        sys.exit("tools/editor_dist/index.html saknas: bygg editorn med  cd editor && npm install && npm run build")
+    maps = Maps()
+    if args.map:                                       # förbered kartan direkt, så att editorn öppnas snabbt
+        try:
+            maps.session(args.map)
+        except kartor.MapError as e:
+            print(f"  {e}", file=sys.stderr)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -442,6 +771,9 @@ def main():
             except (BrokenPipeError, ConnectionResetError):
                 pass                                    # webbläsaren avbröt frågan (t.ex. en ny förhandsvisning)
 
+        def send_json(self, value, code=200):
+            return self.send(code, json.dumps(value, ensure_ascii=False).encode())
+
         def send_file(self, f, ctype, filename):
             """Skicka en stor fil i bitar (kartan kan vara hundratals MB), som nedladdning."""
             self.send_response(200)
@@ -457,9 +789,13 @@ def main():
             except (BrokenPipeError, ConnectionResetError):
                 pass                                    # nedladdningen avbröts i webbläsaren
 
-        def upload(self):
-            """POST /api/filer/ladda_upp?namn=<fil>[&klart=1]: filen som den är i kroppen (webbläsaren och
-            exportskripten med -Server). Med klart=1 körs katalogskripten direkt efteråt."""
+        def error(self, code, text):
+            return self.send(code, json.dumps({"error": text}, ensure_ascii=False).encode())
+
+        def upload(self, project):
+            """POST [/k/<karta>]/api/filer/ladda_upp?namn=<fil>[&klart=1]: filen som den är i kroppen (webbläsaren
+            och exportskripten med -Server). Med klart=1 körs katalogskripten direkt efteråt. Sparfiler och
+            fastighetsgränser hör till en karta och laddas upp under kartans adress."""
             q = parse_qs(urlparse(self.path).query)
             name = q.get("namn", [""])[0]
             try:
@@ -469,9 +805,9 @@ def main():
             if length < 0:
                 self.close_connection = True
                 return self.error(411, "Content-Length saknas.")
-            if build["running"]:
+            if maps.building():
                 self.close_connection = True
-                return self.error(409, "Kartan byggs just nu. Ladda upp när bygget är klart.")
+                return self.error(409, f"Kartan {maps.building()[0]} byggs just nu. Ladda upp när bygget är klart.")
             try:
                 res = uppladdning.receive(self.rfile, length, name, project)
             except uppladdning.UploadError as e:
@@ -480,232 +816,181 @@ def main():
                 return self.error(400, str(e))
             print(f"  Tog emot {res['fil']} ({uppladdning.LABELS[res['sort']]}"
                   + (", ersatte den förra" if res["ersatte"] else "") + ")")
+            if res["sort"] == "fastigheter":
+                maps.drop(project.name)                   # editorn läser fastighetsgränserna när kartan öppnas
             if q.get("klart", [""])[0] in ("1", "ja", "true"):
-                jobs.add(uppladdning.steps([res["sort"]], project), [res["sort"]])
-            return self.send(200, json.dumps({"ok": True, **res}, ensure_ascii=False).encode())
+                maps.jobs.add(uppladdning.steps([res["sort"]], project), [res["sort"]])
+            return self.send_json({"ok": True, **res})
+
+        def project(self, name):
+            try:
+                return kartor.project(name)
+            except kartor.MapError as e:
+                self.error(404, str(e))
+                return None
 
         def do_GET(self):
             path = unquote(self.path.split("?")[0])
-            if path == "/api/karta":                     # kartans zip-fil och moddberoenden (kartfil.py)
-                return self.send(200, json.dumps({**kartfil.info(project.build, map_name, modeller.MODS),
-                                                  "bygger": build["running"]}, ensure_ascii=False).encode())
-            if path.startswith("/karta/"):
-                if build["running"]:
-                    return self.send(409, json.dumps({"error": "Kartan byggs just nu, vänta tills bygget är klart."},
-                                                     ensure_ascii=False).encode())
-                rest = path[len("/karta/"):]
-                if rest == f"{map_name}.zip":
-                    f = project.build / rest
-                elif rest.startswith("moddar/") and rest.endswith(".zip"):
-                    f = kartfil.dependency_zip(project.build, map_name, rest[len("moddar/"):-4], modeller.MODS)
-                else:
-                    f = None
-                if f and f.is_file():
-                    return self.send_file(f, "application/zip", f.name)
-                return self.send(404, json.dumps({"error": "Filen finns inte. Bygg kartan först."}, ensure_ascii=False).encode())
-            if path == "/api/data":
-                placed = json.loads(store.read_text(encoding="utf-8")) if store.exists() else []
-                doors = json.loads(DOORS.read_text(encoding="utf-8")) if DOORS.exists() else {}
-                saved = json.loads(drawings.read_text(encoding="utf-8")) if drawings.exists() else []
-                chosen = json.loads(start.read_text(encoding="utf-8")) if start.exists() else {}
-                pls = json.loads(imported.read_text(encoding="utf-8")) if imported.exists() else []
-                gone = json.loads(removed.read_text(encoding="utf-8")) if removed.exists() else []
-                fedits = json.loads(field_edits.read_text(encoding="utf-8")) if field_edits.exists() else {}
-                versions = {key: file_version(path) for key, path, *_ in stores.values()}
-                return self.send(200, json.dumps({**data, "placed": placed, "doors": doors, "drawings": saved,
-                                                  "treeTypes": drawn.tree_types(), "genTrees": generated_trees(),
-                                                  "start": chosen, "fields": build_fields(), **vehicles(),
-                                                  "roads": build_json("vagar.json"), "waters": build_json("vatten.json"),
-                                                  "fieldsBase": build_json("falt_bas.json"),
-                                                  "landAreas": build_json("markytor.json"),
-                                                  "kanter": bm.load_edges(project),
-                                                  "broar": broar.load(project),
-                                                  "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,
-                                                  "waterAreas": drawn.WATER_AREAS,
-                                                  "roadStyle": {k: v for k, v in bm.ROAD_STYLE.items()},
-                                                  "placements": pls, "placementsRemoved": gone,
-                                                  "fieldEdits": fedits, "sites": build_sites(),
-                                                  "millSize": obj.MILL_SIZE, "millFile": obj.GRAIN_MILL, "fruits": obj.EDITOR_FRUITS,
-                                                  "millTrigger": mill_trigger(),
-                                                  # spelets gårdsbyggnader (obj.FARM) för 3D-vyn
-                                                  "farmBuildings": [{"file": b["file"], "dx": b["dx"], "dz": b["dz"],
-                                                                     "ry": float(b["rot"].split()[1])} for b in obj.FARM],
-                                                  "versions": versions, "farmSize": obj.FARM_SIZE}).encode())
-            if path == "/api/build":
-                return self.send(200, json.dumps(build).encode())
-            if path == "/api/filer":                     # panelen Filer (uppladdning.py)
-                return self.send(200, json.dumps(upload_info(), ensure_ascii=False).encode())
-            if path.startswith("/verktyg/") and Path(path).name in uppladdning.EXPORT_SCRIPTS:
+            name, rest = split_map_path(path)
+            if name is not None and rest == "":
+                self.send_response(301)                   # editorns anrop är relativa: adressen ska sluta med /
+                self.send_header("Location", f"/k/{name}/")
+                self.send_header("Content-Length", "0")
+                return self.end_headers()
+            if "/assets/" in rest:                        # editorns filer (namnen ändras vid varje bygge)
+                f = EDITOR / "assets" / Path(rest).name
+                if f.suffix in ASSET_TYPES and f.exists():
+                    return self.send(200, f.read_bytes(), ASSET_TYPES[f.suffix], "public, max-age=31536000, immutable")
+                return self.send(404, b"{}")
+            if rest in ("/", "/forbered", "/index.html"):  # startsidan, editorn och guiden är samma sida
+                return self.send(200, (EDITOR / "index.html").read_bytes(), "text/html; charset=utf-8")
+            if rest.startswith("/verktyg/") and Path(rest).name in uppladdning.EXPORT_SCRIPTS:
                 # exportskripten till Windows-datorn, så att repot inte behöver finnas där (panelen Filer)
-                return self.send(200, (ROOT / "tools" / Path(path).name).read_bytes(), "text/plain; charset=utf-8")
-            if path == "/api/claude":
-                ok, why = claude_available()
-                st = claude["session"].status() if claude["session"] else {"running": False, "proposals": [], "log": []}
-                return self.send(200, json.dumps({"available": ok, "why": why, **st}, ensure_ascii=False).encode())
-            if path == "/prev/ruta":
-                q = parse_qs(urlparse(self.path).query)
+                return self.send(200, (ROOT / "tools" / Path(rest).name).read_bytes(), "text/plain; charset=utf-8")
+            if rest == "/api/kartor":
+                return self.send_json(maps.overview())
+            if rest == "/api/plats":                      # ortsökning för Ny karta (Nominatim)
+                q = parse_qs(urlparse(self.path).query).get("q", [""])[0].strip()
+                if not q:
+                    return self.send_json([])
                 try:
-                    win = preview.window(float(q["x"][0]), float(q["y"][0]), min(float(q["r"][0]), 400))
-                except (KeyError, ValueError):
-                    win = None
-                return self.send(200, json.dumps(win or {"ok": False}).encode())
-            if path in ("/api/modell", "/api/tradmodell"):
-                q = parse_qs(urlparse(self.path).query)
-                ref = q.get("ref", [""])[0] if path == "/api/modell" else tree_ref(q.get("stage", [""])[0])
-                if not ref:
-                    return self.send(400, b'{"ok": false, "fel": "ingen modell"}')
-                try:                                     # egna färger på en miljöbyggnad (farger.py): {"id": "#rrggbb"}
-                    colors = json.loads(q.get("farger", ["{}"])[0]) if path == "/api/modell" else None
-                except ValueError:
-                    colors = None
-                rep = modeller.ensure(ref, colors if isinstance(colors, dict) else None)
-                glb = modeller.OUT / rep["fil"]
-                version = int(glb.stat().st_mtime) if glb.exists() else 0      # ny URL när filen görs om
-                return self.send(200, json.dumps({**rep, "url": f"modell/{rep['fil']}?v={version}"},
-                                                 ensure_ascii=False).encode())
-            if path == "/api/material":                  # modellens material för färgvalet (modeller.material_list)
-                ref = parse_qs(urlparse(self.path).query).get("ref", [""])[0]
-                try:
-                    return self.send(200, json.dumps({"ok": True, "material": modeller.material_list(ref)},
-                                                     ensure_ascii=False).encode())
-                except (modeller.ModelError, ValueError, OSError, SyntaxError) as e:      # SyntaxError: trasig XML
-                    return self.send(200, json.dumps({"ok": False, "fel": str(e)}, ensure_ascii=False).encode())
-            if path.startswith("/modell/"):
-                f = modeller.OUT / Path(path).name
-                if f.suffix == ".glb" and f.exists():
-                    return self.send(200, f.read_bytes(), "model/gltf-binary", "public, max-age=31536000, immutable")
-            if path == "/api/saknas":                    # spelets filer som modellerna saknar (spel_export.ps1 -Server)
-                own = [obj.GRAIN_MILL] + [("$" + b["file"]) if b["file"].startswith("data/") else b["file"] for b in obj.FARM]
-                own += modeller.map_game_files(project.dir)      # byggnaderna som kartan använder, även osedda i 3D
-                return self.send(200, "".join(f"{n}\n" for n in sorted(modeller.needed(own))).encode(),   # + modellernas texturer
-                                 "text/plain; charset=utf-8")
-            if path == "/api/texturer":
-                return self.send(200, json.dumps(textures()).encode())
-            if path.startswith("/tex/"):
-                f = tex_dir / Path(path).name
-                if f.suffix == ".png" and f.exists():
-                    return self.send(200, f.read_bytes(), "image/png")
-            if path in files and files[path][0].exists():
-                return self.send(200, files[path][0].read_bytes(), files[path][1])
-            if path.startswith("/assets/"):              # editorns filer (namnen ändras vid varje bygge)
-                f = EDITOR / "assets" / Path(path).name
-                types = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-                         ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2"}
-                if f.suffix in types and f.exists():
-                    return self.send(200, f.read_bytes(), types[f.suffix], "public, max-age=31536000, immutable")
-            if path.startswith("/fimg/"):
-                f = vehicle_catalog / "img" / Path(path).name
+                    return self.send_json(new_map.search(q))
+                except (OSError, ValueError) as e:
+                    return self.error(502, f"Sökningen svarade inte ({e}). Klicka i kartan i stället.")
+            if rest == "/api/saknas":                    # spelets filer som modellerna saknar (spel_export.ps1 -Server)
+                return self.send(200, "".join(f"{n}\n" for n in maps.game_files()).encode(), "text/plain; charset=utf-8")
+            if name is None:
+                if rest == "/api/filer":
+                    return self.send_json(maps.upload_info())
+                return self.send(404, b"{}")
+            # Kartans adresser
+            project = self.project(name)
+            if project is None:
+                return
+            if rest == "/api/forbered":
+                return self.send_json(maps.map_status(project))
+            if rest == "/api/filer":                     # panelen Filer (uppladdning.py)
+                return self.send_json(maps.upload_info(project))
+            if rest == "/omradesval.html":              # områdesväljaren (omradesval.py) i guiden
+                f = project.dir / "omradesval.html"
                 if f.exists():
-                    return self.send(200, f.read_bytes(), "image/png")
-            if path.startswith("/img/"):
-                f = (CATALOG / "img" / Path(path).name)
-                if f.exists():
-                    return self.send(200, f.read_bytes(), "image/png")
-            self.send(404, b"{}")
-
-        def error(self, code, text):
-            return self.send(code, json.dumps({"error": text}, ensure_ascii=False).encode())
+                    return self.send(200, f.read_bytes(), "text/html; charset=utf-8")
+                return self.error(404, "Områdesväljaren finns inte ännu: hämta OpenStreetMap först.")
+            if rest.startswith("/kontrollkarta/"):
+                base = (project.build / "kontrollkarta").resolve()
+                f = (base / rest[len("/kontrollkarta/"):]).resolve()
+                if base in f.parents and f.suffix in CHECK_TYPES and f.is_file():
+                    return self.send(200, f.read_bytes(), CHECK_TYPES[f.suffix])
+                return self.send(404, b"{}")
+            try:
+                sess = maps.session(name)
+            except kartor.MapError as e:
+                return self.send_json({"error": str(e), "forbered": True}, 409)
+            if sess.get(self, rest) is False:
+                self.send(404, b"{}")
 
         def do_POST(self):
             if cross_site(self.headers):
                 self.close_connection = True              # kroppen läses inte
                 return self.error(403, "Frågan kom från en annan webbsida och stoppades. Öppna editorn direkt på "
                                        "serverns adress.")
-            if self.path.startswith("/api/filer/ladda_upp"):
-                return self.upload()                     # läses i bitar, kan vara flera GB
+            name, rest = split_map_path(urlparse(self.path).path)
+            project = None
+            if name is not None:
+                project = self.project(name)
+                if project is None:
+                    self.close_connection = True
+                    return
+            if rest == "/api/filer/ladda_upp":
+                return self.upload(project)              # läses i bitar, kan vara flera GB
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)) or 0)
-            if self.path == "/api/filer/klart":          # efter uppladdningen: katalogerna och sparfilens import
+            try:
                 req = json.loads(body or b"{}")
+            except ValueError:
+                req = None
+            if rest == "/api/filer/klart":              # efter uppladdningen: katalogerna och sparfilens import
+                req = req or {}
                 sorts = [s for s in req.get("sorter", []) if s in uppladdning.SORTS]
-                if build["running"]:
-                    return self.error(409, "Kartan byggs just nu. Försök igen när bygget är klart.")
+                if maps.building():
+                    return self.error(409, "En karta byggs just nu. Försök igen när bygget är klart.")
                 choice = req.get("sparfil") if isinstance(req.get("sparfil"), dict) else None
-                jobs.add(uppladdning.steps(sorts, project, choice), sorts)
-                return self.send(200, json.dumps(jobs.status(), ensure_ascii=False).encode())
-            if self.path == "/api/filer/ta_bort":
-                if build["running"] or jobs.running:
+                maps.jobs.add(uppladdning.steps(sorts, project, choice), sorts)
+                return self.send_json(maps.jobs.status())
+            if rest == "/api/filer/ta_bort":
+                if maps.building() or maps.jobs.running:
                     return self.error(409, "Vänta tills bygget eller katalogerna är klara.")
                 try:
-                    name = uppladdning.remove_mod(json.loads(body or b"{}").get("fil", ""))
+                    removed = uppladdning.remove_mod((req or {}).get("fil", ""))
                 except uppladdning.UploadError as e:
                     return self.error(404, str(e))
-                print(f"  Moddfilen {name} togs bort ur data/mods")
-                jobs.add(uppladdning.steps(["modd"], project), ["modd"])
-                return self.send(200, json.dumps(jobs.status(), ensure_ascii=False).encode())
-            if self.path in stores:
-                key, path, empty, opts, *clean = stores[self.path]
-                wrong = sparfiler.problems(key, body or empty)   # fel format: sparas inte (sparfiler.py)
-                if wrong:
-                    print(f"  Sparades inte ({key}): " + "; ".join(wrong), file=sys.stderr)
-                    return self.send(400, json.dumps({"error": "Sparades inte, fel format: " + "; ".join(wrong),
-                                                      "fel": wrong}, ensure_ascii=False).encode())
+                print(f"  Moddfilen {removed} togs bort ur data/mods")
+                maps.jobs.add(uppladdning.steps(["modd"], project), ["modd"])
+                return self.send_json(maps.jobs.status())
+            if rest == "/api/lm":                        # LM-kontot från guidens formulär, bara i minnet
+                req = req or {}
+                maps.lm.set(req.get("anvandare"), req.get("losenord"))
+                return self.send_json(maps.lm.status())
+            if rest == "/api/kartor/ny":
+                req = req or {}
                 try:
-                    value = json.loads(body or empty)
-                    if clean:
-                        value = clean[0](value)              # kanter: rensas som bygget läser dem
-                except ValueError:
-                    return self.send(400, b'{"error": "ogiltig JSON"}')
-                expected = self.headers.get("X-Version")   # saknas från sidor som inte skickar den: ingen kontroll
-                with lock:                                   # jämför och skriv i ett svep
-                    if expected is not None and expected != file_version(path):
-                        return self.send(409, json.dumps({"conflict": key, "version": file_version(path)}).encode())
-                    path.write_text(json.dumps(value, indent=1, **opts) + "\n", encoding="utf-8")
-                    version = file_version(path)
-                count = len(value) if isinstance(value, list) else None
-                return self.send(200, json.dumps({"ok": True, "version": version, "count": count}).encode())
-            if self.path.startswith("/api/claude"):
-                req = json.loads(body or b"{}")
-                ok, why = claude_available()
-                if not ok:
-                    return self.send(409, json.dumps({"error": why}, ensure_ascii=False).encode())
-                sess = claude_session(reset=self.path == "/api/claude/ny")
-                if self.path == "/api/claude/ny":
-                    return self.send(200, b'{"ok": true}')
-                if self.path == "/api/claude/rensa":
-                    with sess.lock:
-                        sess.proposals = [p for p in sess.proposals if p["id"] not in set(req.get("ids", []))]
-                    return self.send(200, b'{"ok": true}')
-                if sess.running:
-                    return self.send(409, json.dumps({"error": "Claude arbetar redan"}, ensure_ascii=False).encode())
-                state = req.get("state") or {}
-                if self.path == "/api/claude/byggnader" and req.get("uppskatta"):
-                    try:
-                        est = sess.estimate(state, req.get("endast_utan", True), req.get("mod") or None)
-                    except Exception as e:
-                        return self.send(502, json.dumps({"error": f"{type(e).__name__}: {e}"}, ensure_ascii=False).encode())
-                    return self.send(200, json.dumps(est).encode())
-                if self.path == "/api/claude/byggnader":
-                    job = (sess.auto_buildings, (state, req.get("endast_utan", True), req.get("mod") or None))
-                elif self.path == "/api/claude" and (req.get("text") or "").strip():
-                    job = (sess.ask, (req["text"].strip(), state))
-                else:
-                    return self.send(400, b'{"error": "tom fraga"}')
-                sess.running = True                  # innan tråden startar, så att editorn ser att det pågår
-                threading.Thread(target=job[0], args=job[1], daemon=True).start()
-                return self.send(200, b'{"started": true}')
-            if self.path == "/api/preview":
-                if not preview.ready():
-                    return self.send(409, json.dumps({"error": "Bygg kartan en gång (med den här versionen av "
-                                                               "build_map.py) så finns underlaget."}).encode())
-                req = json.loads(body or b"{}")
+                    p = kartor.create(req.get("namn"), req.get("lat"), req.get("lon"), req.get("storlek", 4096),
+                                      req.get("titel"), req.get("beskrivning", ""))
+                except kartor.MapError as e:
+                    return self.error(400, str(e))
+                print(f"  Ny karta {p.name}: {p.config['center']}, {p.config['size_m']} m")
+                todo, skipped = kartor.steps(p, kartor.AREA_STEPS, maps.lm.ok())
+                maps.prep_jobs(p.name).add(todo, skipped=skipped, order=kartor.order(kartor.AREA_STEPS))
+                return self.send_json(maps.map_status(p))
+            if rest == "/api/kartor/ta_bort":
+                req = req or {}
+                target = req.get("namn")
+                if req.get("bekrafta") != target:
+                    return self.error(400, "Skriv kartans namn för att ta bort den.")
                 try:
-                    result = preview.compute(req.get("drawings", []), req.get("kanter"), req.get("broar"))
-                except forhandsvisning.Busy as e:
-                    return self.send(409, json.dumps({"error": f"Bygget skriver underlaget ({e}), försök igen om "
-                                                               "en stund."}).encode())
-                return self.send(200, json.dumps(result).encode())
-            if self.path == "/api/geom":
+                    kartor.project(target)
+                except kartor.MapError as e:
+                    return self.error(404, str(e))
+                if (why := maps.blocked(target)) or (maps.get_open(target) and maps.get_open(target).busy()):
+                    return self.error(409, why or "Kartan används just nu (Claude arbetar). Försök igen strax.")
+                maps.drop(target)
+                gone = kartor.remove(target)
+                maps.prep.pop(target, None)
+                print(f"  Kartan {target} togs bort: {', '.join(gone)}")
+                return self.send_json({"ok": True, "borttaget": gone})
+            if project is None:
+                return self.send(404, b"{}")
+            if rest == "/api/omrade":                    # området från områdesväljaren i guiden
+                req = req or {}
+                if why := maps.blocked(name):
+                    return self.error(409, why)
                 try:
-                    return self.send(200, json.dumps(geom_op(json.loads(body or b"{}"))).encode())
-                except (ValueError, KeyError, TypeError) as e:
-                    return self.send(400, json.dumps({"error": str(e)}).encode())
-            if self.path == "/api/build" and jobs.running:
-                return self.error(409, "Katalogerna görs om efter uppladdningen. Bygg när det är klart.")
-            if self.path == "/api/build" and not build["running"]:
-                build.update(running=True, log="")       # innan tråden startar, så att webbsidan ser bygget direkt
-                threading.Thread(target=run_build, daemon=True).start()
-                return self.send(200, b'{"started": true}')
-            self.send(409, b"{}")
+                    refetch = kartor.set_area(project, req.get("lat"), req.get("lon"), req.get("size"))
+                except (kartor.MapError, TypeError, ValueError) as e:
+                    return self.error(400, str(e))
+                maps.drop(name)
+                which = kartor.AREA_STEPS if refetch or not kartor.sources(project)["osm"] else kartor.AREA_STEPS[1:]
+                todo, skipped = kartor.steps(project, which, maps.lm.ok())
+                maps.prep_jobs(name).add(todo, skipped=skipped, order=kartor.order(which))
+                print(f"  Nytt område för {name}: {project.config['center']}, {project.config['size_m']} m"
+                      + (" (OSM hämtas om)" if refetch else ""))
+                return self.send_json(maps.map_status(project))
+            if rest == "/api/forbered/hamta":            # guidens steg: datan, kartan och kontrollkartan
+                req = req or {}
+                if why := maps.blocked(name):
+                    return self.error(409, why)
+                st = kartor.status(project)
+                todo, skipped = kartor.steps(project, kartor.DATA_STEPS, maps.lm.ok(), bool(req.get("ortofoto")),
+                                             refetch=bool(st["inaktuell"]))
+                if not todo:
+                    return self.error(400, "Inget steg kan köras: " + "; ".join(f"{t} ({w})" for t, w in skipped))
+                maps.drop(name)
+                maps.prep_jobs(name).add(todo, skipped=skipped, order=kartor.order(kartor.DATA_STEPS))
+                return self.send_json(maps.map_status(project))
+            try:
+                sess = maps.session(name)
+            except kartor.MapError as e:
+                return self.send_json({"error": str(e), "forbered": True}, 409)
+            return sess.post(self, rest, body)
 
     ThreadingHTTPServer.allow_reuse_address = True
     try:

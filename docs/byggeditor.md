@@ -9,7 +9,8 @@ kartan laddas ner och provas i spelet.
 ## Starta
 
 ```bash
-python scripts/byggeditor.py --map tysslinge     # öppna http://ClaudeVM:8080 i webbläsaren
+python scripts/byggeditor.py                     # öppna http://ClaudeVM:8080 i webbläsaren
+python scripts/byggeditor.py --map tysslinge     # samma, men kartan förbereds direkt vid start
 ```
 
 Moddarna och spelets filer laddas upp i editorn, under **Filer** (se nedan).
@@ -20,6 +21,39 @@ nätverkskort, standard är alla, så att Windows-datorn når servern.
 Editorn har ingen inloggning. Den stoppar sparningar och andra ändringar som kommer från en annan webbsida
 i webbläsaren, men den som själv når porten kan ändra filerna, starta byggen och använda Claude på din
 API-nyckel. Släpp därför inte fram porten utanför hemnätet.
+
+## Kartor, Ny karta och guiden
+
+Startsidan (`/`) listar kartorna i `maps/` med storlek, län, hur långt de har kommit (Ny, Område valt,
+Data hämtad, Byggd), senaste bygget och vilka källor som saknas. **Öppna** går till editorn för kartan,
+`/k/<namn>/`, och **Förbered** till guiden, `/k/<namn>/forbered`. Varje karta har sin adress, så två flikar
+kan ha olika kartor öppna. Servern håller högst två kartor förberedda i minnet. En tredje gör att den som
+användes längst sedan släpps (inte medan den byggs), och den förbereds igen nästa gång den öppnas.
+
+**Ny karta** söker en ort (Nominatim, via servern) eller tar en punkt där du klickar i kartan. Kartbilden är
+OpenStreetMaps och hämtas av webbläsaren. Namnet föreslås ur titeln. Servern skriver `area.json` som
+`new_map.py` gör, med länet (`lan`) slaget ur mittpunkten, och hämtar OSM, statistiken och
+områdesväljaren (`pipeline.py`-stegen `osm`, `analys` och `valjare`). Sedan öppnas guiden.
+
+Guiden har tre steg (`scripts/kartor.py`):
+
+1. **Område**: områdesväljaren i en ram. **Använd området** och sedan **Spara området** skriver mittpunkten
+   och storleken till `area.json` och gör om statistiken och väljaren, och OSM om rutan når utanför utdraget.
+2. **Data**: Lantmäteriets konto, Topografi 10 för länet, fastighetsgränserna och rutan för ortofoto. Kontot
+   tas från `LM_USER` och `LM_PASSWORD` i serverns miljö. Finns de inte där skrivs kontot in i guiden, och då
+   hålls det bara i serverns minne tills editorn startas om. Det skrivs aldrig till disk, och lösenordet
+   skickas aldrig tillbaka till webbläsaren.
+3. **Hämta och bygg**: stegen `falt`, `hojd`, `marktacke`, `trad`, `ortofoto` (om rutan är vald), `karta`
+   och `kontroll` ur `pipeline.py`, ett i taget, med status och logg. Ett fel stoppar resten, och utan
+   Lantmäteriets konto hoppas deras steg över. Data som hämtades före en ändring av området visas som
+   inaktuell och hämtas om. Sedan finns länkar till kontrollkartan och till editorn.
+
+En karta kan inte byggas medan guiden hämtar dess data, och tvärtom. MapToPlay-stegen (`osmfil`,
+`hojd_total`, `dem`) körs bara från `pipeline.py`.
+
+Kartans titel i verktygsfältet är kartväljaren: de andra kartorna, **Förbered datan igen** (guiden) och
+startsidan. En karta tas bort från startsidan med papperskorgen, och namnet måste skrivas in först. Då tas
+`maps/<namn>/`, `data/<namn>/` och `build/<namn>/` bort. Det går inte att ångra.
 
 ## Översikt
 
@@ -47,6 +81,8 @@ katalogen, och nya moddbyggnader och maskiner går att välja direkt. Kartan få
 | Spelets maskiner | `fordon_export.ps1` | `data/fordon/` | maskinkatalogen |
 | Spelets texturer och modeller | `spel_export.ps1` | `data/spel/`, `build/speltexturer/` | `speltexturer.py` |
 | Sparfil | `placeables.xml` och `vehicles.xml` | `data/<namn>/savegame_uppladdad/` | `import_savegame.py` |
+| Topografi 10 | `<tema>_ln<NN>.gpkg`, ensam eller i en zip-fil | `data/topografi10/ln<NN>/` | inget, läses vid nästa bygge |
+| Fastighetsgränser | GeoJSON med polygoner | `data/<namn>/fastigheter.geojson` | inget, läses vid nästa bygge |
 
 En modd med samma namn som en som redan finns ersätter den, så en ny version laddas upp på samma sätt.
 Webbläsarens tillägg för dubbletter, som i `FS25_Lada (1).zip`, tas bort, eftersom spelet bara läser moddar
@@ -63,7 +99,9 @@ skriptet från editorn (`/verktyg/<skript>.ps1`) och kör det med `-Server`, så
 direkt. Repot behöver därmed inte finnas på Windows-datorn. Utan `-Server` hamnar zip-filen i Hämtade filer,
 och då dras den in i editorn.
 
-Uppladdningen och katalogerna väntar på ett pågående bygge, och tvärtom. Skydden är desamma som för
+Moddarna och spelets filer är gemensamma för alla kartor. Sparfiler och fastighetsgränser hör till en karta
+och tas bara emot från kartans editor eller guide (exportskripten laddar upp utan karta). Uppladdningen och
+katalogerna väntar på ett pågående bygge, och tvärtom. Skydden är desamma som för
 sparningarna: en uppladdning från en annan webbsida stoppas, men den som når porten kan ladda upp filer.
 
 ## Byggnader

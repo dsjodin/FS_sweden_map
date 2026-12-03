@@ -88,6 +88,7 @@ td.n { text-align: right; font-family: var(--f-mono); font-size: 12.5px; font-va
 .coords dt { color: var(--muted); }
 .coords dd { margin: 0; font-variant-numeric: tabular-nums; }
 .copy { margin-top: 10px; font: inherit; font-size: 14px; cursor: pointer; border-radius: 8px; padding: 7px 12px; border: 1px solid var(--accent); background: transparent; color: var(--accent); }
+.copy.use { background: var(--accent); color: var(--accent-fg); margin-right: 6px; }
 .hint { font-size: 13px; color: var(--muted); margin: 0; }
 .src { font-size: 12px; color: var(--muted); margin: 0; }
 .place-label {
@@ -164,6 +165,7 @@ td.n { text-align: right; font-family: var(--f-mono); font-size: 12.5px; font-va
         <dt>WGS84</dt><dd id="c-wgs"></dd>
         <dt>SWEREF 99 TM</dt><dd id="c-sweref"></dd>
       </dl>
+      <button class="copy use" id="use" hidden>Använd området</button>
       <button class="copy" id="copy">Kopiera mittpunkt och storlek</button>
     </section>
 
@@ -209,7 +211,9 @@ td.n { text-align: right; font-family: var(--f-mono); font-size: 12.5px; font-va
   const STORE_KEY = "fs-area-" + (cfg.name || "karta");
   document.getElementById("pois-section").hidden = Object.keys(cfg.points_of_interest).length === 0;
   const state = { lat: cfg.center.lat, lon: cfg.center.lon, size: cfg.size_m };
-  try {
+  // I byggeditorns guide (iframe) gäller kartans sparade område, inte det som senast valdes i den fristående filen.
+  const embedded = window.parent !== window;
+  if (!embedded) try {
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
     if (saved && saved.lat && saved.lon && saved.size) Object.assign(state, saved);
   } catch (e) { /* lagring saknas, använd standard */ }
@@ -380,6 +384,13 @@ td.n { text-align: right; font-family: var(--f-mono); font-size: 12.5px; font-va
     render();
     map.fitBounds(square.getBounds(), { padding: [30, 30] });
   }));
+
+  // Byggeditorns guide: skicka området till sidan runt omkring, som sparar det i area.json.
+  const useBtn = document.getElementById("use");
+  useBtn.hidden = !embedded;
+  useBtn.addEventListener("click", () => {
+    window.parent.postMessage({ typ: "omradesval", lat: state.lat, lon: state.lon, size: state.size }, location.origin);
+  });
 
   const copyBtn = document.getElementById("copy");
   copyBtn.addEventListener("click", () => {

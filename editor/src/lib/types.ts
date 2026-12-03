@@ -87,7 +87,7 @@ export interface MapFile {
 }
 
 /** Vad en uppladdad fil kändes igen som (scripts/uppladdning.py). */
-export type UploadSort = 'modd' | 'byggnader' | 'fordon' | 'speltexturer' | 'sparfil';
+export type UploadSort = 'modd' | 'byggnader' | 'fordon' | 'speltexturer' | 'sparfil' | 'topografi10' | 'fastigheter';
 export interface ServerFile { fil: string; storlek: number; tid: string }
 /** Panelen Filer (byggeditor.py /api/filer): filerna på servern och katalogskripten efter uppladdningen. */
 export interface FilesInfo {
@@ -96,5 +96,30 @@ export interface FilesInfo {
   sparfil: ServerFile[];
   /** Moddar som kartan beror på men som inte finns i data/mods. */
   saknas: string[];
-  arbetar: boolean; logg: string; omgang: number; fel: boolean; bygger: boolean; karta: string;
+  arbetar: boolean; logg: string; omgang: number; fel: boolean; bygger: boolean; karta: string | null;
 }
+
+/** Startsidan och guiden för en ny karta (byggeditor.py /api/kartor, /k/<namn>/api/forbered, scripts/kartor.py). */
+export type Phase = 'ny' | 'omrade' | 'data' | 'byggd';
+export type SourceKey = 'osm' | 'omradesval' | 'falt' | 'hojd' | 'marktacke' | 'trad' | 'ortofoto' | 'fastigheter';
+export type StepStatus = 'väntar' | 'kör' | 'klar' | 'fel' | 'hoppad' | 'avbruten';
+export interface StepState { titel: string; status: StepStatus; orsak?: string }
+export interface JobsStatus { arbetar: boolean; logg: string; omgang: number; fel: boolean; steg: StepState[] }
+/** Lantmäteriets konto: från serverns miljö (.env) eller guidens formulär. Lösenordet skickas aldrig hit. */
+export interface LmStatus { finns: boolean; kalla: 'miljo' | 'formular' | null; anvandare: string | null }
+export interface MapStatus {
+  namn: string; titel: string; storlek: number; mitt: { lat: number; lon: number }; beskrivning: string;
+  lan: string | null; lan_namn: string | null; fas: Phase;
+  /** När varje källa hämtades (ISO-tid), null om den saknas. */
+  kallor: Record<SourceKey, string | null>;
+  /** Källor som hämtades innan området ändrades. */
+  inaktuell: string[];
+  /** Länen (länskoder) som Topografi 10 finns för på servern, och om kartans län är ett av dem. */
+  topografi: string[]; topografi_finns: boolean;
+  byggd: string | null; kontrollkarta: boolean;
+  /** Guiden kör steg, eller kartan byggs. */
+  arbetar: boolean; bygger: boolean; oppen?: boolean;
+  steg?: JobsStatus | null; lm?: LmStatus;
+}
+export interface MapsOverview { kartor: MapStatus[]; lm: LmStatus; storlekar: number[]; uppladdning: boolean }
+export interface Place { namn: string; lat: number; lon: number }

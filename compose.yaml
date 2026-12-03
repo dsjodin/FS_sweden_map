@@ -1,4 +1,5 @@
-# docker compose up -d       byggeditorn på http://<datorn>:8080 (KARTA i .env väljer karta)
+# docker compose up -d       byggeditorn på http://<datorn>:8080: kartorna, Ny karta och editorn
+#                            (KARTA i .env förbereder en karta direkt vid start, så att den öppnas snabbare)
 # docker compose run --rm editor python scripts/<skript>.py ...   kör ett skript i samma miljö
 services:
   editor:
@@ -13,7 +14,9 @@ services:
       - ./build:/app/build
       - ./maps:/app/maps
     env_file:
-      - path: .env               # ANTHROPIC_API_KEY för Claude, KARTA, PORT; checkas inte in
+      # ANTHROPIC_API_KEY för Claude, LM_USER och LM_PASSWORD för Lantmäteriets data, KARTA, PORT. Checkas inte in.
+      # Utan LM-kontot här skrivs det in i guiden, och hålls då bara i minnet tills editorn startas om.
+      - path: .env
         required: false
-    command: ["python", "scripts/byggeditor.py", "--map", "${KARTA:-tysslinge}", "--port", "8080"]
+    command: ["python", "scripts/byggeditor.py", "--map", "${KARTA:-}", "--port", "8080"]
     restart: unless-stopped

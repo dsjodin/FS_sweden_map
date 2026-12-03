@@ -52,15 +52,20 @@ Skapa en `.env` i repot (checkas inte in) med det som ska gälla:
 
 ```bash
 cat > .env <<'SLUT'
-KARTA=tysslinge
 UID=1000
 GID=1000
 ANTHROPIC_API_KEY=
+LM_USER=
+LM_PASSWORD=
 SLUT
+chmod 600 .env
 ```
 
 `UID` och `GID` är din användares (`id -u` och `id -g`), så att filerna som containern skriver
-blir dina. Lämna `ANTHROPIC_API_KEY` tom om Claude inte ska användas. Med `BIND=<adress>` lyssnar
+blir dina. Lämna `ANTHROPIC_API_KEY` tom om Claude inte ska användas. `LM_USER` och `LM_PASSWORD` är
+Geotorget-kontot som guiden för en ny karta hämtar Lantmäteriets data med. Lämnas de tomma skrivs kontot in
+i guiden i stället, och hålls då bara i minnet tills byggeditorn startas om. Med `KARTA=<namn>` förbereds
+den kartan direkt när byggeditorn startar, så att den öppnas snabbare. Med `BIND=<adress>` lyssnar
 byggeditorn bara på det nätverkskortet (till exempel serverns adress på hemnätet, eller `127.0.0.1` för
 bara servern själv). Utan den lyssnar den på alla.
 
@@ -74,7 +79,8 @@ docker compose up -d                  # byggeditorn på http://ClaudeVM:8080
 docker compose logs -f                # vad servern skriver, Ctrl+C slutar titta
 ```
 
-Skripten körs i samma container. Lantmäteriets inloggning skickas med från skalet:
+Kartorna skapas och datan hämtas i byggeditorn (se [arbetsgang.md](arbetsgang.md)). Skripten kan också
+köras i samma container. Lantmäteriets inloggning skickas då med från skalet:
 
 ```bash
 docker compose run --rm editor python scripts/build_map.py --map tysslinge
@@ -85,6 +91,8 @@ Efter `git pull` bygger `docker compose build` om avbildningen med de nya skript
 editorn. `docker compose down` stoppar byggeditorn.
 
 ### 3. Hämta data
+
+Datan hämtas i byggeditorns guide för kartan (steg 4 nedan, och [arbetsgang.md](arbetsgang.md)). Från skalet:
 
 ```bash
 source .venv/bin/activate
@@ -101,10 +109,11 @@ python scripts/pipeline.py --map tysslinge
 ### 4. Byggeditorn
 
 ```bash
-python scripts/byggeditor.py --map tysslinge     # öppna http://ClaudeVM:8080 från Windows-datorn
+python scripts/byggeditor.py     # öppna http://ClaudeVM:8080 från Windows-datorn
 ```
 
-Moddarna laddas upp i byggeditorn under **Filer**, som också gör katalogen. Ligger moddarna redan i
+Startsidan listar kartorna och har **Ny karta**. Lantmäteriets konto tas från `LM_USER` och `LM_PASSWORD` i
+miljön när byggeditorn startas, annars skrivs det in i guiden. Moddarna laddas upp i byggeditorn under **Filer**, som också gör katalogen. Ligger moddarna redan i
 `data/mods` görs katalogen med `python scripts/mod_katalog.py`.
 
 Se [byggeditor.md](byggeditor.md) för spelets filer i 3D-vyn och Claude i editorn.

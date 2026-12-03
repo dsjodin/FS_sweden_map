@@ -2,7 +2,8 @@
 //   python tests/e2e/mockserver.py 8790 &
 //   node tests/e2e/editor_e2e.js [http://127.0.0.1:8790] [mapp för skärmbilder]
 // Playwright behövs (npm i -g playwright eller i editor/). Testet ritar, väljer, drar, ändrar
-// egenskaper, ångrar, och gör samma sak i 3D-vyn, och kontrollerar det som sparas.
+// egenskaper, ångrar, och gör samma sak i 3D-vyn, och kontrollerar det som sparas. Sist startsidan, Ny karta,
+// guiden, kartväljaren och borttagningen.
 const { chromium } = require('playwright');
 const URL = process.argv[2] || 'http://127.0.0.1:8790';
 const OUT = process.argv[3] || '.';
@@ -16,11 +17,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const errs = [];
   p.on('pageerror', e => errs.push(e.message));
   p.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errs.push(m.text()); });
-  await p.goto(URL + '/');
+  await p.goto(URL + '/k/test/');
   await p.waitForSelector('.bar');
   await p.waitForFunction(() => window.byggeditor?.ui.preview);              // förhandsvisningen är klar
   const E = (f, a) => p.evaluate(f, a);
-  const saved = async () => (await (await p.request.get(URL + '/api/saved')).json());
+  const saved = async () => (await (await p.request.get(URL + '/k/test/api/saved')).json());
   // Vänta tills det som sparats uppfyller villkoret (sparandet sker 350 ms efter ändringen, och med
   // 3D-vyn i en mjukvarurenderad webbläsare kan det dröja flera sekunder).
   const until = async (cond, ms = 10000) => {
@@ -205,6 +206,69 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
      'Filer: modden tas bort');
   await p.keyboard.press('Escape');
   ok(!(await panel.isVisible()), 'Filer: Esc stänger panelen');
+
+  // --- Kartväljaren i verktygsfältet
+  await p.click('.bar .brand');
+  const menu = p.locator('[role="menu"]');
+  ok(await menu.locator('a.on', { hasText: 'test' }).waitFor({ timeout: 5000 }).then(() => true, () => false), 'Kartväljaren: kartorna listas');
+  await menu.locator('a', { hasText: 'Alla kartor' }).click();
+  await p.waitForSelector('.card[data-karta="test"]');
+  ok(new globalThis.URL(p.url()).pathname === '/', 'Kartväljaren: Alla kartor går till startsidan');
+
+  // --- Startsidan och Ny karta
+  const card = n => p.locator(`.card[data-karta="${n}"]`);
+  ok(await card('test').locator('a:has-text("Öppna")').isVisible(), 'Startsidan: en byggd karta kan öppnas');
+  ok(await card('test').locator('text=Örebro län').isVisible(), 'Startsidan: länet visas');
+  await p.click('button:has-text("Ny karta")');
+  const dlg = p.locator('[role="dialog"][aria-label="Ny karta"]');
+  await dlg.locator('input[type="search"]').fill('vreta');
+  await dlg.locator('button:has-text("Sök")').click();
+  await dlg.locator('.hits button', { hasText: 'Vreta kloster' }).click();
+  ok(await dlg.locator('input[placeholder="vreta_kloster"]').inputValue() === 'vreta_kloster', 'Ny karta: namnet föreslås ur orten');
+  await dlg.locator('.sizes button', { hasText: '2×2 km' }).click();
+  await shot('ny_karta');
+  await dlg.locator('button:has-text("Skapa")').click();
+  await p.waitForURL(/\/k\/vreta_kloster\/forbered$/);
+  ok(true, 'Ny karta: guiden öppnas för den nya kartan');
+
+  // --- Guiden: området ur områdesväljaren, LM-kontot, Topografi 10, hämtning och bygge
+  const frame = p.frameLocator('iframe.picker');
+  ok(await frame.locator('#use').waitFor({ timeout: 15000 }).then(() => true, () => false), 'Guiden: områdesväljaren visas när OSM är hämtad');
+  await frame.locator('#use').click();
+  await p.click('button:has-text("Spara området")');
+  ok(await p.locator('.msg.ok', { hasText: 'Området är sparat' }).waitFor({ timeout: 5000 }).then(() => true, () => false),
+     'Guiden: området sparas');
+  const st = await (await p.request.get(URL + '/k/vreta_kloster/api/forbered')).json();
+  ok(st.mitt.lon === 15.52 && st.storlek === 2048, 'Guiden: kartan har det nya området');
+  await p.click('.steps button:has-text("Data")');
+  await p.fill('input[autocomplete="username"]', 'anna');
+  await p.fill('input[type="password"]', 'hemligt');
+  await p.click('form.lm button:has-text("Spara")');
+  ok(await p.locator('text=i serverns minne').waitFor({ timeout: 5000 }).then(() => true, () => false), 'Guiden: LM-kontot sparas i minnet');
+  ok(!(await p.content()).includes('hemligt'), 'Guiden: lösenordet syns inte på sidan');
+  ok(await p.locator('text=Saknas').first().isVisible(), 'Guiden: Topografi 10 saknas för länet');
+  await p.locator('input[accept=".zip,.gpkg"]').setInputFiles({ name: 'byggnadsverk_ln18.gpkg', mimeType: 'application/octet-stream', buffer: Buffer.from('gpkg') });
+  ok(await p.locator('text=Finns på servern').waitFor({ timeout: 8000 }).then(() => true, () => false), 'Guiden: Topografi 10 laddas upp för länet');
+  await shot('guide_data');
+  await p.click('button:has-text("Nästa: hämta och bygg")');
+  await p.click('button:has-text("Hämta datan och bygg")');
+  ok(await p.locator('a:has-text("Kontrollkartan")').waitFor({ timeout: 20000 }).then(() => true, () => false),
+     'Guiden: stegen körs och kontrollkartan blir klar');
+  ok(await p.locator('.run li.klar').count() === 6 && await p.locator('.run li.fel').count() === 0, 'Guiden: alla steg är klara');
+  ok(await p.locator('.top a.btn.primary:not(.disabled)', { hasText: 'Öppna i editorn' }).waitFor({ timeout: 5000 }).then(() => true, () => false),
+     'Guiden: kartan kan öppnas i editorn');
+  await shot('guide_klar');
+  await p.goto(URL + '/');
+  await p.waitForSelector('.card[data-karta="vreta_kloster"]');
+  ok(await card('vreta_kloster').locator('.phase', { hasText: 'Byggd' }).isVisible(), 'Startsidan: den nya kartan är byggd');
+
+  // --- Ta bort en karta: kräver att namnet skrivs in
+  await card('vreta_kloster').locator('button[title="Ta bort kartan"]').click();
+  const del = card('vreta_kloster').locator('.confirm button:has-text("Ta bort")');
+  ok(await del.isDisabled(), 'Ta bort: knappen är låst tills namnet är inskrivet');
+  await card('vreta_kloster').locator('.confirm input').fill('vreta_kloster');
+  await del.click();
+  ok(await card('vreta_kloster').waitFor({ state: 'detached', timeout: 5000 }).then(() => true, () => false), 'Ta bort: kartan försvinner');
 
   const sparfel = await (await fetch(URL + '/api/sparfel')).json();
   ok(sparfel.length === 0, 'sparningarna har rätt format (sparfiler.py)' + (sparfel.length ? ': ' + sparfel.join(' | ') : ''));

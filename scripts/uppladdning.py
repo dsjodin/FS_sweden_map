@@ -12,6 +12,8 @@ datan, så att nya moddbyggnader och maskiner syns direkt.
 | fordon       | bara data/vehicles/ (fordon_export.ps1)        | data/fordon/<namn>.zip         | fordon_katalog.py                      |
 | speltexturer | marklagrens texturer överst (spel_export.ps1)  | data/FS25_speltexturer.zip     | speltexturer.py                        |
 | sparfil      | placeables.xml eller vehicles.xml              | data/<karta>/savegame_uppladdad/ | import_savegame.py (byggnader, maskiner) |
+| topografi10  | <tema>_ln<NN>.gpkg (Topografi 10 per län)       | data/topografi10/ln<NN>/       | inget (bygget läser dem)               |
+| fastigheter  | .geojson med polygoner                          | data/<karta>/fastigheter.geojson | inget (bygget läser den)             |
 
 En modd med samma namn som en som redan finns ersätter den (en ny version). Webbläsarens tillägg för
 dubbletter ("FS25_Lada (1).zip") tas bort, eftersom spelet bara läser moddar vars namn har bokstäver,
@@ -34,12 +36,15 @@ GAME_BUILDINGS = DATA / "byggnader"                 # byggnader_export.ps1 (mod_
 GAME_VEHICLES = DATA / "fordon"                     # fordon_export.ps1 (fordon_katalog.GAME_DIR)
 TEXTURES_ZIP = DATA / "FS25_speltexturer.zip"
 STAGING = DATA / "uppladdning"                       # pågående uppladdningar, flyttas när de är klara
+TOPO = DATA / "topografi10"                          # landcover.TOPO_DIR, gemensam för kartorna
+TOPO_FILE = re.compile(r"(^|/)([a-z0-9_]+_ln(\d+)\.gpkg)$", re.I)
 SAVEGAME_DIR = "savegame_uppladdad"                  # i data/<karta>/, utanför git (.gitignore: data/*/savegame*/)
 SAVEGAME_FILES = ("placeables.xml", "vehicles.xml")
 MOD_NAME = re.compile(r"^[A-Za-z0-9_]+$")
-SORTS = ("modd", "byggnader", "fordon", "speltexturer", "sparfil")
+SORTS = ("modd", "byggnader", "fordon", "speltexturer", "sparfil", "topografi10", "fastigheter")
 LABELS = {"modd": "modd", "byggnader": "spelets byggnader", "fordon": "spelets maskiner",
-          "speltexturer": "spelets texturer och modeller", "sparfil": "sparfil"}
+          "speltexturer": "spelets texturer och modeller", "sparfil": "sparfil", "topografi10": "Topografi 10",
+          "fastigheter": "fastighetsgränser"}
 SCRIPTS = ROOT / "scripts"
 EXPORT_SCRIPTS = ("byggnader_export.ps1", "fordon_export.ps1", "spel_export.ps1")   # i tools/, hämtas från byggeditorn
 
@@ -70,8 +75,13 @@ def classify(path, name):
     low = name.lower()
     if low in SAVEGAME_FILES:
         return "sparfil"
+    if low.endswith((".geojson", ".json")):
+        return _check_parcels(path, name)
+    if TOPO_FILE.search(low):
+        return "topografi10"
     if not low.endswith(".zip"):
-        raise UploadError(f"{name}: bara zip-filer, eller placeables.xml och vehicles.xml ur en sparfil, tas emot.")
+        raise UploadError(f"{name}: bara zip-filer, Topografi 10 (gpkg), fastighetsgränser (GeoJSON), eller "
+                          "placeables.xml och vehicles.xml ur en sparfil tas emot.")
     try:
         with zipfile.ZipFile(path) as z:
             names = [n.replace("\\", "/") for n in z.namelist()]   # Compress-Archive i PowerShell 5 skriver bakåtstreck
@@ -81,6 +91,8 @@ def classify(path, name):
     top = {n.lower() for n in files if "/" not in n}
     if "moddesc.xml" in top:
         return "modd"
+    if any(TOPO_FILE.search(n) for n in files):
+        return "topografi10"
     if low in _prefab_names():
         return "modd"                                # prefab-paket utan modDesc.xml (prefab_trees.py)
     if {f.rsplit("/", 1)[-1].lower() for f in files} & set(SAVEGAME_FILES) and "careersavegame.xml" in \
@@ -113,6 +125,13 @@ def destination(sort, name, project):
         return GAME_VEHICLES / name
     if sort == "speltexturer":
         return TEXTURES_ZIP
+    if sort == "topografi10":
+        return TOPO
+    if project is None:                              # uppladdat utan karta (startsidan, -Server i exportskripten)
+        what = "Fastighetsgränser" if sort == "fastigheter" else "Sparfiler"
+        raise UploadError(f"{name}: {what} hör till en karta. Ladda upp filen från kartans editor eller guide.")
+    if sort == "fastigheter":
+        return project.root / "data" / project.name / "fastigheter.geojson"
     return savegame_dir(project) / name.lower()
 
 
@@ -143,6 +162,8 @@ def receive(stream, length, name, project, chunk=1 << 20):
         if sort == "sparfil" and name.lower().endswith(".zip"):
             replaced = _unpack_savegame(tmp, dst.parent)
             dst = dst.parent
+        elif sort == "topografi10":
+            replaced = _unpack_topo(tmp, name, dst)
         else:
             if sort == "modd":
                 _drop_other_case(dst)
@@ -152,6 +173,48 @@ def receive(stream, length, name, project, chunk=1 << 20):
         raise UploadError(f"{name}: kunde inte spara filen ({e.strerror or e}). Är disken full?") from None
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _check_parcels(path, name):
+    """Fastighetsgränser: en FeatureCollection med polygoner (fastigheter.py)."""
+    import json
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        raise UploadError(f"{name} är ingen läsbar GeoJSON-fil.") from None
+    feats = data.get("features") if isinstance(data, dict) else None
+    if not feats or not any((f.get("geometry") or {}).get("type") in ("Polygon", "MultiPolygon") for f in feats):
+        raise UploadError(f"{name}: fastighetsgränserna ska vara en GeoJSON FeatureCollection med polygoner.")
+    return "fastigheter"
+
+
+def _unpack_topo(path, name, base):
+    """Topografi 10: varje <tema>_ln<NN>.gpkg till data/topografi10/ln<NN>/, där landcover.py letar. En zip-fil
+    från Geotorget packas upp, en enskild gpkg-fil flyttas. Returnerar om något ersattes."""
+    replaced = False
+
+    def put(fname, write):
+        nonlocal replaced
+        m = TOPO_FILE.search(fname)
+        out = base / f"ln{int(m.group(3)):02d}" / m.group(2).lower()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        replaced |= out.exists()
+        write(out)
+    if name.lower().endswith(".zip"):
+        with zipfile.ZipFile(path) as z:
+            for info in z.infolist():
+                n = info.filename.replace("\\", "/")
+                if TOPO_FILE.search(n):
+                    put(n, lambda out, info=info: _extract(z, info, out))
+    else:
+        put(name, lambda out: shutil.copyfile(path, out))
+    return replaced
+
+
+def _extract(z, info, out):
+    """En fil ur zip-filen i bitar (gpkg-filerna för ett län kan vara flera GB)."""
+    with z.open(info) as src, out.open("wb") as dst:
+        shutil.copyfileobj(src, dst, 1 << 20)
 
 
 def _drop_other_case(dst):
@@ -196,7 +259,7 @@ def steps(sorts, project, savegame=None):
         out.append(("Maskinkatalogen", py + [str(SCRIPTS / "fordon_katalog.py")]))
     if "speltexturer" in sorts:
         out.append(("Spelets texturer och modeller", py + [str(SCRIPTS / "speltexturer.py"), str(TEXTURES_ZIP)]))
-    if "sparfil" in sorts:
+    if "sparfil" in sorts and project is not None:
         sg = savegame or {"byggnader": True}
         folder = str(savegame_dir(project))
         base = py + [str(SCRIPTS / "import_savegame.py"), "--map", project.name, folder]
@@ -208,13 +271,18 @@ def steps(sorts, project, savegame=None):
 
 
 class Jobs:
-    """Kör efterarbetet i en egen tråd, ett skript i taget. Det som läggs till medan något körs väntar i kön,
-    och samma skript ligger aldrig två gånger i kön. after(sorter) körs när kön är tom, med sorterna som
-    laddades upp (byggeditor.py läser då om katalogerna)."""
+    """Kör skript i en egen tråd, ett i taget. Det som läggs till medan något körs väntar i kön, och samma
+    skript ligger aldrig två gånger i kön. after(sorter) körs när kön är tom, med sorterna som laddades upp
+    (byggeditor.py läser då om katalogerna).
 
-    def __init__(self, after=lambda sorts: None, runner=None):
+    Samma kö kör guidens steg för en ny karta (kartor.py): då stoppar ett fel resten (stop_on_error), env()
+    ger miljön med Lantmäteriets konto, och status() har varje stegs läge."""
+
+    def __init__(self, after=lambda sorts: None, runner=None, stop_on_error=False, env=None):
         self.after = after
         self.runner = runner or self._run
+        self.stop_on_error = stop_on_error
+        self.env = env
         self.lock = threading.Lock()
         self.queue = []
         self.running = False
@@ -222,19 +290,33 @@ class Jobs:
         self.round = 0              # ökas när kön har körts klart: editorn läser då om datan
         self.failed = False
         self.sorts = set()
+        self.steps = []             # [{"titel", "status": väntar|kör|klar|fel|hoppad|avbruten, "orsak"?}]
 
-    def add(self, todo, sorts=()):
+    def add(self, todo, sorts=(), skipped=(), order=()):
+        """todo: [(titel, argv)]. skipped: [(titel, orsak)] som visas som hoppade. order: titlarna i den ordning
+        stegen ska visas (pipeline-ordningen), annars de hoppade först."""
         with self.lock:
             if not self.running:
-                self.log, self.failed, self.sorts = "", False, set()
+                self.log, self.failed, self.sorts, self.steps = "", False, set(), []
             self.sorts |= set(sorts)
+            new = [{"titel": title, "status": "hoppad", "orsak": why} for title, why in skipped]
             for step in todo:
                 if step not in self.queue:
                     self.queue.append(step)
+                    new.append({"titel": step[0], "status": "väntar"})
+            if order:
+                new.sort(key=lambda st: order.index(st["titel"]) if st["titel"] in order else len(order))
+            self.steps += new
             if self.running or not self.queue:
                 return
             self.running = True
         threading.Thread(target=self._work, daemon=True).start()
+
+    def _mark(self, title, state):
+        for st in self.steps:
+            if st["titel"] == title and st["status"] in ("väntar", "kör"):
+                st["status"] = state
+                return
 
     def _work(self):
         while True:
@@ -245,13 +327,14 @@ class Jobs:
                 else:
                     step = self.queue.pop(0)
                     self.log += f"\n== {step[0]} ==\n"
+                    self._mark(step[0], "kör")
             if step is None:
                 try:
                     self.after(sorts)
                 except Exception as e:
-                    self._write(f"Kunde inte läsa om katalogerna: {e}\n")
+                    self._write(f"Kunde inte läsa om datan: {e}\n")
                 with self.lock:
-                    if self.queue:                       # något kom till medan katalogerna lästes om
+                    if self.queue:                       # något kom till medan datan lästes om
                         continue
                     self.log += "\nFel, se ovan.\n" if self.failed else "\nKlart.\n"
                     self.round += 1
@@ -262,25 +345,32 @@ class Jobs:
             except Exception as e:                       # skriptet gick inte att starta
                 self._write(f"{type(e).__name__}: {e}\n")
                 code = -1
-            if code:
-                self.failed = True
-                self._write(f"Avslutades med fel (kod {code}).\n")
+            with self.lock:
+                self._mark(step[0], "fel" if code else "klar")
+                if code:
+                    self.failed = True
+                    self.log += f"Avslutades med fel (kod {code}).\n"
+                    if self.stop_on_error and self.queue:
+                        for rest in self.queue:
+                            self._mark(rest[0], "avbruten")
+                        self.log += "Resten av stegen körs inte. Rätta felet och starta igen.\n"
+                        self.queue = []
 
     def _write(self, text):
         with self.lock:
             self.log += text
 
-    @staticmethod
-    def _run(argv, write):
+    def _run(self, argv, write):
         proc = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                encoding="utf-8", errors="replace")
+                                encoding="utf-8", errors="replace", env=self.env() if self.env else None)
         for line in proc.stdout:
             write(line)
         return proc.wait()
 
     def status(self):
         with self.lock:
-            return {"arbetar": self.running, "logg": self.log.lstrip("\n"), "omgang": self.round, "fel": self.failed}
+            return {"arbetar": self.running, "logg": self.log.lstrip("\n"), "omgang": self.round, "fel": self.failed,
+                    "steg": [dict(x) for x in self.steps]}
 
 
 # --- Vad som finns på servern -----------------------------------------------------------------
@@ -295,6 +385,8 @@ def used_mods(project, dependencies=()):
     (byggnader, sparfilens objekt, maskiner). Med gemener, för jämförelsen med filnamnen."""
     import json
     used = {d.lower() for d in dependencies}
+    if project is None:
+        return used
     for fname in ("byggnader.json", "placeringar.json"):
         p = project.dir / fname
         try:
@@ -324,8 +416,8 @@ def inventory(project, dependencies=()):
     for sort, d in (("byggnader", GAME_BUILDINGS), ("fordon", GAME_VEHICLES)):
         game[sort] = [{"fil": rel(p), **_stamp(p)} for p in sorted(d.glob("*.zip"))] if d.is_dir() else []
     game["speltexturer"] = [{"fil": rel(TEXTURES_ZIP), **_stamp(TEXTURES_ZIP)}] if TEXTURES_ZIP.exists() else []
-    sg = savegame_dir(project)
-    savegame = [{"fil": rel(sg / f), **_stamp(sg / f)} for f in SAVEGAME_FILES if (sg / f).exists()]
+    sg = savegame_dir(project) if project else None
+    savegame = [{"fil": rel(sg / f), **_stamp(sg / f)} for f in SAVEGAME_FILES if sg and (sg / f).exists()]
     return {"moddar": mods, "spel": game, "sparfil": savegame}
 
 

@@ -20,49 +20,75 @@ sådant som byggeditorn inte klarar (se sist).
 
 Installationen beskrivs i [installation.md](installation.md).
 
+Faserna 1–3 görs i byggeditorn, på startsidan och i kartans guide. Under varje fas står också hur samma
+sak görs från skalet.
+
 ## Fas 1: Välj område och storlek
+
+Öppna byggeditorn (`http://ClaudeVM:8080`) och tryck **Ny karta**. Sök fram en ort eller klicka i kartan
+där mitten ska vara, välj storlek och namn, och tryck **Skapa och hämta OpenStreetMap**. Servern skriver
+`maps/<namn>/area.json`, slår upp länet och hämtar OSM. Sedan öppnas guiden för kartan.
+
+I guidens första steg, **Område**, visas områdesväljaren. Flytta rutan och jämför storlekarna: FS25 stöder
+2048, 4096, 8192 och 16384 m, och en meter i verkligheten blir en meter i spelet. **Använd området** och
+**Spara området** skriver mittpunkt och storlek till `area.json` och gör om väljaren. Når den nya rutan
+utanför OSM-utdraget hämtas OSM igen.
+
+Från skalet:
 
 ```bash
 python scripts/new_map.py vreta --title "Vreta kloster" --place "Vreta kloster, Linköping"   # eller --center LAT,LON
 python scripts/pipeline.py --map vreta --only osm analys valjare
 ```
 
-Öppna `maps/vreta/omradesval.html`, flytta rutan och jämför storlekarna. FS25 stöder kartstorlekarna
-2048, 4096, 8192 och 16384 m, och en meter i verkligheten blir en meter i spelet. För in mittpunkt och
-storlek i `maps/vreta/area.json`, och bygg om väljaren om du ändrade något.
+Öppna då `maps/vreta/omradesval.html`, för in mittpunkt och storlek i `maps/vreta/area.json`, och bygg om
+väljaren om du ändrade något.
 
 **Klart när:** `maps/<namn>/area.json` har rätt mittpunkt och storlek.
 
 ## Fas 2: Hämta data
 
+I guidens andra steg, **Data**, läggs det in som hämtningen behöver:
+
+- **Lantmäteriets konto.** Höjdmodellen, Marktäcke och trädkronorna ur Laserdata Skog kräver ett
+  Geotorget-konto med behörighet till produkterna, se [datakallor.md](datakallor.md) och
+  [geotorget_ansokningar.md](geotorget_ansokningar.md). Står `LM_USER` och `LM_PASSWORD` i serverns miljö
+  (`.env` med Docker) används de. Annars skrivs kontot in i guiden, och hålls då bara i serverns minne tills
+  byggeditorn startas om. Det skrivs aldrig till disk.
+- **Topografi 10** för länet (valfritt men rekommenderat). Ladda ner *Topografi 10 Nedladdning, vektor*
+  (GeoPackage) för länet från Geotorget och ladda upp zip-filen. Den packas upp i `data/topografi10/ln<NN>/`
+  och är gemensam för kartorna i länet. Den ger vägar, vattendrag och byggnader från Lantmäteriet i stället
+  för OSM, och byggeditorns konturer att sätta byggnader på kommer därifrån.
+- **Fastighetsgränser** (valfritt) som GeoJSON, sparas som `data/<namn>/fastigheter.geojson` (polygoner med
+  beteckningen i `TITEL` och typen i `BESKRIVNING`). FS25 tillåter bara ett fält per markområde, så varje
+  fält blir ett köpbart markområde, och resten av fastigheten (skog, gårdsplan) går till dess närmaste fält.
+  Fastigheter utan fält blir egna markområden, fält som ligger på två fastigheter delas längs gränsen, och
+  fälten på fastigheten närmast startpunkten ägs från start. Samfälligheter, vägar och tomter under 0,5 ha
+  går till grannarna. Beteckningarna kommer inte med i modden (se `scripts/fastigheter.py`). Utan filen
+  används Jordbruksverkets block.
+- **Ortofoto** (ruta). Det används som bakgrund i byggeditorn och i kontrollkartan, aldrig i modden.
+
+I tredje steget, **Hämta och bygg**, körs Jordbruksverkets skiften, Lantmäteriets höjdmodell, Marktäcke
+och träd, ortofotot om det valts, och sist kartan och kontrollkartan (fas 3). Stegen körs ett i taget med
+status och logg, och ett fel stoppar resten. Utan Lantmäteriets konto hoppas deras steg över. Har området
+ändrats sedan datan hämtades markeras den som inaktuell, och hämtas då om.
+
+Från skalet:
+
 ```bash
 export LM_USER=ditt-användarnamn
 read -rsp "Lösenord: " LM_PASSWORD && echo && export LM_PASSWORD
-python scripts/pipeline.py --map vreta --from falt
+python scripts/pipeline.py --map vreta --from falt      # --ortofoto för ortofotot
 ```
 
-Kedjan hämtar Jordbruksverkets skiften, Lantmäteriets höjdmodell och Marktäcke, och trädkronorna ur
-Laserdata Skog. Sist bygger den kartan och kontrollkartan (fas 3). Lantmäteriets steg kräver ett Geotorget-konto med behörighet till produkterna, se
-[datakallor.md](datakallor.md) och [geotorget_ansokningar.md](geotorget_ansokningar.md). Ortofotot hämtas
-bara med `--ortofoto`. Det används som bakgrund i byggeditorn och i kontrollkartan, aldrig i modden.
-
-Två saker är valfria men gör kartan mer lik verkligheten:
-
-- **Topografi 10** (Lantmäteriets nedladdning per län, uppackad i `data/topografi10/`) ger vägar, vattendrag och byggnader från Lantmäteriet i stället
-  för OSM. Byggeditorns konturer att sätta byggnader på kommer därifrån.
-- **Fastighetsgränser** som GeoJSON i `data/<namn>/fastigheter.geojson` (polygoner med beteckningen i
-  `TITEL` och typen i `BESKRIVNING`). FS25 tillåter bara ett fält per markområde, så varje fält blir ett
-  köpbart markområde, och resten av fastigheten (skog, gårdsplan) går till dess närmaste fält. Fastigheter
-  utan fält blir egna markområden, fält som ligger på två fastigheter delas längs gränsen, och fälten på
-  fastigheten närmast startpunkten ägs från start. Samfälligheter, vägar och tomter under 0,5 ha går till
-  grannarna. Beteckningarna kommer inte med i modden (se `scripts/fastigheter.py`). Utan filen används
-  Jordbruksverkets block.
+Topografi 10 läggs då uppackad i `data/topografi10/` och fastighetsgränserna i `data/<namn>/fastigheter.geojson`.
 
 **Klart när:** rådatan ligger i `data/<namn>/raw/` och `data/<namn>/lm/`.
 
 ## Fas 3: Bygg kartan
 
-Kedjan i fas 2 gör det här sist. Efter en ändring i datan byggs kartan om med:
+Guidens sista steg gör det här, och sedan finns länkar till kontrollkartan och till editorn. Efter en
+ändring byggs kartan om med **Bygg kartan** i editorn, eller från skalet:
 
 ```bash
 python scripts/build_map.py --map vreta
