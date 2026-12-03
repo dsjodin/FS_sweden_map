@@ -291,6 +291,7 @@ class Jobs:
         self.failed = False
         self.sorts = set()
         self.steps = []             # [{"titel", "status": väntar|kör|klar|fel|hoppad|avbruten, "orsak"?}]
+        self.last = ""              # stegets senaste icke-tomma utskriftsrad: orsaken om steget faller
 
     def add(self, todo, sorts=(), skipped=(), order=()):
         """todo: [(titel, argv)]. skipped: [(titel, orsak)] som visas som hoppade. order: titlarna i den ordning
@@ -312,10 +313,12 @@ class Jobs:
             self.running = True
         threading.Thread(target=self._work, daemon=True).start()
 
-    def _mark(self, title, state):
+    def _mark(self, title, state, why=None):
         for st in self.steps:
             if st["titel"] == title and st["status"] in ("väntar", "kör"):
                 st["status"] = state
+                if why:
+                    st["orsak"] = why
                 return
 
     def _work(self):
@@ -327,6 +330,7 @@ class Jobs:
                 else:
                     step = self.queue.pop(0)
                     self.log += f"\n== {step[0]} ==\n"
+                    self.last = ""
                     self._mark(step[0], "kör")
             if step is None:
                 try:
@@ -346,7 +350,7 @@ class Jobs:
                 self._write(f"{type(e).__name__}: {e}\n")
                 code = -1
             with self.lock:
-                self._mark(step[0], "fel" if code else "klar")
+                self._mark(step[0], "fel" if code else "klar", self.last if code else None)
                 if code:
                     self.failed = True
                     self.log += f"Avslutades med fel (kod {code}).\n"
@@ -359,6 +363,9 @@ class Jobs:
     def _write(self, text):
         with self.lock:
             self.log += text
+            lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+            if lines:
+                self.last = lines[-1]
 
     def _run(self, argv, write):
         proc = subprocess.Popen(argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,

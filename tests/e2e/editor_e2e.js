@@ -252,6 +252,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await shot('guide_data');
   await p.click('button:has-text("Nästa: hämta och bygg")');
   await p.click('button:has-text("Hämta datan och bygg")');
+  ok(await p.locator('.msg.help a:has-text("Öppna i editorn")').waitFor({ timeout: 20000 }).then(() => true, () => false),
+     'Guiden: bygget faller och kartan kan ändå öppnas');
+  ok(await p.locator('.run li.fel .why', { hasText: 'Hittade ingen ledig plats' }).isVisible(), 'Guiden: orsaken visas på steget');
+  ok(await p.locator('.run li.avbruten').count() === 1, 'Guiden: steget efter körs inte');
+  await shot('guide_fel');
+  await p.click('button:has-text("Hämta igen och bygg")');
   ok(await p.locator('a:has-text("Kontrollkartan")').waitFor({ timeout: 20000 }).then(() => true, () => false),
      'Guiden: stegen körs och kontrollkartan blir klar');
   ok(await p.locator('.run li.klar').count() === 6 && await p.locator('.run li.fel').count() === 0, 'Guiden: alla steg är klara');

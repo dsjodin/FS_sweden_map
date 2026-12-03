@@ -50,6 +50,7 @@
     väntar: CircleDashed, kör: LoaderCircle, klar: CircleCheck, fel: CircleAlert, hoppad: CircleMinus, avbruten: CircleMinus,
   };
   const canOpen = $derived(!!st?.kallor.hojd);
+  const buildFailed = $derived(!!jobs?.steg.some(s => s.titel === 'Kartan (build_map.py)' && s.status === 'fel'));
   const stepDone = $derived({
     1: !!st?.kallor.omradesval && !st?.inaktuell.length,
     2: !!st && (st.lm?.finns ?? false) && st.topografi_finns,
@@ -279,9 +280,17 @@
                 {#each jobs.steg as s, i (i)}
                   {@const Icon = ICON[s.status]}
                   <li class={s.status}><Icon size={15} class={s.status === 'kör' ? 'spin' : ''} /><span>{s.titel}</span>
-                    <span class="muted small">{s.orsak ? `hoppas över: ${s.orsak}` : s.status === 'avbruten' ? 'körs inte' : s.status}</span></li>
+                    <span class="muted small">{s.status === 'hoppad' && s.orsak ? `hoppas över: ${s.orsak}` : s.status === 'avbruten' ? 'körs inte' : s.status}</span>
+                    {#if s.status === 'fel' && s.orsak}<span class="why small">{s.orsak}</span>{/if}</li>
                 {/each}
               </ul>
+              {#if buildFailed && canOpen && !working}
+                <div class="msg fel help">
+                  <span>Kartan gick inte att bygga, men höjdmodellen finns, så den går att öppna i editorn. Hittade bygget ingen plats för
+                    startgården: välj den i <b>Start-läget</b> och bygg med <b>Bygg kartan</b> där. Annars står felet i loggen.</span>
+                  <a class="btn primary" href={mapUrl(name)}>Öppna i editorn</a>
+                </div>
+              {/if}
               <button class="link small" onclick={() => (showLog = !showLog)}>{showLog ? 'Dölj loggen' : 'Visa loggen'}</button>
               {#if showLog}<pre class="log">{jobs.logg}</pre>{/if}
             {/if}
@@ -358,6 +367,10 @@
   .run { list-style: none; margin: 8px 0; padding: 0; }
   .run li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
   .run li > span:nth-child(2) { flex: 1; }
+  .run li { flex-wrap: wrap; }
+  .run .why { flex-basis: 100%; padding-left: 23px; color: var(--danger); overflow-wrap: anywhere; }
+  .msg.fel.help { align-items: flex-start; margin-top: 10px; color: var(--text); }
+  .msg.help a { text-decoration: none; flex: none; }
   .run .klar, .srow.klar { color: var(--ok); }
   .run .fel, .srow.fel { color: var(--danger); }
   .run .kör, .srow.kör { color: var(--accent); }

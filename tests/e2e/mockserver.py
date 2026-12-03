@@ -74,11 +74,15 @@ def output(project, step):
     return project.dir / rel
 for step in ("osm", "valjare", "falt", "hojd", "karta", "kontroll"):          # kartan test är byggd
     f = output(UPROJ, step); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(PICKER if step == "valjare" else "x")
+FAILED = set()
 SCRIPT_STEP = {tuple(cmd): name for name, cmd, _ in pipeline.STEPS}       # samma skript kan vara flera steg (--total)
 def fake_step(argv, write):
     import time; time.sleep(0.25)
     i = argv.index("--map")
     step, project = SCRIPT_STEP[(Path(argv[2]).name, *argv[3:i])], kartor.project(argv[i + 1])
+    if step == "karta" and project.name not in FAILED:  # första bygget faller som när startgården inte får plats
+        FAILED.add(project.name)
+        write("Gård, spannmålsmottagning och planering ...\nHittade ingen ledig plats på 100 × 100 m för startgården.\n"); return 1
     if step in OUTPUTS:                        # analys skriver bara statistik till områdesväljaren
         f = output(project, step); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(PICKER if step == "valjare" else "x")
     write(f"körde {Path(argv[2]).name} för {project.name}\n"); return 0

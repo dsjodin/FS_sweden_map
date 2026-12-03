@@ -236,7 +236,10 @@ def test_kon_stoppar_vid_fel_och_visar_stegen():
     def runner(argv, write):
         ran.append(argv[0])
         write(f"kör {argv[0]}\n")
-        return 1 if argv[0] == "b" else 0
+        if argv[0] == "b":
+            write("Hittade ingen ledig plats.\n\n")      # sista icke-tomma raden blir orsaken
+            return 1
+        return 0
     done = threading.Event()
     jobs = up.Jobs(lambda sorts: done.set(), runner, stop_on_error=True)
     jobs.add([("A", ["a"]), ("B", ["b"]), ("C", ["c"])], skipped=[("X", "konto saknas")])
@@ -249,6 +252,7 @@ def test_kon_stoppar_vid_fel_och_visar_stegen():
     assert ran == ["a", "b"] and st["fel"] and not st["arbetar"]
     assert [(s["titel"], s["status"]) for s in st["steg"]] == [("X", "hoppad"), ("A", "klar"), ("B", "fel"), ("C", "avbruten")]
     assert st["steg"][0]["orsak"] == "konto saknas"
+    assert st["steg"][2]["orsak"] == "Hittade ingen ledig plats." and "orsak" not in st["steg"][1]
 
 
 def test_kon_far_miljon(monkeypatch):

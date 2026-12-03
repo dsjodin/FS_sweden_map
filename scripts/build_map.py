@@ -614,11 +614,18 @@ def place_sites(ctx, osm, cut, st, game):
     if chosen["gard"]:                                       # byggeditorns Start-läge
         farm = obj.Site("gård", world.e0 + chosen["gard"][0], world.n0 + chosen["gard"][1],
                         chosen["bredd"], chosen["langd"], chosen["vridning"])
-    else:                                                    # inte på fält, vägar eller i skog
+    else:                                                    # inte på fält, vägar eller vatten, helst inte i skog
         farm = obj.farm_site(st.start_pt, [g for c, g in areas if c == "farmyard"],
-                             unary_union([field_union, cut] + forests), inner)
+                             unary_union([field_union, cut]), inner, unary_union(forests))
+        if farm is not None and farm.round > 1:
+            far = Point(farm.e, farm.n).distance(st.start_pt)
+            where = "i skog" if farm.round == 2 else "på närmaste lediga plats"
+            print(f"  Startgården står {where}, {far:.0f} m från startpunkten: det fanns ingen ledig mark utan skog "
+                  "närmare. Flytta den i byggeditorns Start-läge om du vill.")
     if farm is None:
-        sys.exit("Hittade ingen ledig plats för startgården nära startpunkten.")
+        sys.exit("Hittade ingen ledig plats på 100 × 100 m för startgården: hela kartan är fält, vägar eller vatten. "
+                 "Välj gårdens plats i byggeditorns Start-läge (kartan går att öppna, höjdmodellen finns) och bygg "
+                 "med Bygg kartan där.")
     mill_blocked = unary_union([field_union, cut, farm.box.buffer(200)]
                                + [g for c, g in areas if c in landcover.FORESTS + ("water", "residential")] + buildings)
     if chosen["mottagning"] is False:                       # Start-läget: ingen mottagning

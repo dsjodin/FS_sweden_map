@@ -45,8 +45,11 @@ Guiden har tre steg (`scripts/kartor.py`):
    skickas aldrig tillbaka till webbläsaren.
 3. **Hämta och bygg**: stegen `falt`, `hojd`, `marktacke`, `trad`, `ortofoto` (om rutan är vald), `karta`
    och `kontroll` ur `pipeline.py`, ett i taget, med status och logg. Ett fel stoppar resten, och utan
-   Lantmäteriets konto hoppas deras steg över. Data som hämtades före en ändring av området visas som
-   inaktuell och hämtas om. Sedan finns länkar till kontrollkartan och till editorn.
+   Lantmäteriets konto hoppas deras steg över. Ett steg som faller visar orsaken (stegets sista rad i
+   loggen). Faller kartan och höjdmodellen finns går den ändå att öppna i editorn, så att till exempel
+   startgården kan väljas i Start-läget och kartan byggas med **Bygg kartan** där. Data som hämtades före
+   en ändring av området visas som inaktuell och hämtas om. Sedan finns länkar till kontrollkartan och
+   till editorn.
 
 En karta kan inte byggas medan guiden hämtar dess data, och tvärtom. MapToPlay-stegen (`osmfil`,
 `hojd_total`, `dem`) körs bara från `pipeline.py`.
@@ -229,6 +232,11 @@ finns om prefab-paketet ligger i `data/mods` (se [arbetsgang.md](arbetsgang.md))
 Läget **Start** väljer var startgården står (en gul gårdsplan som går att dra, med valfri
 bredd, längd och vridning, med eller utan spelets gårdshus, maskinhall och silo) och vilka
 fält du äger från start (klicka på fälten från senaste bygget).
+
+Utan val här letar bygget själv: en gårdsplan nära startpunkten, annars en ledig ruta på 100 × 100 m inom
+800 m från den, helst utanför skogen. Finns ingen sådan ruta får gården stå i skog (träden runt den tas
+bort), och i sista hand på närmaste lediga plats på kartan. Bygget skriver då ut var den hamnade. Fält,
+vägar och vatten är alltid spärrade.
 
 Här väljer du också var spannmålsmottagningen står: bygget väljer en plats intill en länsväg (streckad lila ruta),
 du placerar den själv (verktyget **Spannmålsmottagning**, <kbd>M</kbd>, eller dra den streckade rutan) och vrider den
