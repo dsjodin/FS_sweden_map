@@ -24,12 +24,13 @@ def dependencies(moddesc):
 
 
 def mod_zip(name, mods_dir):
-    """Moddens zip-fil i data/mods, skiftlägesokänsligt som modeller._zip, eller None."""
+    """Moddens zip-fil i data/mods, även i undermappar och skiftlägesokänsligt som modeller.find_mod, eller None.
+    En uppackad modd (mapp) kan inte laddas ner härifrån."""
     mods_dir = Path(mods_dir)
     exact = mods_dir / f"{name}.zip"
     if exact.is_file():
         return exact
-    for p in mods_dir.glob("*.zip") if mods_dir.is_dir() else ():
+    for p in sorted(mods_dir.rglob("*.zip")) if mods_dir.is_dir() else ():
         if p.stem.lower() == name.lower():
             return p
     return None

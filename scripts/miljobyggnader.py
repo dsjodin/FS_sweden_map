@@ -11,10 +11,15 @@ ReferenceNoden pekar på byggnadens i3d-fil:
   maps/miljo/<modd>/, med samma sökvägar som i modden, så att i3d-filens relativa sökvägar fortsätter att gälla.
   Modden blir då inget beroende för kartan.
 
+Går en miljöbyggnad inte att lägga in i kartan (modden eller modellen saknas) stoppar install() bygget med en
+förklaring per byggnad (MiljoError). Med krysset ska modden inte behövas, så den blir aldrig ett beroende i det
+tysta.
+
 Egna färger ("farger": {materialId: "#rrggbb"}, farger.py) ger en egen kopia av i3d-filen per färgval,
 <namn>_f<nyckel>.i3d i samma mapp, med de omfärgade texturerna bredvid originalen. Spelets byggnader kan inte
 färgas än (de kopieras inte in).
 """
+import posixpath
 import re
 import shutil
 import xml.etree.ElementTree as ET
@@ -27,6 +32,14 @@ from area import ROOT
 
 DIR = "miljo"                                   # i kartans maps-mapp, bredvid kartans i3d-fil
 GAME_EXPORT = ROOT / "data" / "byggnader"       # byggnader_export.ps1: spelets placeable-XML:er
+
+
+class MiljoError(Exception):
+    """Miljöbyggnader som inte gick att lägga in i kartan: problems är [(filnamn, orsak)]."""
+
+    def __init__(self, problems):
+        self.problems = problems
+        super().__init__("\n".join(f"  {f}: {why}" for f, why in problems))
 
 
 def _game_xml(ref):
@@ -56,6 +69,19 @@ def i3d_ref(file):
     return modeller.i3d_of(One(), file)
 
 
+def _localize(root, ref):
+    """Gör i3d-filens sökvägar till modden själv ($moddir$Modd/...) relativa till i3d-filen (ref), eftersom
+    filerna kopieras in i kartan och modden inte finns där. Returnerar True om något ändrades."""
+    mod, _, rel = ref[len("$moddir$"):].partition("/")
+    prefix, changed = f"$moddir${mod}/".lower(), False
+    for f in root.iter("File"):
+        fn = (f.get("filename") or "").replace("\\", "/")
+        if fn.lower().startswith(prefix):
+            f.set("filename", posixpath.relpath(fn[len(prefix):], posixpath.dirname(rel) or "."))
+            changed = True
+    return changed
+
+
 def _copy_mod_model(src, ref, maps_dir):
     """Kopierar moddens i3d (ref, $moddir$Modd/...) och filerna den pekar på till maps/miljo/<Modd>/.
     Returnerar sökvägen till i3d-filen relativt kartans maps-mapp och antalet saknade filer."""
@@ -71,8 +97,10 @@ def _copy_mod_model(src, ref, maps_dir):
         dest.write_bytes(data)
         return True
     text = src.read(ref)
-    put(rel, text)
     root = ET.fromstring(text)
+    if _localize(root, ref):
+        text = ET.tostring(root, encoding="iso-8859-1", xml_declaration=True)
+    put(rel, text)
     wanted = [f.get("filename") for f in root.iter("File") if f.get("filename")]
     shapes = root.find("Shapes")
     if shapes is not None and shapes.get("externalShapesFile"):
@@ -80,6 +108,9 @@ def _copy_mod_model(src, ref, maps_dir):
     missing = 0
     for fn in wanted:
         if fn.startswith("$"):                  # spelets filer ($data/...) laddar spelet själv
+            if fn.lower().startswith("$moddir$"):
+                print(f"  Miljöbyggnad {ref}: {fn} ligger i en annan modd och kommer inte med i kartan")
+                missing += 1
             continue
         joined = modeller.Source.join(ref, fn)
         rel_fn = joined[len("$moddir$") + len(mod) + 1:]
@@ -105,6 +136,7 @@ def _colored_variant(src, ref, rel_i3d, colors, maps_dir):
     """En kopia av moddens i3d (redan inkopierad som rel_i3d under maps/) med färgerna, och de omfärgade
     texturerna bredvid originalen. Returnerar den nya i3d-filens sökväg relativt maps/."""
     root = ET.fromstring(src.read(ref))
+    _localize(root, ref)
     folder = Path(maps_dir) / PurePosixPath(rel_i3d).parent
     for name, img in farger.apply(root, colors, lambda fn: modeller.read_texture(src, ref, fn), farger.copy_name):
         dest = folder / name
@@ -120,9 +152,10 @@ def _colored_variant(src, ref, rel_i3d, colors, maps_dir):
 
 def install(maps_dir, items):
     """Gör i3d-filerna klara för miljöbyggnaderna [{"filename", "farger"?, ...}]. Returnerar {item_key: sökväg i
-    kartans i3d} för de som gick; de andra skrivs ut och blir vanliga byggnader (anroparen)."""
+    kartans i3d}. En av spelets byggnader som inte går att lägga in blir en vanlig byggnad (anroparen), eftersom
+    spelet alltid har den. En moddbyggnad som inte går att lägga in ger MiljoError för alla sådana på en gång."""
     shutil.rmtree(Path(maps_dir) / DIR, ignore_errors=True)
-    out, copied = {}, {}
+    out, copied, problems = {}, {}, []
     for it in sorted(items, key=item_key):
         k, file = item_key(it), it["filename"]
         if k in out:
@@ -144,7 +177,13 @@ def install(maps_dir, items):
             else:
                 raise modeller.ModelError(f"okänd sökväg {ref}")
         except (modeller.ModelError, ET.ParseError, OSError) as e:
-            print(f"  Miljöbyggnad {file} går inte att lägga in i kartan ({e}): blir en vanlig byggnad utan skala")
+            if file.startswith("$moddir$"):
+                if all(f != file for f, _ in problems):
+                    problems.append((file, str(e)))
+            else:
+                print(f"  Miljöbyggnad {file} går inte att lägga in i kartan ({e}): blir en vanlig byggnad utan skala")
+    if problems:
+        raise MiljoError(problems)
     return out
 
 

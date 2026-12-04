@@ -793,7 +793,12 @@ def write_i3d(ctx, fields, height_at, spawn_pt, trees, sites, water_meshes, brid
     # Miljöbyggnader (byggeditorn): fasta modeller i kartans i3d med egen skala, inte placeables (miljobyggnader.py)
     static = [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]])
               for site, pl in sites.edited if pl["miljo"]]
-    static_refs = miljobyggnader.install(ctx.maps_dir, static)
+    try:
+        static_refs = miljobyggnader.install(ctx.maps_dir, static)
+    except miljobyggnader.MiljoError as e:
+        sys.exit("Miljöbyggnaderna nedan går inte att lägga in i kartan. Med krysset för miljöbyggnad ska modden "
+                 "inte behövas, så bygget stoppas i stället för att göra modden till ett beroende:\n" + str(e) +
+                 "\nLadda upp modden under Filer (eller rätta den), eller ta bort krysset så att modden blir ett beroende.")
     if static:
         print(f"  Miljöbyggnader: {sum(miljobyggnader.item_key(it) in static_refs for it in static)} av {len(static)} "
               "fasta i kartan")
@@ -890,6 +895,7 @@ def write_configs(ctx, farm_arr, n_other, st, properties, sites, static_refs, br
     vehicle_mods = copy_vehicles(project, maps_dir / "vehicles.xml", world, height_at)   # startgårdens maskiner
     add_mod_dependencies(mod_dir / "modDesc.xml",
                          sorted({p["mod"] for p in placements if p.get("mod")} | vehicle_mods))
+    explain_dependencies(project, sites, static_refs, bro, st, world, vehicle_mods)
     make_overview(project, maps_dir / "overview.png", labels, osm, world, ctx.cfg.overview_res)
     return ha, placements
 
@@ -1518,6 +1524,28 @@ def copy_vehicles(project, path, world, height_at):
     print(f"  Startgårdens maskiner: {n}" + (f", varav {len(edits.get('nya', []))} nya och "
           f"{len(edits.get('flytt', {}))} flyttade grupper från byggeditorn" if edits else ""))
     return set(re.findall(r'filename="\$moddir\$([^/\\"]+)[/\\]', text)) | set(re.findall(r'modName="([^"]+)"', text))
+
+
+def explain_dependencies(project, sites, static_refs, bro, st, world, vehicle_mods):
+    """Skriver ut varifrån kartans beroenden kommer, så att det syns vilka placeringar som kräver modden."""
+    from collections import Counter, defaultdict
+    why = defaultdict(Counter)
+    for site, pl in sites.edited:
+        if pl.get("mod") and not (pl["miljo"] and miljobyggnader.item_key(pl) in static_refs):
+            why[pl["mod"]]["byggnader i byggeditorn utan kryss för miljöbyggnad"] += 1
+    for label, items in (("objekt från sparfilen", load_placements(project)), ("broar", broar.placements(bro, world)),
+                         ("byggnader vid spannmålsmottagningen",
+                          obj.mill_buildings(sites.mill, st.chosen["mottagning_byggnader"], world))):
+        for p in items:
+            if p.get("mod"):
+                why[p["mod"]][label] += 1
+    for m in vehicle_mods:
+        why[m]["startgårdens maskiner"] += 1
+    if why:
+        print("  Moddar som kartan kräver (beroenden i modDesc.xml):")
+        for m in sorted(why):
+            print(f"    {m}: " + ", ".join(f"{n} {label}" if label != "startgårdens maskiner" else label
+                                       for label, n in why[m].items()))
 
 
 def add_mod_dependencies(path, mods):

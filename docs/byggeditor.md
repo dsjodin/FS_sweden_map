@@ -126,7 +126,11 @@ kategorierna `sellingPoints` och `productionPoints`, och blir inga beroenden. By
 kartor (mapUS med flera) tas bara med om de står i mapEU:s butik, eftersom kartan bara laddar den.
 
 En **miljöbyggnad** blir en fast modell i kartan, utan funktion i spelet. Den kan skalas, och dess material
-kan få egna färger. Färgvalet visar hur stor del av huset varje material täcker.
+kan få egna färger. Färgvalet visar hur stor del av huset varje material täcker. Modellen kopieras in i kartans
+zip-fil, så modden blir inget beroende och behövs inte hos den som spelar. Tas krysset bort blir byggnaden en
+vanlig byggnad igen, och modden ett beroende. Går en miljöbyggnad ur en modd inte att lägga in (modden saknas i
+`data/mods`, eller modellen pekar inte ut någon i3d-fil) stoppas bygget med orsaken för varje byggnad, i stället
+för att modden blir ett beroende. Byggets logg listar också varje modd som kartan kräver och vad som kräver den.
 
 Objekten från sparfilen (`placeringar.json`, se [arbetsgang.md](arbetsgang.md)) syns som grå rutor. De kan inte
 flyttas i editorn, men tas bort vid nästa bygge om du väljer dem och trycker **Ta bort vid nästa bygge** (eller
