@@ -51,6 +51,7 @@ LM_USER och LM_PASSWORD i miljön är Lantmäteriets konto för guiden (annars f
 import argparse
 import errno
 import hashlib
+import importlib
 import json
 import re
 import subprocess
@@ -740,7 +741,16 @@ CHECK_TYPES = {".html": "text/html; charset=utf-8", ".png": "image/png", ".jpg":
                ".css": "text/css", ".json": "application/json"}
 
 
+# Modulerna som anropen importerar först när de behövs. De läses in en gång vid start, innan servern får trådar:
+# två anrop som importerar shapely samtidigt (kartan som förbereds och panelen Filer) kan annars få en halvinläst
+# modul ("cannot import name 'BaseGeometry' from partially initialized module shapely.geometry.base").
+PRELOAD = ("shapely", "shapely.geometry", "shapely.ops", "fs25_objects", "build_map", "landcover", "broar",
+           "drawings", "fordon", "kartfil", "speltexturer", "forhandsvisning", "sparfiler", "claude_editor")
+
+
 def main():
+    for name in PRELOAD:
+        importlib.import_module(name)
     parser = argparse.ArgumentParser()
     add_map_argument(parser)
     parser.add_argument("--port", type=int, default=8080)
