@@ -56,6 +56,17 @@ def test_modd_kopieras_in_och_skalas():
             modeller.MODS = old
 
 
+def test_egna_moddar(tmp_path):
+    assert mb.own_mods(tmp_path) == set()
+    assert mb.set_own("FS25_Lada", True, tmp_path) == {"fs25_lada"}
+    assert mb.set_own("FS25_Hus", True, tmp_path) == {"fs25_lada", "fs25_hus"}
+    assert mb.set_own("fs25_lada", False, tmp_path) == {"fs25_hus"}
+    own = mb.own_mods(tmp_path)
+    assert mb.is_own({"filename": "$moddir$FS25_Hus/a.xml"}, own)                  # modden ur sökvägen
+    assert mb.is_own({"filename": "x.xml", "mod": "fs25_HUS"}, own)
+    assert not mb.is_own({"filename": "$moddir$FS25_Lada/a.xml", "mod": "FS25_Lada"}, own)
+    assert not mb.is_own({"filename": "$data/placeables/a.xml"}, own)
+
 def test_spelets_byggnad_pekar_pa_spelets_fil():
     with tempfile.TemporaryDirectory() as d:
         old = modeller.GAME

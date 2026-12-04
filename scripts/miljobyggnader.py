@@ -11,10 +11,18 @@ ReferenceNoden pekar på byggnadens i3d-fil:
   maps/miljo/<modd>/, med samma sökvägar som i modden, så att i3d-filens relativa sökvägar fortsätter att gälla.
   Modden blir då inget beroende för kartan.
 
+Egna moddar (panelen Filer, data/mods/egna_modeller.json): modeller som man gör själv för att fylla
+landskapet. Allt som kartan placerar ur en sådan modd (byggeditorns byggnader, sparfilens objekt, byggnaderna
+vid spannmålsmottagningen och broarna) blir miljöbyggnader, även utan kryss i byggeditorn. En egen modd blir
+aldrig ett beroende: går den inte att lägga in i kartan tas objektet bort, med en varning i byggets logg, så
+att kartan ändå startar hos den som inte har modden.
+
 Egna färger ("farger": {materialId: "#rrggbb"}, farger.py) ger en egen kopia av i3d-filen per färgval,
 <namn>_f<nyckel>.i3d i samma mapp, med de omfärgade texturerna bredvid originalen. Spelets byggnader kan inte
 färgas än (de kopieras inte in).
 """
+import json
+import posixpath
 import re
 import shutil
 import xml.etree.ElementTree as ET
@@ -27,6 +35,44 @@ from area import ROOT
 
 DIR = "miljo"                                   # i kartans maps-mapp, bredvid kartans i3d-fil
 GAME_EXPORT = ROOT / "data" / "byggnader"       # byggnader_export.ps1: spelets placeable-XML:er
+OWN_FILE = "egna_modeller.json"                 # i data/mods: {"moddar": ["FS25_MinLada", ...]}
+
+
+def own_mods(folder=None):
+    """Namnen på de egna moddarna (gemener), ur egna_modeller.json i folder (standard data/mods)."""
+    try:
+        data = json.loads((Path(folder or modeller.MODS) / OWN_FILE).read_text(encoding="utf-8"))
+        return {str(m).lower() for m in data.get("moddar", [])}
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def set_own(mod, own, folder=None):
+    """Markerar modden som egen (own True) eller inte. Returnerar de egna moddarnas namn (gemener)."""
+    path = Path(folder or modeller.MODS) / OWN_FILE
+    try:
+        names = [str(m) for m in json.loads(path.read_text(encoding="utf-8")).get("moddar", [])]
+    except (OSError, ValueError, AttributeError):
+        names = []
+    names = [m for m in names if m.lower() != mod.lower()] + ([mod] if own else [])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"moddar": sorted(names, key=str.lower)}, ensure_ascii=False, indent=1) + "\n",
+                    encoding="utf-8")
+    return {m.lower() for m in names}
+
+
+def mod_of(item):
+    """Modden som en placering kommer från: "mod", annars ur sökvägen ($moddir$Modd/...). None för spelets."""
+    if item.get("mod"):
+        return str(item["mod"])
+    m = re.match(r"\$moddir\$([^/\\]+)[/\\]", item.get("filename") or "")
+    return m.group(1) if m else None
+
+
+def is_own(item, own):
+    """Kommer placeringen från en egen modd (own: own_mods())?"""
+    mod = mod_of(item)
+    return bool(mod) and mod.lower() in own
 
 
 def _game_xml(ref):
@@ -56,6 +102,19 @@ def i3d_ref(file):
     return modeller.i3d_of(One(), file)
 
 
+def _localize(root, ref):
+    """Gör i3d-filens sökvägar till modden själv ($moddir$Modd/...) relativa till i3d-filen (ref), eftersom
+    filerna kopieras in i kartan och modden inte finns där. Returnerar True om något ändrades."""
+    mod, _, rel = ref[len("$moddir$"):].partition("/")
+    prefix, changed = f"$moddir${mod}/".lower(), False
+    for f in root.iter("File"):
+        fn = (f.get("filename") or "").replace("\\", "/")
+        if fn.lower().startswith(prefix):
+            f.set("filename", posixpath.relpath(fn[len(prefix):], posixpath.dirname(rel) or "."))
+            changed = True
+    return changed
+
+
 def _copy_mod_model(src, ref, maps_dir):
     """Kopierar moddens i3d (ref, $moddir$Modd/...) och filerna den pekar på till maps/miljo/<Modd>/.
     Returnerar sökvägen till i3d-filen relativt kartans maps-mapp och antalet saknade filer."""
@@ -71,8 +130,10 @@ def _copy_mod_model(src, ref, maps_dir):
         dest.write_bytes(data)
         return True
     text = src.read(ref)
-    put(rel, text)
     root = ET.fromstring(text)
+    if _localize(root, ref):
+        text = ET.tostring(root, encoding="iso-8859-1", xml_declaration=True)
+    put(rel, text)
     wanted = [f.get("filename") for f in root.iter("File") if f.get("filename")]
     shapes = root.find("Shapes")
     if shapes is not None and shapes.get("externalShapesFile"):
@@ -80,6 +141,9 @@ def _copy_mod_model(src, ref, maps_dir):
     missing = 0
     for fn in wanted:
         if fn.startswith("$"):                  # spelets filer ($data/...) laddar spelet själv
+            if fn.lower().startswith("$moddir$"):
+                print(f"  Miljöbyggnad {ref}: {fn} ligger i en annan modd och kommer inte med i kartan")
+                missing += 1
             continue
         joined = modeller.Source.join(ref, fn)
         rel_fn = joined[len("$moddir$") + len(mod) + 1:]
@@ -105,6 +169,7 @@ def _colored_variant(src, ref, rel_i3d, colors, maps_dir):
     """En kopia av moddens i3d (redan inkopierad som rel_i3d under maps/) med färgerna, och de omfärgade
     texturerna bredvid originalen. Returnerar den nya i3d-filens sökväg relativt maps/."""
     root = ET.fromstring(src.read(ref))
+    _localize(root, ref)
     folder = Path(maps_dir) / PurePosixPath(rel_i3d).parent
     for name, img in farger.apply(root, colors, lambda fn: modeller.read_texture(src, ref, fn), farger.copy_name):
         dest = folder / name

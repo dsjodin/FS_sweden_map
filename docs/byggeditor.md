@@ -95,6 +95,14 @@ vars namn har bokstäver, siffror och understreck. En zip-fil där `modDesc.xml`
 en förklaring, eftersom spelet inte heller läser den. Panelen listar moddarna på servern, vilka av dem kartan
 använder och vilka kartan använder men som saknas på servern. En modd tas bort med papperskorgen.
 
+**Egna modeller.** Kryssrutan **egen** i listan markerar en modd som en egen modell, en som du gjort själv för
+att fylla landskapet. Allt kartan placerar ur en sådan modd blir miljöbyggnader (se Byggnader nedan), även utan
+kryss för miljöbyggnad: byggeditorns byggnader, objekten från sparfilen, byggnaderna vid spannmålsmottagningen
+och broarna. Modellen kopieras in i kartans zip-fil, och modden blir aldrig ett beroende. Därmed behöver bara
+de riktiga moddarna, de som ska fungera i spelet, ligga i spelarens mods-mapp. Går en egen modell inte att lägga
+in i kartan (till exempel för att en fil saknas i modden) tas den bort ur kartan, och byggets logg säger varför.
+Valet gäller alla kartor och sparas i `data/mods/egna_modeller.json`.
+
 **Sparfilen** väljs som mapp (`Dokument\My Games\FarmingSimulator2025\savegameN`). Bara `placeables.xml`
 och `vehicles.xml` skickas. Byggnaderna och objekten läggs till i `placeringar.json`, och med rutan
 **Maskiner** ersätter gårdens maskiner startgårdens (se [arbetsgang.md](arbetsgang.md), fas 6).
@@ -113,7 +121,7 @@ sparningarna: en uppladdning från en annan webbsida stoppas, men den som når p
 
 Klicka på en verklig byggnad (Topografi 10), välj en moddbyggnad, dra och vrid
 den. Placeringarna sparas i `maps/<namn>/byggnader.json` och blir byggnader i
-kartan när `build_map.py` körs. Moddarna blir beroenden.
+kartan när `build_map.py` körs. Moddarna blir beroenden, utom de egna modellerna (se Filer ovan).
 
 **Lasso** fyller ett helt område: varje kontur utan byggnad inne i slingan får den moddbyggnad som passar
 bäst i storlek, bland dem som filtret visar. **Placera fritt** sätter ut moddbyggnader var som helst, till
@@ -126,7 +134,9 @@ kategorierna `sellingPoints` och `productionPoints`, och blir inga beroenden. By
 kartor (mapUS med flera) tas bara med om de står i mapEU:s butik, eftersom kartan bara laddar den.
 
 En **miljöbyggnad** blir en fast modell i kartan, utan funktion i spelet. Den kan skalas, och dess material
-kan få egna färger. Färgvalet visar hur stor del av huset varje material täcker.
+kan få egna färger. Färgvalet visar hur stor del av huset varje material täcker. Modellen kopieras in i kartan,
+så modden blir inget beroende. Byggnader ur en egen modd blir alltid miljöbyggnader. Går en miljöbyggnad ur en
+vanlig modd inte att lägga in, blir den en vanlig byggnad och modden ett beroende.
 
 Objekten från sparfilen (`placeringar.json`, se [arbetsgang.md](arbetsgang.md)) syns som grå rutor. De kan inte
 flyttas i editorn, men tas bort vid nästa bygge om du väljer dem och trycker **Ta bort vid nästa bygge** (eller

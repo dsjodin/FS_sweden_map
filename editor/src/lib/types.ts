@@ -91,7 +91,9 @@ export type UploadSort = 'modd' | 'byggnader' | 'fordon' | 'speltexturer' | 'spa
 export interface ServerFile { fil: string; storlek: number; tid: string }
 /** Panelen Filer (byggeditor.py /api/filer): filerna på servern och katalogskripten efter uppladdningen. */
 export interface FilesInfo {
-  moddar: { namn: string; fil: string; storlek: number | null; tid: string | null; anvands: boolean; prefab: boolean; mapp?: boolean }[];
+  moddar: { namn: string; fil: string; storlek: number | null; tid: string | null; anvands: boolean; prefab: boolean; mapp?: boolean;
+    /** Egen modell: läggs in i kartan och blir aldrig ett beroende (miljobyggnader.py). */
+    egen?: boolean }[];
   spel: { byggnader: ServerFile[]; fordon: ServerFile[]; speltexturer: ServerFile[] };
   sparfil: ServerFile[];
   /** Moddar som kartan beror på men som inte finns i data/mods. */

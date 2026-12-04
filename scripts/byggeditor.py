@@ -926,6 +926,14 @@ def main():
                 print(f"  Moddfilen {removed} togs bort ur data/mods")
                 maps.jobs.add(uppladdning.steps(["modd"], project), ["modd"])
                 return self.send_json(maps.jobs.status())
+            if rest == "/api/filer/egen":               # egen modell: läggs in i kartan, aldrig ett beroende
+                req = req or {}
+                try:
+                    mod = uppladdning.set_own(req.get("namn", ""), req.get("egen"))
+                except uppladdning.UploadError as e:
+                    return self.error(404, str(e))
+                print(f"  {mod} är {'en egen modell och läggs in i kartan' if req.get('egen') else 'en vanlig modd'}")
+                return self.send_json(maps.upload_info(project))
             if rest == "/api/lm":                        # LM-kontot från guidens formulär, bara i minnet
                 req = req or {}
                 maps.lm.set(req.get("anvandare"), req.get("losenord"))

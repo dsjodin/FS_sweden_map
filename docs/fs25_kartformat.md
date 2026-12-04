@@ -159,7 +159,11 @@ annat står. Det används av `scripts/build_map.py` och `scripts/fs25_objects.py
   spelets egen karta (`"137.54 -86.29 -136.14"`) står bara plant med den ordningen. Maskinens
   front är lokal +z. `scripts/fordon.py` vrider maskiner med den ordningen.
 - Moddbyggnader kan placeras från kartans `placeables.xml` med `$moddir$<modd>/…`
-  och modden som `<dependency>` i modDesc.xml.
+  och modden som `<dependency>` i modDesc.xml. Saknas en modd i `<dependency>` hos
+  spelaren laddas inte kartan alls.
+- En modell utan funktion kan i stället ligga som `ReferenceNode` i kartans i3d, med
+  i3d-filen och dess former och texturer kopierade in i kartan
+  (`scripts/miljobyggnader.py`). Då behövs ingen `<dependency>`.
 
 ### Träd ur prefab-paket
 
