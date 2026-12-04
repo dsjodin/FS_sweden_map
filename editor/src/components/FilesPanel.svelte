@@ -60,13 +60,6 @@
     try { await files.remove(m.fil); editor.note(`${m.namn} är borttagen. Katalogen görs om.`, 'info'); }
     catch (e) { editor.note('Kunde inte ta bort: ' + (e as Error).message, 'fel'); }
   }
-  async function setOwn(m: { namn: string }, egen: boolean) {
-    try {
-      await files.setOwn(m.namn, egen);
-      editor.note(egen ? `${m.namn} läggs in i kartan vid nästa bygge och blir inget beroende.`
-        : `${m.namn} är en vanlig modd igen: den blir ett beroende om kartan använder den.`, 'info');
-    } catch (e) { editor.note('Kunde inte ändra: ' + (e as Error).message, 'fel'); }
-  }
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(text); editor.note('Raden är kopierad.', 'info'); }
     catch { editor.note('Kunde inte kopiera. Markera raden och kopiera den själv.', 'fel'); }
@@ -144,8 +137,6 @@
       <input bind:this={folder} type="file" hidden multiple {...{ webkitdirectory: true }} onchange={pickFolder} />
 
       <h3>Moddar på servern {#if info}<span class="count">{info.moddar.length}</span>{/if}</h3>
-      <p class="small muted">Kryssa i <b>egen</b> för modeller du gör själv. Allt kartan placerar ur dem läggs in i kartan som
-        miljöbyggnader, utan funktion i spelet, och modden blir inget beroende. Övriga moddar måste spelaren ha i mods-mappen.</p>
       {#if info && info.moddar.length > 8}<input type="search" class="search" placeholder="Sök modd …" bind:value={query} />{/if}
       {#if info && !info.moddar.length}<p class="muted small">Inga ännu. Släpp moddarnas zip-filer ovan.</p>{/if}
       <ul class="mods">
@@ -155,11 +146,6 @@
             {#if m.anvands}<span class="chip" title="Kartan använder modden">används</span>{/if}
             {#if m.prefab}<span class="chip" title="Prefab-paket: granarna i kartan">prefab</span>{/if}
             <span class="grow"></span>
-            {#if !m.prefab}
-              <label class="own small" title="Egen modell: läggs in i kartan och blir inget beroende">
-                <input type="checkbox" checked={!!m.egen} disabled={info?.bygger}
-                       onchange={e => setOwn(m, (e.target as HTMLInputElement).checked)} />egen</label>
-            {/if}
             <span class="muted small num">{m.mapp ? 'mapp' : mb(m.storlek)}</span>
             <span class="muted small num when">{when(m.tid)}</span>
             {#if !m.mapp}
@@ -212,7 +198,6 @@
   .bar span { display: block; height: 100%; background: var(--accent); transition: width .2s; }
   .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .when { width: 110px; text-align: right; }
-  .own { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; cursor: pointer; }
   .ok, .err, .warn { display: inline-flex; align-items: center; gap: 4px; }
   .ok { color: var(--ok); }
   .err { color: var(--danger); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

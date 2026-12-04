@@ -475,20 +475,17 @@ def used_mods(project, dependencies=()):
 
 def inventory(project, dependencies=()):
     """Det som editorns panel Filer visar: moddarna i data/mods och exporterna av spelets filer."""
-    import miljobyggnader
     used = used_mods(project, dependencies)
-    own = miljobyggnader.own_mods(MODS)
     mods = []
     for p in sorted(MODS.rglob("*.zip"), key=lambda p: p.name.lower()) if MODS.is_dir() else []:
         if STAGING in p.parents:
             continue
         mods.append({"namn": p.stem, "fil": p.relative_to(MODS).as_posix(), **_stamp(p),
-                     "anvands": p.stem.lower() in used, "prefab": p.name.lower() in _prefab_names(),
-                     "egen": p.stem.lower() in own})
+                     "anvands": p.stem.lower() in used, "prefab": p.name.lower() in _prefab_names()})
     folders = sorted({q.parent for q in MODS.rglob("modDesc.xml")}) if MODS.is_dir() else []
     for d in folders:
         mods.append({"namn": d.name, "fil": d.relative_to(MODS).as_posix() + "/", "storlek": None, "tid": None,
-                     "anvands": d.name.lower() in used, "prefab": False, "mapp": True, "egen": d.name.lower() in own})
+                     "anvands": d.name.lower() in used, "prefab": False, "mapp": True})
     game = {}
     for sort, d in (("byggnader", GAME_BUILDINGS), ("fordon", GAME_VEHICLES)):
         game[sort] = [{"fil": rel(p), **_stamp(p)} for p in sorted(d.glob("*.zip"))] if d.is_dir() else []
@@ -496,19 +493,6 @@ def inventory(project, dependencies=()):
     sg = savegame_dir(project) if project else None
     savegame = [{"fil": rel(sg / f), **_stamp(sg / f)} for f in SAVEGAME_FILES if sg and (sg / f).exists()]
     return {"moddar": mods, "spel": game, "sparfil": savegame}
-
-
-def set_own(name, own):
-    """Markerar en modd i data/mods som egen modell (miljobyggnader.py): den läggs in i kartan och blir aldrig
-    ett beroende. Bara moddar som finns i data/mods."""
-    import miljobyggnader
-    names = {p.stem for p in MODS.rglob("*.zip") if STAGING not in p.parents} if MODS.is_dir() else set()
-    names |= {q.parent.name for q in MODS.rglob("modDesc.xml")} if MODS.is_dir() else set()
-    match = [n for n in names if n.lower() == str(name).lower()]
-    if not match:
-        raise UploadError(f"{name} finns inte i data/mods")
-    miljobyggnader.set_own(match[0], bool(own), MODS)
-    return match[0]
 
 
 def remove_mod(fil):

@@ -68,6 +68,38 @@ class MissingGameFile(ModelError):
 
 
 # --- Filer ur moddar och spelet -------------------------------------------------------------------
+class FolderMod:
+    """Uppackad modd (mapp med modDesc.xml) med samma gränssnitt som ZipFile (namelist, read)."""
+
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def namelist(self):
+        return [p.relative_to(self.root).as_posix() for p in self.root.rglob("*") if p.is_file()]
+
+    def read(self, name):
+        return (self.root / name).read_bytes()
+
+
+def find_mod(mod, folder=None):
+    """Moddens zip-fil eller uppackade mapp (med modDesc.xml) i data/mods, även i undermappar och
+    skiftlägesokänsligt, som mod_katalog.find_mods hittar dem. None om den saknas."""
+    folder = Path(folder or MODS)
+    exact = folder / f"{mod}.zip"
+    if exact.is_file():
+        return exact
+    if not folder.is_dir():
+        return None
+    low = mod.lower()
+    for p in sorted(folder.rglob("*.zip")):
+        if p.stem.lower() == low:
+            return p
+    for d in sorted({q.parent for q in folder.rglob("modDesc.xml")}):
+        if d.name.lower() == low:
+            return d
+    return None
+
+
 class Source:
     """Läser filer relativt en modell, ur en moddzip eller spelets exporterade filer."""
 
@@ -78,13 +110,10 @@ class Source:
 
     def _zip(self, mod):
         if mod not in self.zips:
-            path = MODS / f"{mod}.zip"
-            if not path.exists():
-                cand = [p for p in MODS.glob("*.zip") if p.stem.lower() == mod.lower()]
-                if not cand:
-                    raise ModelError(f"moddfilen {mod}.zip saknas i data/mods")
-                path = cand[0]
-            self.zips[mod] = zipfile.ZipFile(path)
+            path = find_mod(mod)
+            if path is None:
+                raise ModelError(f"modden {mod} saknas i data/mods")
+            self.zips[mod] = FolderMod(path) if path.is_dir() else zipfile.ZipFile(path)
         return self.zips[mod]
 
     def read(self, ref):

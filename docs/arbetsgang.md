@@ -158,8 +158,7 @@ python scripts/build_map.py --map tysslinge
 ```
 
 Placeringarna sparas i `maps/<namn>/placeringar.json` och följer med i varje ombyggnad. Objekt från andra
-moddar blir beroenden i kartans `modDesc.xml`, utom de som är markerade som egna modeller under **Filer**: de
-läggs in i kartan. I byggeditorn syns de som grå rutor och kan tas bort vid
+moddar blir beroenden i kartans `modDesc.xml`. I byggeditorn syns de som grå rutor och kan tas bort vid
 nästa bygge.
 
 Startgårdens maskiner väljs på samma sätt: köp dem i ett testspel, ställ dem på gården, spara och ladda upp

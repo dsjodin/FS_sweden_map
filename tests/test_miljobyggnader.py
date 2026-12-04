@@ -35,7 +35,7 @@ def test_modd_kopieras_in_och_skalas():
             maps = Path(d) / "maps"
             item = {"filename": "$moddir$FS25_Hus/hus/hus.xml", "position": [10.0, 31.5, -20.0],
                     "rotation": [0.0, 45.0, 0.0], "skala": [1.2, 1.0, 0.8]}
-            refs = mb.install(maps, [item, {"filename": "$moddir$FS25_Saknas/x.xml"}])
+            refs = mb.install(maps, [item])
             assert refs == {"$moddir$FS25_Hus/hus/hus.xml": "miljo/FS25_Hus/hus/hus.i3d"}
             base = maps / "miljo" / "FS25_Hus"
             for f in ("hus/hus.i3d", "hus/hus.i3d.shapes", "hus/textures/wall_diffuse.dds", "shared/roof.dds"):
@@ -56,16 +56,45 @@ def test_modd_kopieras_in_och_skalas():
             modeller.MODS = old
 
 
-def test_egna_moddar(tmp_path):
-    assert mb.own_mods(tmp_path) == set()
-    assert mb.set_own("FS25_Lada", True, tmp_path) == {"fs25_lada"}
-    assert mb.set_own("FS25_Hus", True, tmp_path) == {"fs25_lada", "fs25_hus"}
-    assert mb.set_own("fs25_lada", False, tmp_path) == {"fs25_hus"}
-    own = mb.own_mods(tmp_path)
-    assert mb.is_own({"filename": "$moddir$FS25_Hus/a.xml"}, own)                  # modden ur sökvägen
-    assert mb.is_own({"filename": "x.xml", "mod": "fs25_HUS"}, own)
-    assert not mb.is_own({"filename": "$moddir$FS25_Lada/a.xml", "mod": "FS25_Lada"}, own)
-    assert not mb.is_own({"filename": "$data/placeables/a.xml"}, own)
+
+def test_saknad_modd_stoppar_bygget(tmp_path, monkeypatch):
+    """Med kryss för miljöbyggnad ska modden inte behövas: saknas den blir det ett fel, inget beroende."""
+    monkeypatch.setattr(modeller, "MODS", tmp_path / "mods")
+    try:
+        mb.install(tmp_path / "maps", [{"filename": "$moddir$FS25_Saknas/x.xml"},
+                                       {"filename": "$moddir$FS25_Saknas/x.xml", "position": [1, 2, 3]}])
+        raise AssertionError("inget fel")
+    except mb.MiljoError as e:
+        assert e.problems == [("$moddir$FS25_Saknas/x.xml", "modden FS25_Saknas saknas i data/mods")]
+
+
+def test_moddar_i_undermappar_och_uppackade(tmp_path, monkeypatch):
+    """Katalogen tar med moddar i undermappar till data/mods och uppackade moddar, så bygget hittar dem också.
+    En sökväg i i3d-filen till modden själv ($moddir$...) blir relativ i kartan."""
+    mods = tmp_path / "mods"
+    monkeypatch.setattr(modeller, "MODS", mods)
+    (mods / "egna").mkdir(parents=True)
+    with zipfile.ZipFile(mods / "egna" / "FS25_Lada.zip", "w") as z:
+        z.writestr("modDesc.xml", "<modDesc/>")
+        z.writestr("lada.xml", "<placeable><base><filename>m/lada.i3d</filename></base></placeable>")
+        z.writestr("m/lada.i3d", '<i3D><Files><File fileId="1" filename="$moddir$FS25_Lada/tex/v.dds"/></Files>'
+                                 '<Shapes externalShapesFile="lada.i3d.shapes"/><Scene/></i3D>')
+        z.writestr("m/lada.i3d.shapes", b"former")
+        z.writestr("tex/v.dds", b"dds")
+    folder = mods / "FS25_Bod"
+    (folder / "m").mkdir(parents=True)
+    (folder / "modDesc.xml").write_text("<modDesc/>")
+    (folder / "bod.xml").write_text("<placeable><base><filename>m/bod.i3d</filename></base></placeable>")
+    (folder / "m" / "bod.i3d").write_text("<i3D><Files/><Shapes externalShapesFile='bod.i3d.shapes'/><Scene/></i3D>")
+    (folder / "m" / "bod.i3d.shapes").write_bytes(b"former")
+    maps = tmp_path / "maps"
+    refs = mb.install(maps, [{"filename": "$moddir$FS25_Lada/lada.xml"}, {"filename": "$moddir$fs25_bod/bod.xml"}])
+    assert refs == {"$moddir$FS25_Lada/lada.xml": "miljo/FS25_Lada/m/lada.i3d",
+                    "$moddir$fs25_bod/bod.xml": "miljo/fs25_bod/m/bod.i3d"}
+    lada = (maps / "miljo/FS25_Lada/m/lada.i3d").read_text(encoding="iso-8859-1")
+    assert 'filename="../tex/v.dds"' in lada and "$moddir$" not in lada
+    for f in ("miljo/FS25_Lada/tex/v.dds", "miljo/FS25_Lada/m/lada.i3d.shapes", "miljo/fs25_bod/m/bod.i3d.shapes"):
+        assert (maps / f).exists(), f
 
 def test_spelets_byggnad_pekar_pa_spelets_fil():
     with tempfile.TemporaryDirectory() as d:

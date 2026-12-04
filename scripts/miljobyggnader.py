@@ -11,17 +11,14 @@ ReferenceNoden pekar på byggnadens i3d-fil:
   maps/miljo/<modd>/, med samma sökvägar som i modden, så att i3d-filens relativa sökvägar fortsätter att gälla.
   Modden blir då inget beroende för kartan.
 
-Egna moddar (panelen Filer, data/mods/egna_modeller.json): modeller som man gör själv för att fylla
-landskapet. Allt som kartan placerar ur en sådan modd (byggeditorns byggnader, sparfilens objekt, byggnaderna
-vid spannmålsmottagningen och broarna) blir miljöbyggnader, även utan kryss i byggeditorn. En egen modd blir
-aldrig ett beroende: går den inte att lägga in i kartan tas objektet bort, med en varning i byggets logg, så
-att kartan ändå startar hos den som inte har modden.
+Går en miljöbyggnad inte att lägga in i kartan (modden eller modellen saknas) stoppar install() bygget med en
+förklaring per byggnad (MiljoError). Med krysset ska modden inte behövas, så den blir aldrig ett beroende i det
+tysta.
 
 Egna färger ("farger": {materialId: "#rrggbb"}, farger.py) ger en egen kopia av i3d-filen per färgval,
 <namn>_f<nyckel>.i3d i samma mapp, med de omfärgade texturerna bredvid originalen. Spelets byggnader kan inte
 färgas än (de kopieras inte in).
 """
-import json
 import posixpath
 import re
 import shutil
@@ -35,44 +32,14 @@ from area import ROOT
 
 DIR = "miljo"                                   # i kartans maps-mapp, bredvid kartans i3d-fil
 GAME_EXPORT = ROOT / "data" / "byggnader"       # byggnader_export.ps1: spelets placeable-XML:er
-OWN_FILE = "egna_modeller.json"                 # i data/mods: {"moddar": ["FS25_MinLada", ...]}
 
 
-def own_mods(folder=None):
-    """Namnen på de egna moddarna (gemener), ur egna_modeller.json i folder (standard data/mods)."""
-    try:
-        data = json.loads((Path(folder or modeller.MODS) / OWN_FILE).read_text(encoding="utf-8"))
-        return {str(m).lower() for m in data.get("moddar", [])}
-    except (OSError, ValueError, AttributeError):
-        return set()
+class MiljoError(Exception):
+    """Miljöbyggnader som inte gick att lägga in i kartan: problems är [(filnamn, orsak)]."""
 
-
-def set_own(mod, own, folder=None):
-    """Markerar modden som egen (own True) eller inte. Returnerar de egna moddarnas namn (gemener)."""
-    path = Path(folder or modeller.MODS) / OWN_FILE
-    try:
-        names = [str(m) for m in json.loads(path.read_text(encoding="utf-8")).get("moddar", [])]
-    except (OSError, ValueError, AttributeError):
-        names = []
-    names = [m for m in names if m.lower() != mod.lower()] + ([mod] if own else [])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"moddar": sorted(names, key=str.lower)}, ensure_ascii=False, indent=1) + "\n",
-                    encoding="utf-8")
-    return {m.lower() for m in names}
-
-
-def mod_of(item):
-    """Modden som en placering kommer från: "mod", annars ur sökvägen ($moddir$Modd/...). None för spelets."""
-    if item.get("mod"):
-        return str(item["mod"])
-    m = re.match(r"\$moddir\$([^/\\]+)[/\\]", item.get("filename") or "")
-    return m.group(1) if m else None
-
-
-def is_own(item, own):
-    """Kommer placeringen från en egen modd (own: own_mods())?"""
-    mod = mod_of(item)
-    return bool(mod) and mod.lower() in own
+    def __init__(self, problems):
+        self.problems = problems
+        super().__init__("\n".join(f"  {f}: {why}" for f, why in problems))
 
 
 def _game_xml(ref):
@@ -185,9 +152,10 @@ def _colored_variant(src, ref, rel_i3d, colors, maps_dir):
 
 def install(maps_dir, items):
     """Gör i3d-filerna klara för miljöbyggnaderna [{"filename", "farger"?, ...}]. Returnerar {item_key: sökväg i
-    kartans i3d} för de som gick; de andra skrivs ut och blir vanliga byggnader (anroparen)."""
+    kartans i3d}. En av spelets byggnader som inte går att lägga in blir en vanlig byggnad (anroparen), eftersom
+    spelet alltid har den. En moddbyggnad som inte går att lägga in ger MiljoError för alla sådana på en gång."""
     shutil.rmtree(Path(maps_dir) / DIR, ignore_errors=True)
-    out, copied = {}, {}
+    out, copied, problems = {}, {}, []
     for it in sorted(items, key=item_key):
         k, file = item_key(it), it["filename"]
         if k in out:
@@ -209,7 +177,13 @@ def install(maps_dir, items):
             else:
                 raise modeller.ModelError(f"okänd sökväg {ref}")
         except (modeller.ModelError, ET.ParseError, OSError) as e:
-            print(f"  Miljöbyggnad {file} går inte att lägga in i kartan ({e}): blir en vanlig byggnad utan skala")
+            if file.startswith("$moddir$"):
+                if all(f != file for f, _ in problems):
+                    problems.append((file, str(e)))
+            else:
+                print(f"  Miljöbyggnad {file} går inte att lägga in i kartan ({e}): blir en vanlig byggnad utan skala")
+    if problems:
+        raise MiljoError(problems)
     return out
 
 

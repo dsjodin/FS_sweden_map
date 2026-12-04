@@ -263,10 +263,6 @@ class H(BaseHTTPRequestHandler):
         if self.path == "/api/filer/ta_bort":
             up.remove_mod(json.loads(body)["fil"]); JOBS.add(up.steps(["modd"], UPROJ), ["modd"])
             return self.send(200, json.dumps(JOBS.status()).encode())
-        if self.path == "/api/filer/egen":
-            req = json.loads(body); up.set_own(req["namn"], req["egen"])
-            return self.send(200, json.dumps({**up.inventory(UPROJ), **JOBS.status(), "bygger": False,
-                                              "karta": "test", "saknas": ["FS25_Saknas"]}).encode())
         if self.path.startswith("/api/claude"):
             req = json.loads(body or b"{}")
             if self.path == "/api/claude/rensa":

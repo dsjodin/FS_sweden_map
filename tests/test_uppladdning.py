@@ -327,15 +327,3 @@ def test_topografi10_hittas_var_den_ligger(tmp_path):
         ["ln05/mark/mark_ln05.gpkg", "ln18/mark_ln18.gpkg"]          # samma fil två gånger läses en gång
     assert [f.name for f in landcover.topo_files("hydro", tmp_path)] == ["Hydro_LN18.gpkg"]
     assert kartor.topo_counties(tmp_path) == ["05", "18"]
-
-
-def test_egen_modell_markeras_och_visas(server):
-    send(server, "FS25_Lada.zip", zip_bytes(MOD))
-    send(server, "FS25_Hus.zip", zip_bytes(MOD))
-    assert up.set_own("fs25_lada", True) == "FS25_Lada"          # skiftlägesokänsligt, sparas med filens namn
-    inv = up.inventory(server.project)
-    assert {m["namn"]: m["egen"] for m in inv["moddar"]} == {"FS25_Hus": False, "FS25_Lada": True}
-    up.set_own("FS25_Lada", False)
-    assert not any(m["egen"] for m in up.inventory(server.project)["moddar"])
-    with pytest.raises(up.UploadError):
-        up.set_own("FS25_Finns_inte", True)

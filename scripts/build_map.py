@@ -787,39 +787,21 @@ def emit_layer_block(layers_el):
         sub(layers_el, "CombinedOverlayLayer", **C)
 
 
-def other_placements(ctx, sites, st, bro):
-    """Placeringarna som inte är byggeditorns byggnader: sparfilens objekt, broarna ur moddar och byggnaderna
-    vid spannmålsmottagningen, i spelets koordinater."""
-    return load_placements(ctx.project) + broar.placements(bro, ctx.world) \
-        + obj.mill_buildings(sites.mill, st.chosen["mottagning_byggnader"], ctx.world)
-
-
-def edited_placements(sites):
-    """Byggeditorns byggnader med höjden från den planade platsen."""
-    return [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]]) for site, pl in sites.edited]
-
-
-def is_static(pl, own):
-    """Ska placeringen bli en miljöbyggnad (fast modell i kartans i3d)? Kryss i byggeditorn, eller egen modd."""
-    return bool(pl.get("miljo")) or miljobyggnader.is_own(pl, own)
-
-
-def write_i3d(ctx, fields, height_at, spawn_pt, trees, sites, others, water_meshes, bridges, bridge_meshes):
+def write_i3d(ctx, fields, height_at, spawn_pt, trees, sites, water_meshes, bridges, bridge_meshes):
     """Kartans i3d: fs25-empty-map:s scen med våra marklager, fält, träd, vatten, broar och miljöbyggnader.
     Returnerar (filerna som i3d-filen pekar på, miljöbyggnaderna som kom in i kartan)."""
-    # Miljöbyggnader: fasta modeller i kartans i3d med egen skala, inte placeables (miljobyggnader.py). Byggnader
-    # med kryss i byggeditorn, och allt som kommer från en egen modd.
-    own = miljobyggnader.own_mods()
-    static = [pl for pl in edited_placements(sites) + others if is_static(pl, own)]
-    static_refs = miljobyggnader.install(ctx.maps_dir, static)
+    # Miljöbyggnader (byggeditorn): fasta modeller i kartans i3d med egen skala, inte placeables (miljobyggnader.py)
+    static = [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]])
+              for site, pl in sites.edited if pl["miljo"]]
+    try:
+        static_refs = miljobyggnader.install(ctx.maps_dir, static)
+    except miljobyggnader.MiljoError as e:
+        sys.exit("Miljöbyggnaderna nedan går inte att lägga in i kartan. Med krysset för miljöbyggnad ska modden "
+                 "inte behövas, så bygget stoppas i stället för att göra modden till ett beroende:\n" + str(e) +
+                 "\nLadda upp modden under Filer (eller rätta den), eller ta bort krysset så att modden blir ett beroende.")
     if static:
         print(f"  Miljöbyggnader: {sum(miljobyggnader.item_key(it) in static_refs for it in static)} av {len(static)} "
               "fasta i kartan")
-    dropped = sorted({it["filename"] for it in static
-                      if miljobyggnader.is_own(it, own) and miljobyggnader.item_key(it) not in static_refs})
-    for f in dropped:
-        print(f"  VARNING: {f} kommer från en egen modd men gick inte att lägga in i kartan. Den tas inte med, "
-              "så att modden inte blir ett beroende.")
     i3d_path = ctx.maps_dir / ctx.cfg.i3d
     local_files = gen_i3d.build(ctx.cfg, str(i3d_path), emit_layers=emit_layer_block)
     add_fields_to_i3d(i3d_path, fields, ctx.world, height_at, spawn_pt, trees, sites.farm, water_meshes,
@@ -851,9 +833,7 @@ def write_layers(ctx, dem, labels, osm, drawings, st, properties, sites, own_yar
     binfmt.paint_gdm(str(data_dir / "densityMap_ground.gdm"), N, ground_arr, 11, 1, 0)
     lawns = ([farm.box] if own_yard else []) + [g for c, g in areas if c == "residential"]     # tomterna
     # Under miljöbyggnaderna: ingen växtlighet och inga byggen (en placeable rensar själv, en fast modell inte)
-    own = miljobyggnader.own_mods()
-    static_boxes = [site.box for site, pl in sites.edited
-                    if is_static(pl, own) and miljobyggnader.item_key(pl) in static_refs]
+    static_boxes = [site.box for site, pl in sites.edited if pl["miljo"] and miljobyggnader.item_key(pl) in static_refs]
     no_plants = on_road | mask_of(static_boxes, world, N) if static_boxes else on_road
     paint_vegetation(data_dir / "densityMap_fruits.gdm", fields, labels, lawns, roads,
                      world, N, osm.waterways, [g for c, g in areas if c == "water"], no_plants, drawn.grass_areas(drawings))
@@ -875,7 +855,7 @@ def write_layers(ctx, dem, labels, osm, drawings, st, properties, sites, own_yar
     return farm_arr, n_other
 
 
-def write_configs(ctx, farm_arr, n_other, st, properties, sites, others, static_refs, sources, height_at, labels, osm):
+def write_configs(ctx, farm_arr, n_other, st, properties, sites, static_refs, bro, sources, height_at, labels, osm):
     """Konfiguration: fs25-empty-map:s filer, sedan våra farmlands, fält, placeables, modDesc-text, maskiner
     och översiktskarta, och kontrollfilerna för servern. Returnerar (hektar per markområde, placeringarna)."""
     project, world, cfg_map, maps_dir, mod_dir = ctx.project, ctx.world, ctx.cfg_map, ctx.maps_dir, ctx.mod_dir
@@ -903,11 +883,11 @@ def write_configs(ctx, farm_arr, n_other, st, properties, sites, others, static_
             f"{i}\t{ha[i]:.1f}\t{ha[i] * price * scales.get(i, 1.0):.0f}\t"
             f"{names.get(i, 'övrig mark')}{' (startgård)' if i <= n_start else ''}\n"
             for i in range(1, n_named + n_other + 1) if ha[i] > 0), encoding="utf-8")
-    # Placeables: allt som inte blev miljöbyggnad. En egen modd som inte gick att lägga in tas bort (write_i3d).
-    own = miljobyggnader.own_mods()
-    placements = [pl for pl in edited_placements(sites) + others
-                  if not (is_static(pl, own) and miljobyggnader.item_key(pl) in static_refs)
-                  and not miljobyggnader.is_own(pl, own)]
+    placements = load_placements(project) + [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]])
+                                             for site, pl in sites.edited
+                                             if not (pl["miljo"] and miljobyggnader.item_key(pl) in static_refs)] \
+        + broar.placements(bro, world) \
+        + obj.mill_buildings(sites.mill, st.chosen["mottagning_byggnader"], world)   # byggnader vid spannmålsmottagningen
     obj.write_placeables(maps_dir / "placeables.xml", sites.farm, sites.mill, world, placements, st.chosen["byggnader"])
     obj.write_fields_xml(maps_dir / "fields.xml", fields)
     obj.patch_map_xml(maps_dir / "map.xml")
@@ -915,6 +895,7 @@ def write_configs(ctx, farm_arr, n_other, st, properties, sites, others, static_
     vehicle_mods = copy_vehicles(project, maps_dir / "vehicles.xml", world, height_at)   # startgårdens maskiner
     add_mod_dependencies(mod_dir / "modDesc.xml",
                          sorted({p["mod"] for p in placements if p.get("mod")} | vehicle_mods))
+    explain_dependencies(project, sites, static_refs, bro, st, world, vehicle_mods)
     make_overview(project, maps_dir / "overview.png", labels, osm, world, ctx.cfg.overview_res)
     return ha, placements
 
@@ -952,11 +933,10 @@ def build(project, args):
     water_meshes, bridge_meshes, dem, height_at = shape_terrain(ctx, game, osm, drawings, bridge_items, bro, trummor)
     own_yard = paint_yards(ctx, labels, sites, st.chosen, drawings, osm)
     trees, loose, spawn_pt = place_trees(ctx, osm, cut, sites, own_yard, drawings, sources)
-    others = other_placements(ctx, sites, st, bro)
-    local_files, static_refs = write_i3d(ctx, st.fields, height_at, spawn_pt, trees, sites, others, water_meshes,
+    local_files, static_refs = write_i3d(ctx, st.fields, height_at, spawn_pt, trees, sites, water_meshes,
                                          bro + trummor, bridge_meshes)
     farm_arr, n_other = write_layers(ctx, dem, labels, osm, drawings, st, properties, sites, own_yard, static_refs)
-    ha, placements = write_configs(ctx, farm_arr, n_other, st, properties, sites, others, static_refs, sources,
+    ha, placements = write_configs(ctx, farm_arr, n_other, st, properties, sites, static_refs, bro, sources,
                                    height_at, labels, osm)
     zip_path = package(ctx, local_files)
 
@@ -1544,6 +1524,28 @@ def copy_vehicles(project, path, world, height_at):
     print(f"  Startgårdens maskiner: {n}" + (f", varav {len(edits.get('nya', []))} nya och "
           f"{len(edits.get('flytt', {}))} flyttade grupper från byggeditorn" if edits else ""))
     return set(re.findall(r'filename="\$moddir\$([^/\\"]+)[/\\]', text)) | set(re.findall(r'modName="([^"]+)"', text))
+
+
+def explain_dependencies(project, sites, static_refs, bro, st, world, vehicle_mods):
+    """Skriver ut varifrån kartans beroenden kommer, så att det syns vilka placeringar som kräver modden."""
+    from collections import Counter, defaultdict
+    why = defaultdict(Counter)
+    for site, pl in sites.edited:
+        if pl.get("mod") and not (pl["miljo"] and miljobyggnader.item_key(pl) in static_refs):
+            why[pl["mod"]]["byggnader i byggeditorn utan kryss för miljöbyggnad"] += 1
+    for label, items in (("objekt från sparfilen", load_placements(project)), ("broar", broar.placements(bro, world)),
+                         ("byggnader vid spannmålsmottagningen",
+                          obj.mill_buildings(sites.mill, st.chosen["mottagning_byggnader"], world))):
+        for p in items:
+            if p.get("mod"):
+                why[p["mod"]][label] += 1
+    for m in vehicle_mods:
+        why[m]["startgårdens maskiner"] += 1
+    if why:
+        print("  Moddar som kartan kräver (beroenden i modDesc.xml):")
+        for m in sorted(why):
+            print(f"    {m}: " + ", ".join(f"{n} {label}" if label != "startgårdens maskiner" else label
+                                       for label, n in why[m].items()))
 
 
 def add_mod_dependencies(path, mods):

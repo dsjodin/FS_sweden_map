@@ -115,13 +115,6 @@ class Files {
     }
     await this.refresh();
   }
-  /** Egen modell eller inte (byggeditor.py /api/filer/egen). Gäller vid nästa bygge. */
-  async setOwn(namn: string, egen: boolean) {
-    const r = await fetch('api/filer/egen', { method: 'POST', body: JSON.stringify({ namn, egen }) });
-    const b = await r.json().catch(() => ({})) as FilesInfo & { error?: string };
-    if (!r.ok) throw new Error(b.error || `servern svarade ${r.status}`);
-    this.info = b;
-  }
   async remove(fil: string) {
     const r = await fetch('api/filer/ta_bort', { method: 'POST', body: JSON.stringify({ fil }) });
     const b = await r.json().catch(() => ({})) as { error?: string };

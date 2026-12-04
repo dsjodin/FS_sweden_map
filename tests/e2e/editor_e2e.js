@@ -200,11 +200,6 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     .then(() => true, () => false), 'Filer: katalogen läses in igen efter uppladdningen');
   ok(await panel.locator('text=Katalogerna är klara').isVisible(), 'Filer: katalogskripten är klara');
   await shot('filer');
-  const own = panel.locator('.mods li', { hasText: 'FS25_Ny' }).locator('label.own input');
-  await own.check();
-  await sleep(300);
-  ok(await own.isChecked() && await p.evaluate(() => fetch('api/filer').then(r => r.json())
-    .then(b => b.moddar.find(m => m.namn === 'FS25_Ny')?.egen === true)), 'Filer: en modd kan markeras som egen modell');
   p.once('dialog', d => d.accept());
   await panel.locator('.mods li', { hasText: 'FS25_Ny' }).locator('button').click();
   ok(await panel.locator('.mods li', { hasText: 'FS25_Ny' }).waitFor({ state: 'detached', timeout: 10000 }).then(() => true, () => false),
