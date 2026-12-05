@@ -223,6 +223,15 @@ def main(out=None):
     start = 20 + struct.unpack("<I", bin_[12:16])[0] + 8 + view["byteOffset"]
     wall = Image.open(io.BytesIO(bin_[start:start + view["byteLength"]])).convert("RGB")
     assert min(wall.getpixel((5, 5))) > 200, wall.getpixel((5, 5))          # vit vägg i stället för röd
+    # En ny version av modden med samma namn (uppladdad i byggeditorn): ny GLB-fil, den gamla tas bort
+    import os
+    zpath = mods / "FS25_TestLada.zip"
+    st = zpath.stat()
+    os.utime(zpath, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    ny = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")
+    assert ny["ok"] and ny["fil"] != rep["fil"], ny
+    assert not (modeller.OUT / rep["fil"]).exists() and not (modeller.OUT / col["fil"]).exists()
+    assert rep["fil"][:-4] not in modeller.index() and ny["fil"][:-4] in modeller.index()
     bad = modeller.ensure("$moddir$FS25_Saknas/a.xml")
     assert not bad["ok"] and "saknas" in bad["fel"], bad
     if out:

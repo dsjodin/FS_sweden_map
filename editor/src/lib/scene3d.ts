@@ -602,6 +602,12 @@ export class Scene3D {
   // --- Objekten -----------------------------------------------------------------------------------
   setTrees(list: Tree3D[]) { this.treeList = list; if (this.h) { this.treeCenter = null; this.updateTrees(); } }
   setBuildings(list: Building3D[]) { this.buildings = list; if (this.h) this.buildBuildings(); }
+  /** Glöm modellerna som har hämtats: efter en ny version av en modd (eller spelets filer) hämtas de på nytt
+   *  när byggnaderna, maskinerna och träden byggs om. Servern ger då en ny GLB-fil (modeller.source_stamp). */
+  forgetModels() {
+    this.models.clear(); this.modelReady.clear();
+    this.modelInfo = { ok: 0, fel: new Set<string>(), asked: 0, done: 0 };
+  }
   /** Vägarnas mittlinjer och halva bredd (m): gräset slutar vid vägens verkliga kant, inte i trappsteg. */
   setRoads(list: { pts: Pt[]; half: number }[]) { this.roads = list; this.grassAt = null; }
   setGrassZones(z: GrassZones) { this.zones = z; this.grassAt = null; }
