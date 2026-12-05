@@ -59,7 +59,7 @@
     ui.onBuilt = async () => { await load().catch(() => {}); ui.version++; ui.runPreview(); view3d?.reload(); };
     // Nya moddar, maskiner, spelets texturer eller en importerad sparfil: läs om datan (det som sparats först).
     files.onChanged = async () => {
-      await saved(); await load().catch(() => {}); view3d?.reload();
+      await saved(); await load().catch(() => {}); view3d?.forgetModels(); view3d?.reload();
       editor.note('Filerna på servern är uppdaterade och katalogen är inläst.', 'info');
     };
     files.refresh();

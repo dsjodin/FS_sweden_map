@@ -42,6 +42,8 @@
   export function refresh() { scheduleAll(); }
   export function preview(m: PreviewMeta) { if (visible) load(m); }
   export function reload() { loadedVersion = -1; if (visible && ui.preview) load(ui.preview); }
+  /** Nya moddar eller spelets filer på servern: modellerna hämtas på nytt. */
+  export function forgetModels() { s?.forgetModels(); scheduleAll(); }
 
   async function load(m: PreviewMeta) {
     if (!s || m.version === loadedVersion) return;

@@ -803,6 +803,24 @@ def key_of(ref):
     return hashlib.sha1(f"{VERSION}|{ref}".encode()).hexdigest()[:16]
 
 
+def source_stamp(ref):
+    """Moddfilens storlek och ändringstid för en modell ur en modd ('' för spelets filer). Ingår i nyckeln, så
+    att en ny version av en modd med samma namn (uppladdad i byggeditorn) ger en ny GLB-fil och inte den gamla."""
+    if not ref.startswith("$moddir$"):
+        return ""
+    path = find_mod(ref[len("$moddir$"):].partition("/")[0])
+    if path is None:
+        return ""
+    try:
+        if path.is_dir():                        # uppackad modd: den senast ändrade filen
+            st = [q.stat() for q in path.rglob("*") if q.is_file()]
+            return f"{len(st)}-{max((x.st_mtime_ns for x in st), default=0)}"
+        st = path.stat()
+        return f"{st.st_size}-{st.st_mtime_ns}"
+    except OSError:
+        return ""
+
+
 def index():
     path = OUT / "index.json"
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -813,7 +831,8 @@ def ensure(ref, colors=None):
     Returnerar rapporten med "fil"."""
     OUT.mkdir(parents=True, exist_ok=True)
     ck = farger.key(colors)
-    key = key_of(ref + ("|" + ck if ck else ""))
+    stamp = source_stamp(ref)
+    key = key_of(ref + ("|" + ck if ck else "") + ("|" + stamp if stamp else ""))
     dst = OUT / f"{key}.glb"
     with _lock:
         one = _busy.setdefault(key, threading.Lock())
@@ -826,7 +845,7 @@ def ensure(ref, colors=None):
                 gone = _failed[key][1].get("saknad")
                 if not (gone and _present(gone)):         # försök igen direkt när den saknade filen har kommit
                     return _failed[key][1]
-        return _convert_and_store(ref, key, dst, colors)
+        return _convert_and_store(ref, key, dst, colors, stamp)
 
 
 def forget_incomplete():
@@ -843,7 +862,7 @@ def forget_incomplete():
     return gone
 
 
-def _convert_and_store(ref, key, dst, colors=None):
+def _convert_and_store(ref, key, dst, colors=None, stamp=""):
     try:
         with _work:
             rep = convert(ref, dst, colors)
@@ -856,13 +875,15 @@ def _convert_and_store(ref, key, dst, colors=None):
         rep = {"ok": False, "fel": str(e)}
     except Exception as e:                       # okänt i3d-innehåll: rapportera, krascha inte servern
         rep = {"ok": False, "fel": f"{type(e).__name__}: {e}"}
-    rep.update(ref=ref, fil=f"{key}.glb")
+    rep.update(ref=ref, fil=f"{key}.glb", kalla=stamp)
     with _lock:
         if not rep["ok"]:                        # sparas inte: filerna kan komma senare (spel_export.ps1)
             _failed[key] = (time.time(), rep)
             return rep
         _failed.pop(key, None)
         idx = index()
+        for k in [k for k, v in idx.items() if v.get("ref") == ref and v.get("kalla", "") != stamp]:
+            (OUT / idx.pop(k)["fil"]).unlink(missing_ok=True)      # en äldre version av modden
         idx[key] = rep
         (OUT / "index.json").write_text(json.dumps(idx, indent=1, ensure_ascii=False), encoding="utf-8")
         if rep.get("spelfiler"):
@@ -877,8 +898,9 @@ _materials = {}
 def material_list(ref):
     """Modellens material för byggeditorns färgval: [{id, namn, textur, farg}], farg i sRGB (#rrggbb):
     diffuseColor för ett material utan textur, annars texturens medelfärg. Sparas i minnet per modell."""
-    if ref in _materials:
-        return _materials[ref]
+    mkey = (ref, source_stamp(ref))              # en ny version av modden läses om
+    if mkey in _materials:
+        return _materials[mkey]
     src = Source(ref)
     i3d_ref = i3d_of(src, ref)
     root = ET.fromstring(src.read(i3d_ref))
@@ -901,7 +923,7 @@ def material_list(ref):
         for mat in out:
             mat["andel"] = round(area.get(mat["id"], 0.0) / total, 4)
         out = sorted((mat for mat in out if mat["andel"] > 0), key=lambda mat: -mat["andel"])
-    _materials[ref] = out
+    _materials[mkey] = out
     return out
 
 
@@ -1035,8 +1057,9 @@ def main():
         return 1
     if args.om:
         idx = index()
-        for r in refs:
-            idx.pop(key_of(r), None)
+        again = set(refs)
+        for k in [k for k, v in idx.items() if v.get("ref") in again]:      # alla färgval och versioner
+            idx.pop(k)
         OUT.mkdir(parents=True, exist_ok=True)
         (OUT / "index.json").write_text(json.dumps(idx, indent=1, ensure_ascii=False), encoding="utf-8")
     ok = 0
