@@ -232,6 +232,10 @@ def main(out=None):
     assert ny["ok"] and ny["fil"] != rep["fil"], ny
     assert not (modeller.OUT / rep["fil"]).exists() and not (modeller.OUT / col["fil"]).exists()
     assert rep["fil"][:-4] not in modeller.index() and ny["fil"][:-4] in modeller.index()
+    zpath.rename(mods / "borta.bin")                                        # modden borttagen: ingen gammal modell
+    gone = modeller.ensure("$moddir$FS25_TestLada/placeable/lada.xml")
+    assert not gone["ok"] and "saknas" in gone["fel"], gone
+    (mods / "borta.bin").rename(zpath)
     bad = modeller.ensure("$moddir$FS25_Saknas/a.xml")
     assert not bad["ok"] and "saknas" in bad["fel"], bad
     if out:
