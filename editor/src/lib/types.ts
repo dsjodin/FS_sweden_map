@@ -72,7 +72,11 @@ export interface PreviewMeta {
   hojdandring?: [number, number];   // största sänkning och höjning av ritade ytor, höjddrag och kloner, m
   broar?: Bridge[];
 }
-export interface TextureInfo { files: string[]; unitSize: Record<string, number>; layers: string[]; colors: Record<string, number[]> }
+export interface TextureInfo {
+  files: string[]; unitSize: Record<string, number>; layers: string[]; colors: Record<string, number[]>;
+  /** Vägarnas marklager (build_map.ROAD_LAYERS). */
+  roadLayers?: string[];
+}
 
 export interface Proposal { id: number; typ: 'ritning' | 'byggnad' | 'bort' | 'start' | 'startfalt'; text: string; data: any }
 export interface ClaudeStatus {

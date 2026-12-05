@@ -31,8 +31,9 @@ ritordning tillsammans med höjddragen.
 Gräs- och tomtytor kan också ha "grashojd": klippt, kort, mellan, högt eller örter (högt gräs med
 hundkex, vallmo och tistel), se build_map.GRASS_KINDS.
 
-Vägar ({"kind": "väg", "type": "grusväg" | "asfaltväg", "width": m, "points": styrpunkter}) med
-valfria fält:
+Vägar ({"kind": "väg", "type": ytskikt, "width": m, "points": styrpunkter}), där ytskiktet är ett av
+ROAD_LAYER: asfaltväg, sprucken asfalt, dammig asfalt, mörk asfalt, grusväg, fint grus, jordgrus, grus med gräs
+eller grus med mossa. Valfria fält:
 - "profil": förvalet vägen ritades med (ROAD_PROFILES), bara som etikett
 - "kurva": 0 = raka linjer mellan styrpunkterna, upp till 1 = mjuka kurvor (spline() nedan,
   samma formel som i byggeditorn)
@@ -82,7 +83,10 @@ AREA_LAYER = {"gräs": "grass01", "åker": "mudDark01", "gårdsplan": "gravelSma
               "åkerholme": "grass01"}         # åkerholme: gräs med kulle (terrang), skärs ur fälten, träden står kvar
 TOMT_GRUS = 3.0                                              # m grus runt byggnaderna på en tomt
 LAND_CLASSES = {"residential": "tomt", "farmyard": "gårdsplan"}   # markytor från datan som kan tas över
-ROAD_LAYER = {"grusväg": "gravel01", "asfaltväg": "asphalt01"}
+ROAD_LAYER = {"asfaltväg": "asphalt01", "sprucken asfalt": "asphaltCracks01", "dammig asfalt": "asphaltDusty01",
+              "mörk asfalt": "asphaltTwigs01", "grusväg": "gravel01", "fint grus": "gravelSmall02",
+              "jordgrus": "mudGravel01", "grus med gräs": "gravelPebblesMossPatchy01",
+              "grus med mossa": "gravelDirtMoss01"}   # ytskikt -> marklager (build_map.ROAD_LAYERS)
 CLEARS_ROADS = {"gräs", "åker", "skog", "sudda vägar"}     # ytor som tar bort vägar under sig
 NO_TREES = "inga träd"
 GRASS_ONLY = "gräshöjd"
@@ -98,7 +102,7 @@ TERRAIN_FORMS = ("lyft", "kulle", "plan")
 GROUND_TYPES = set(AREA_LAYER)                               # ytor som ändrar marken
 MIN_FIELD_HA = 0.1
 ROAD_PROFILES = {"riksväg": ("asfaltväg", 7.0), "småväg": ("asfaltväg", 5.0), "grusväg": ("grusväg", 3.5),
-                 "brukningsväg": ("grusväg", 3.0), "gårdsväg": ("grusväg", 3.0)}
+                 "brukningsväg": ("grusväg", 3.0), "gårdsväg": ("grusväg", 3.0), "skogsbilväg": ("grus med gräs", 3.5)}
 VERGE_LAYER = {"grus": "gravel01", "gräs": "grass01"}
 WATER_LINES = {"å": (6.0, 1.2), "bäck": (2.4, 0.7), "dike": (1.5, 0.5)}    # standardbredd och -djup, m
 WATER_AREAS = {"sjö": 2.0, "damm": 1.5}                                    # standarddjup, m

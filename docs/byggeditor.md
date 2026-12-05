@@ -186,12 +186,15 @@ Förhandsvisningen och 3D-vyn visar den nya höjden en stund efter ändringen.
 ## Vägar och vatten
 
 Läget **Vägar & vatten** ritar vägar efter profil (riksväg, småväg, grusväg,
-brukningsväg, gårdsväg) och vatten (å, bäck, dike som linjer, sjö och damm som
+brukningsväg, gårdsväg, skogsbilväg) och vatten (å, bäck, dike som linjer, sjö och damm som
 ytor). Allt går att ändra i efterhand: dra styrpunkterna, lägg till punkter med de
 små mittpunkterna, ta bort med högerklick, dela en väg vid en punkt. Per väg väljs
 ytskikt, bredd, kurvor (raka till mjuka), vägren (grus eller gräs), diken (bredd och
 djup) och vägbank, där bygget jämnar ut terrängen längs vägen med en slänt ut mot
-den verkliga terrängen. Vägarnas ändar fäster mot andra vägar inom 3 m. Åar och
+den verkliga terrängen. Ytskiktet är ett av spelets marklager: asfaltväg, sprucken asfalt, dammig asfalt, mörk
+asfalt (med löv och kvistar), grusväg, fint grus, jordgrus, grus med gräs eller grus med mossa. Sorterna utöver
+asfaltväg och grusväg visas med spelets texturer i 3D-vyn först när `spel_export.ps1` har körts igen, innan dess
+med en egen färg. Vägarnas ändar fäster mot andra vägar inom 3 m. Åar och
 bäckar får egen bredd och eget djup, sjöar och dammar eget djup. Ritningarna sparas i
 `maps/<namn>/ritningar.json` (se `scripts/drawings.py`).
 

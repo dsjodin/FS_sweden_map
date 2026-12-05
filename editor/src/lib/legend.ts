@@ -22,6 +22,10 @@ export const AREA_HELP: Record<string, string> = {
   'sudda vägar': 'tar bort vägar, blir gräs',
   'inga träd': 'tar bort de automatiska träden, marken ändras inte',
 };
-export const ROAD: Record<string, string> = { 'grusväg': '#e6d3a1', 'asfaltväg': '#30353a' };
+/** Vägarnas ytskikt (drawings.ROAD_LAYER) med färgen i kartan. */
+export const ROAD: Record<string, string> = {
+  'asfaltväg': '#30353a', 'sprucken asfalt': '#5a5f66', 'dammig asfalt': '#7d7a74', 'mörk asfalt': '#1f2224',
+  'grusväg': '#e6d3a1', 'fint grus': '#d9b77a', 'jordgrus': '#b9966a', 'grus med gräs': '#bfc48c', 'grus med mossa': '#a3a877',
+};
 export const VERGE: Record<string, string> = { 'grus': '#cbb98a', 'gräs': '#7cc46a' };
 export const SEL = '#ffd400', EDIT = '#1d6fd6', WATER = '#3b8fd9', PROP = '#8e44ad';

@@ -32,7 +32,7 @@
 {#if editor.tool === 'väg' || editor.tool === 'valj'}
   <Section title="Ny väg">
     <select class="wide" value={editor.opts.roadProfile} onchange={e => (editor.opts.roadProfile = (e.target as HTMLSelectElement).value)}>
-      {#each Object.entries(D.profiles) as [k, [t, w]] (k)}<option value={k}>{k} ({t === 'asfaltväg' ? 'asfalt' : 'grus'}, {w} m)</option>{/each}
+      {#each Object.entries(D.profiles) as [k, [t, w]] (k)}<option value={k}>{k} ({t}, {w} m)</option>{/each}
     </select>
     {#if editor.tool === 'valj'}<div class="row"><button class="btn" onclick={() => editor.setTool('väg')}>Rita väg (R)</button></div>{/if}
   </Section>

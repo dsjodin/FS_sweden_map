@@ -17,7 +17,7 @@ filer en FS25-karta behöver. Ovanpå den lägger vi:
   Marktäcke eller Topografi 10, vattendrag, vägar och byggnader från
   Topografi 10 (data/topografi10/, se landcover.py). Det som saknas tas från
   OSM, liksom gårdsplaner och gårdsvägar.
-- marktexturer: asfalt, grus, skogsmark, åkerjord och gräs
+- marktexturer: asfalt och grus i flera sorter, skogsmark, åkerjord och gräs
 - översiktskarta (PDA) ritad från samma data. Spelet visar den över dubbla
   kartytan, så den täcker också omgivningen runt kartan.
 - träd i skogarna och, om laser_trees.py har körts, bara där laserdata visar
@@ -84,8 +84,20 @@ GROUND = [
     ("mudDark01", "åker"),
     ("gravel01", "grusväg"),
     ("asphalt01", "asfalt"),
+    # Fler ytskikt för vägarna (drawings.ROAD_LAYER), sist så att de äldre lagren behåller sina nummer
+    ("asphaltCracks01", "sprucken asfalt"),
+    ("asphaltDusty01", "dammig asfalt"),
+    ("asphaltTwigs01", "mörk asfalt"),
+    ("gravelSmall02", "fint grus"),
+    ("mudGravel01", "jordgrus"),
+    ("gravelPebblesMossPatchy01", "grus med gräs"),
+    ("gravelDirtMoss01", "grus med mossa"),
 ]
 GROUND_NAMES = [name for name, _ in GROUND]
+# Vägarnas marklager i den ordning de målas: grus först och asfalt överst, så att asfalten är hel i korsningarna.
+# gravelSmall02 och inte gravelSmall01 (gårdsplanerna), så att gårdsplanerna inte räknas som väg.
+ROAD_LAYERS = ("gravel01", "gravelSmall02", "mudGravel01", "gravelPebblesMossPatchy01", "gravelDirtMoss01",
+               "asphalt01", "asphaltCracks01", "asphaltDusty01", "asphaltTwigs01")
 ROAD_STYLE = {  # vägklass från analyze_area -> (marklager, bredd i meter)
     "motorväg/riksväg": ("asphalt01", 12),
     "länsväg": ("asphalt01", 7),
@@ -172,6 +184,9 @@ WATER_CUT = {"river": 8, "canal": 4, "stream": 3, "ditch": 1.5, "drain": 1.5,   
 OVERVIEW_COLORS = {
     "grass01": (126, 146, 84), "forestLeaves01": (52, 82, 46), "gravelSmall01": (150, 140, 120),
     "mudDark01": (168, 140, 92), "gravel01": (190, 176, 150), "asphalt01": (70, 70, 72),
+    "asphaltCracks01": (88, 88, 88), "asphaltDusty01": (104, 100, 94), "asphaltTwigs01": (56, 56, 54),
+    "gravelSmall02": (150, 140, 120), "mudGravel01": (150, 128, 100), "gravelPebblesMossPatchy01": (150, 150, 112),
+    "gravelDirtMoss01": (132, 130, 100),
 }
 
 
@@ -413,7 +428,7 @@ def paint_over(base, roads, world, overrides=(), holes=()):
     # Vägen målas därför en pixel bredare: det rena gruset blir lika brett som vägens bredd, och
     # övergången till gräs ligger utanför.
     px = world.size / res
-    for layer in ("gravel01", "asphalt01"):  # grus först, asfalt överst
+    for layer in ROAD_LAYERS:  # grus först, asfalt överst
         surfaces = [road_surface(line, ROAD_STYLE[cls][1] + px) for cls, line in roads
                     if ROAD_STYLE[cls][0] == layer and line.intersects(sq)]
         out[mask_of(surfaces, world, res)] = idx[layer]   # pixlar vars mitt ligger på vägbanan
@@ -700,7 +715,7 @@ def paint_yards(ctx, labels, sites, chosen, drawings, osm):
     own_yard = bool(chosen["gard"]) and not chosen["byggnader"]
     # Vägarna (grus och asfalt i marklagren) ligger kvar: gårdsplanerna målas bara runt dem.
     before_yard = labels.copy()
-    free = ~np.isin(labels, [GROUND_NAMES.index("gravel01"), GROUND_NAMES.index("asphalt01")])
+    free = ~np.isin(labels, [GROUND_NAMES.index(name) for name in ROAD_LAYERS])
     on_site = mask_of([s_.box for s_ in sites.all], world, labels.shape[0]) & free
     labels[mask_of([farm.box] if own_yard else [], world, labels.shape[0]) & free] = GROUND_NAMES.index("grass01")
     labels[mask_of([s_.box.buffer(YARD_APRON, join_style="mitre") if s_.name.startswith("byggnad") else s_.box
@@ -1198,7 +1213,10 @@ def save_sites_for_editor(path, farm, mill, chosen_mill, world):
 
 EDITOR_COLORS = {   # tydliga färger för byggeditorns marklager-bakgrund
     "grass01": (150, 205, 110), "forestLeaves01": (40, 105, 45), "gravelSmall01": (235, 180, 100),
-    "mudDark01": (150, 105, 60), "gravel01": (215, 210, 190), "asphalt01": (60, 62, 68)}
+    "mudDark01": (150, 105, 60), "gravel01": (215, 210, 190), "asphalt01": (60, 62, 68),
+    "asphaltCracks01": (95, 98, 104), "asphaltDusty01": (125, 122, 116), "asphaltTwigs01": (40, 42, 44),
+    "gravelSmall02": (235, 180, 100), "mudGravel01": (185, 150, 105), "gravelPebblesMossPatchy01": (190, 195, 140),
+    "gravelDirtMoss01": (165, 170, 120)}
 
 
 def save_ground_image(path, labels, water, world, compress_level=6):
