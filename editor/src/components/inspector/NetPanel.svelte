@@ -24,6 +24,9 @@
   const live = () => editor.onDrawingsChanged();
   function set(fn: (d: Drawing) => void) { if (d) { fn(d); save(); } }
   const pct = (v: number) => Math.round(v * 100) + ' %';
+  /** Väglinjerna utan eget val: som vaglinjer.default_kind (asfalt minst lineMinWidth m bred). */
+  const defaultLines = (x: Drawing) =>
+    (D.roadLayer?.[x.type ?? ''] ?? '').startsWith('asphalt') && (x.width || 4) >= (D.lineMinWidth ?? 6) ? 'mitt och kant' : 'inga';
   const bridge = $derived(editor.sel?.kind === 'bridge' ? allBridges().find(x => x.id === (editor.sel as { id: string }).id) ?? null : null);
 </script>
 
@@ -79,6 +82,11 @@
       </select>
       <span class="muted">Bredd</span>
       <Num value={d.width} min={2} max={15} step={0.5} unit="m" onchange={v => set(x => { x.width = v; x.profil = ''; })} />
+      <span class="muted">Väglinjer</span>
+      <select value={d.linjer || ''} onchange={e => set(x => { const v = (e.target as HTMLSelectElement).value;
+        if (v) x.linjer = v as Drawing['linjer']; else delete x.linjer; })}>
+        <option value="">förval ({defaultLines(d)})</option>{#each D.lineKinds ?? [] as k (k)}<option>{k}</option>{/each}
+      </select>
     </div>
     <Slider label="Kurvor" value={Math.round((d.kurva || 0) * 100)} format={v => (v ? v + ' %' : 'raka')}
             oninput={v => { d.kurva = v / 100; live(); }} onchange={v => set(x => { x.kurva = v / 100; })} />

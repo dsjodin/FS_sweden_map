@@ -194,7 +194,17 @@ djup) och vägbank, där bygget jämnar ut terrängen längs vägen med en slän
 den verkliga terrängen. Ytskiktet är ett av spelets marklager: asfaltväg, sprucken asfalt, dammig asfalt, mörk
 asfalt (med löv och kvistar), grusväg, fint grus, jordgrus, grus med gräs eller grus med mossa. Sorterna utöver
 asfaltväg och grusväg visas med spelets texturer i 3D-vyn först när `spel_export.ps1` har körts igen, innan dess
-med en egen färg. Vägarnas ändar fäster mot andra vägar inom 3 m. Åar och
+med en egen färg.
+
+**Väglinjer** (mittlinje och kantlinjer) väljs per väg under Vald väg: inga, mitt, kant eller mitt och kant.
+Förvalet ger asfaltvägar som är minst 6 m breda en streckad mittlinje (3 m streck, 9 m mellanrum) och
+heldragna kantlinjer 0,3 m innanför vägkanten, och smalare vägar och grusvägar inga linjer. Det gäller också
+vägarna från datan (länsvägar och större). Kantlinjen bryts där en annan väg ansluter, mittlinjen bara där en
+väg korsar hela vägen, och det blir inga linjer på broarna. Spelets kartor har linjerna i texturen på egna
+vägmodeller, inte som något som går att måla på marken, så bygget lägger linjerna som tunna vita remsor 5 cm
+över terrängen i kartans i3d (`scripts/vaglinjer.py`). De syns på 350 m håll i spelet, och i 3D-vyn direkt.
+
+Vägarnas ändar fäster mot andra vägar inom 3 m. Åar och
 bäckar får egen bredd och eget djup, sjöar och dammar eget djup. Ritningarna sparas i
 `maps/<namn>/ritningar.json` (se `scripts/drawings.py`).
 

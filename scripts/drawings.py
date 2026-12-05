@@ -41,6 +41,8 @@ eller grus med mossa. Valfria fält:
 - "dike": {"bredd": m, "djup": m} diken på båda sidor, utanför vägrenen
 - "vagbank": {"utjamning": m, "slant": m} terrängen jämnas ut längs vägen (höjden i mitten
   utjämnad över "utjamning" meter) och möter den verkliga terrängen "slant" meter ut
+- "linjer": väglinjerna, "inga", "mitt", "kant" eller "mitt och kant" (vaglinjer.py). Utan fältet
+  får asfaltvägar som är minst 6 m breda mitt- och kantlinjer, andra vägar inga.
 - "ersatter": id för en väg från datan (build/<namn>/vagar.json) som ritningen tar över
 
 Vatten ({"kind": "vatten", "type": ..., "points": [...]}):
@@ -75,6 +77,7 @@ import shapely
 from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
+import vaglinjer
 import water
 from analyze_area import Land
 
@@ -388,6 +391,9 @@ def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
         if d["kind"] == "väg":
             width = road_width(d)
             cls = f"ritad {d['type']} {width:g} m"
+            if d.get("linjer") in vaglinjer.KINDS:     # vald i byggeditorn, annars vaglinjer.default_kind
+                cls += f", linjer {d['linjer']}"
+                vaglinjer.KIND[cls] = d["linjer"]
             road_style[cls] = (ROAD_LAYER[d["type"]], width)
             roads.append((cls, d["geom"]))
             for line in road_ditches(d):         # dikena som vattendiken, som de ritade (water.build_water)

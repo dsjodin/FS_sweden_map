@@ -73,6 +73,7 @@ import broar  # noqa: E402
 import drawings as drawn  # noqa: E402
 import prefab_trees  # noqa: E402
 import miljobyggnader  # noqa: E402
+import vaglinjer  # noqa: E402
 import fastigheter  # noqa: E402
 import faltandringar  # noqa: E402
 
@@ -704,6 +705,14 @@ def shape_terrain(ctx, game, osm, drawings, bridge_items, bro, trummor):
     return water_meshes, bridge_meshes, dem, height_sampler(game, world)
 
 
+def road_markings(ctx, game, osm, bro):
+    """Väglinjerna (vaglinjer.py) som remsor med höjden från den färdiga terrängen, utan linjer på broarna."""
+    lines = vaglinjer.lines(osm.roads, ROAD_STYLE, ctx.world, [broar.footprint(b, 1.0) for b in bro])
+    if lines:
+        print(f"  Väglinjer: {sum(ln.length for ln in lines) / 1000:.1f} km linje")
+    return vaglinjer.strips(lines, game, ctx.world, drawn.sample)
+
+
 def paint_yards(ctx, labels, sites, chosen, drawings, osm):
     """Gårdsplanerna i marklagren (ändrar labels). En egen gårdsplan (Start-läget, utan spelets byggnader)
     blir gräs med grus under och runt byggnaderna, och träden från laserdatan får stå kvar där, utom vid
@@ -802,8 +811,9 @@ def emit_layer_block(layers_el):
         sub(layers_el, "CombinedOverlayLayer", **C)
 
 
-def write_i3d(ctx, fields, height_at, spawn_pt, trees, sites, water_meshes, bridges, bridge_meshes):
-    """Kartans i3d: fs25-empty-map:s scen med våra marklager, fält, träd, vatten, broar och miljöbyggnader.
+def write_i3d(ctx, fields, height_at, spawn_pt, trees, sites, water_meshes, bridges, bridge_meshes, linjer=()):
+    """Kartans i3d: fs25-empty-map:s scen med våra marklager, fält, träd, vatten, broar, väglinjer och
+    miljöbyggnader.
     Returnerar (filerna som i3d-filen pekar på, miljöbyggnaderna som kom in i kartan)."""
     # Miljöbyggnader (byggeditorn): fasta modeller i kartans i3d med egen skala, inte placeables (miljobyggnader.py)
     static = [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]])
@@ -820,7 +830,7 @@ def write_i3d(ctx, fields, height_at, spawn_pt, trees, sites, water_meshes, brid
     i3d_path = ctx.maps_dir / ctx.cfg.i3d
     local_files = gen_i3d.build(ctx.cfg, str(i3d_path), emit_layers=emit_layer_block)
     add_fields_to_i3d(i3d_path, fields, ctx.world, height_at, spawn_pt, trees, sites.farm, water_meshes,
-                      (bridges, bridge_meshes), (static, static_refs))
+                      (bridges, bridge_meshes), (static, static_refs), linjer)
     return local_files, static_refs
 
 
@@ -946,10 +956,11 @@ def build(project, args):
     sites = place_sites(ctx, osm, cut, st, game)
     save_preview_base(ctx, game, base_labels, osm, edges)
     water_meshes, bridge_meshes, dem, height_at = shape_terrain(ctx, game, osm, drawings, bridge_items, bro, trummor)
+    linjer = road_markings(ctx, game, osm, bro)
     own_yard = paint_yards(ctx, labels, sites, st.chosen, drawings, osm)
     trees, loose, spawn_pt = place_trees(ctx, osm, cut, sites, own_yard, drawings, sources)
     local_files, static_refs = write_i3d(ctx, st.fields, height_at, spawn_pt, trees, sites, water_meshes,
-                                         bro + trummor, bridge_meshes)
+                                         bro + trummor, bridge_meshes, linjer)
     farm_arr, n_other = write_layers(ctx, dem, labels, osm, drawings, st, properties, sites, own_yard, static_refs)
     ha, placements = write_configs(ctx, farm_arr, n_other, st, properties, sites, static_refs, bro, sources,
                                    height_at, labels, osm)
@@ -1013,7 +1024,7 @@ def load_land(project, world):
 
 
 def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm, water_meshes=(), bridges=((), ()),
-                      static=((), {})):
+                      static=((), {}), linjer=()):
     import xml.etree.ElementTree as ET
     tree = ET.parse(i3d_path)
     root = tree.getroot()
@@ -1051,6 +1062,7 @@ def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm,
     files_cache = {}
     water.add_to_i3d(root, water_meshes, world, nid, lambda f: obj.add_file(root, f, files_cache))
     broar.add_to_i3d(root, bridges[0], bridges[1], world, nid, lambda f: obj.add_file(root, f, files_cache))
+    vaglinjer.add_to_i3d(root, linjer, world, nid, water.FLIP)
     miljobyggnader.add_to_i3d(root, static[0], static[1], world, nid, lambda f: obj.add_file(root, f, files_cache))
     ET.indent(root, space="  ")
     tree.write(i3d_path, encoding="iso-8859-1", xml_declaration=True)

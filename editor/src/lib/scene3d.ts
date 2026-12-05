@@ -21,6 +21,7 @@ const MOVE_UPDATE = 80;                      // m kameran ska flytta sig innan t
 const DETAIL = 300;                          // m: sidan på rutan med spelets fulla höjdupplösning (2 m) runt kameran
 const GRASS_R = 60;                          // m: gräs ritas så här långt från kameran
 const GRASS_STEP = 0.6;                      // m mellan grästuvorna
+const LINE_WIDTH = 0.15;                     // m väglinjernas bredd (vaglinjer.LINE_WIDTH)
 const GRASS_VIEW = 180;                      // m: gräset ritas bara när kameran är så här nära marken
 
 const TEX_SIZE = 512;                         // px per sida för marktexturerna i 3D-vyn (spelets är upp till 1024)
@@ -372,6 +373,7 @@ export class Scene3D {
     this.detail = null; this.detailAt = null;
     this.buildTerrain(labels);
     this.buildWater(meta.water);
+    this.buildLines(meta.linjer);
     this.rebuildObjects();
     this.dirty = true;
     this.showModelStatus();
@@ -597,6 +599,30 @@ export class Scene3D {
       geo.setIndex(faces.flat()); geo.computeVertexNormals();
       g.add(new THREE.Mesh(geo, mat));
     }
+  }
+
+  /** Väglinjerna: vita remsor LINE_WIDTH breda längs mittlinjerna från förhandsvisningen (vaglinjer.py). */
+  private buildLines(strips: PreviewMeta['linjer']) {
+    const g = this.group('lines');
+    const pos: number[] = [], idx: number[] = [], half = LINE_WIDTH / 2;
+    for (const s of strips || []) {
+      if (s.length < 2) continue;
+      const base = pos.length / 3;
+      s.forEach(([x, y, z], i) => {
+        const a = s[Math.max(0, i - 1)], b = s[Math.min(s.length - 1, i + 1)];
+        const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1, nx = -dy / l * half, ny = dx / l * half;
+        pos.push(x + nx, z, -(y + ny), x - nx, z, -(y - ny));
+        if (i) { const k = base + 2 * (i - 1); idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2); }   // uppåt (+y)
+      });
+    }
+    if (!idx.length) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    geo.setIndex(idx);
+    const mat = new THREE.MeshLambertMaterial({ color: 0xd9d9cc,
+                                              polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    g.add(new THREE.Mesh(geo, mat));
   }
 
   // --- Objekten -----------------------------------------------------------------------------------

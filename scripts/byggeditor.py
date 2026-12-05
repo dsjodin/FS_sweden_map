@@ -308,6 +308,7 @@ def open_session(project, shared):
     lock = threading.Lock()
     import fordon
     import drawings as drawn
+    import vaglinjer
 
     def vehicles():
         """Startgårdens maskiner, ändringarna och katalogen (mått, namn och bild per fil)."""
@@ -454,6 +455,8 @@ def open_session(project, shared):
                                               "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,
                                               "waterAreas": drawn.WATER_AREAS,
                                               "roadStyle": {k: v for k, v in bm.ROAD_STYLE.items()},
+                                              "roadLayer": drawn.ROAD_LAYER, "lineKinds": list(vaglinjer.KINDS),
+                                              "lineMinWidth": vaglinjer.MIN_WIDTH,
                                               "placements": pls, "placementsRemoved": gone,
                                               "fieldEdits": fedits, "sites": build_sites(),
                                               "millSize": obj.MILL_SIZE, "millFile": obj.GRAIN_MILL, "fruits": obj.EDITOR_FRUITS,

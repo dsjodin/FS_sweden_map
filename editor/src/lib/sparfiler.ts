@@ -58,6 +58,7 @@ export interface Drawing {
   vagren?: Vagren;
   dike?: Dike;
   vagbank?: Vagbank;
+  linjer?: "inga" | "mitt" | "kant" | "mitt och kant";
   bredd?: number;
   djup?: number;
   meter?: number;

@@ -159,6 +159,7 @@ DATA = {"title": "test", "half": 500, "backgrounds": [], "catalog": [
   "profiles": {"riksväg": ["asfaltväg", 7.0], "småväg": ["asfaltväg", 5.0], "grusväg": ["grusväg", 3.5], "brukningsväg": ["grusväg", 3.0], "gårdsväg": ["grusväg", 3.0]},
   "waterLines": {"å": [6.0, 1.2], "bäck": [2.4, 0.7], "dike": [1.5, 0.5]}, "waterAreas": {"sjö": 2.0, "damm": 1.5},
   "roadStyle": {"länsväg": ["asphalt01", 7], "grusväg/brukningsväg": ["gravel01", 3.5]},
+  "roadLayer": drawn.ROAD_LAYER, "lineKinds": ["inga", "mitt", "kant", "mitt och kant"], "lineMinWidth": 6.0,
   "fieldsBase": FIELDS_BASE, "landAreas": LAND, "kanter": bm.EDGE_DEFAULTS, "broar": []}
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass

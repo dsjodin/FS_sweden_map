@@ -99,6 +99,9 @@ DrawingKind = Literal["yta", "väg", "vatten", "träd", "trädrad", "plantering"
                       "höjdklon"]    # klonpenseln: kopierar höjden från kalla (dx, dy) m bort (drawings.clone)
 
 
+LineKind = Literal["inga", "mitt", "kant", "mitt och kant"]   # väglinjerna, vaglinjer.KINDS
+
+
 class Drawing(Model):
     """En ritning (ritningar.json, scripts/drawings.py)."""
     kind: DrawingKind
@@ -110,6 +113,7 @@ class Drawing(Model):
     vagren: Optional[Vagren] = None
     dike: Optional[Dike] = None
     vagbank: Optional[Vagbank] = None
+    linjer: Optional[LineKind] = None      # saknas: vaglinjer.default_kind (efter ytskikt och bredd)
     bredd: Optional[float] = None
     djup: Optional[float] = None
     meter: Optional[float] = None

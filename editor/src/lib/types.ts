@@ -44,6 +44,8 @@ export interface Data {
   roads: GenRoad[]; waters: GenWater[]; profiles: Record<string, [string, number]>;
   waterLines: Record<string, [number, number]>; waterAreas: Record<string, number>;
   roadStyle: Record<string, [string, number]>;
+  /** Vägarnas ytskikt -> marklager (drawings.ROAD_LAYER) och väglinjernas val (vaglinjer.py). */
+  roadLayer?: Record<string, string>; lineKinds?: string[]; lineMinWidth?: number;
   fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter; broar?: BridgeSettings[];
   fieldEdits?: Partial<FieldEdits>; sites?: Sites; millSize?: number; millFile?: string; fruits?: string[];
   /** Lossningsytans mitt i mottagningens egen ram ([x, z] m), ur spelets grainMill.i3d (byggeditor.mill_trigger). */
@@ -68,6 +70,8 @@ export interface Bridge {
 export interface PreviewMeta {
   ok: boolean; version: number; ms: number; n: number; cell: number; size: number; labelRes: number;
   layers: string[]; water: [string, [number, number, number][], [number, number, number][]][];
+  /** Väglinjerna: remsornas mittlinje i meter från kartans mitt, med höjden (vaglinjer.for_editor). */
+  linjer?: [number, number, number][][];
   tider?: Record<string, number>;   // ms per del (forhandsvisning.py)
   hojdandring?: [number, number];   // största sänkning och höjning av ritade ytor, höjddrag och kloner, m
   broar?: Bridge[];

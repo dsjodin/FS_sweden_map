@@ -13,9 +13,9 @@ build_map.py sparar underlaget i build/<namn>/forhandsvisning/:
 
 Förhandsvisningen tar vägarna och vattnet från datan ur vagar.json och vatten.json, lägger
 ritningarna ovanpå med drawings.apply_land, målar med build_map.paint_over och räknar vägbankar
-och vatten med drawings.roadbed och water.build_water, alltså samma kod som bygget. Det som inte
-kommer med: nya träd i ritad skog, vägrenens örter, och att fälten växer tillbaka om kanterna görs
-smalare än i bygget (de krymper direkt, men växer först vid nästa bygge).
+och vatten med drawings.roadbed och water.build_water och väglinjerna med vaglinjer.py, alltså samma
+kod som bygget. Det som inte kommer med: nya träd i ritad skog, vägrenens örter, och att fälten växer
+tillbaka om kanterna görs smalare än i bygget (de krymper direkt, men växer först vid nästa bygge).
 """
 import base64
 import json
@@ -30,6 +30,7 @@ from shapely.ops import unary_union
 import build_map as bm
 import drawings as drawn
 import broar
+import vaglinjer
 import water
 from analyze_area import Land
 
@@ -191,6 +192,9 @@ class Preview:
             broar.culvert_road(game, w, trummor)
             bmesh = {b["id"]: broar.mesh(b, lambda e, n: float(water._sample(game, w, e, n))) for b in bro + trummor}
             lap("vattnet")
+            linjer = vaglinjer.strips(vaglinjer.lines(roads, bm.ROAD_STYLE, w, [broar.footprint(b, 1.0) for b in bro]),
+                                      game, w, drawn.sample)
+            lap("väglinjer")
             Image.fromarray(labels.astype(np.uint8)).save(self.dir / "nu_index.png", compress_level=1)
             # Färgbilden till 2D-kartan: 2 m per pixel på kartor större än 2 km räcker och går fyra gånger fortare.
             k = 2 if labels.shape[0] > 2048 else 1
@@ -207,7 +211,8 @@ class Preview:
                    for name, verts, faces in meshes]
             return {"ok": True, "version": self.version, "ms": round((time.time() - t0) * 1000),
                     "n": int(h.shape[0]), "cell": cell, "size": w.size, "labelRes": int(labels.shape[0]),
-                    "layers": bm.GROUND_NAMES, "water": rel, "tider": tider, "hojdandring": change,
+                    "layers": bm.GROUND_NAMES, "water": rel, "linjer": vaglinjer.for_editor(linjer, w),
+                    "tider": tider, "hojdandring": change,
                     "broar": broar.for_editor(all_bridges, [bmesh.get(b["id"], []) for b in all_bridges], w)}
 
     def window(self, x, y, r):
