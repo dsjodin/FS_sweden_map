@@ -366,6 +366,7 @@ def open_session(project, shared):
         info = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {"files": []}
         info["unitSize"] = info.get("unitSize") or speltexturer.unit_sizes()
         info["layers"] = bm.GROUND_NAMES
+        info["roadLayers"] = list(bm.ROAD_LAYERS)
         info["colors"] = {k: list(v) for k, v in bm.OVERVIEW_COLORS.items()}
         return info
 

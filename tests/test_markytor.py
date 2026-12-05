@@ -167,3 +167,29 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             f()
             print("ok", name)
+
+
+def test_varje_ytskikt_blir_sitt_marklager():
+    """Varje ytskikt för vägarna (drawings.ROAD_LAYER) målas med sitt eget marklager, också där vägen korsar
+    en vanlig grusväg (gravel01 målas först, build_map.ROAD_LAYERS)."""
+    from shapely.geometry import box as sq_box
+    w = NS(e0=1000.0, n0=2000.0, size=400, half=200, square=lambda inset=0: sq_box(800 + inset, 1800 + inset,
+                                                                                   1200 - inset, 2200 - inset))
+    assert set(drawn.ROAD_LAYER.values()) == set(bm.ROAD_LAYERS) <= set(bm.GROUND_NAMES)
+    assert all(t in drawn.ROAD_LAYER for t, _ in drawn.ROAD_PROFILES.values())
+    items = [{"kind": "väg", "type": t, "width": 4, "points": [[-150, -150 + 30 * i], [150, -150 + 30 * i]]}
+             for i, t in enumerate(drawn.ROAD_LAYER)]
+    items.append({"kind": "väg", "type": "grusväg", "width": 4, "points": [[0, -180], [0, 180]]})
+    style = dict(bm.ROAD_STYLE)
+    _, roads, *_ = drawn.apply_land(([], [], [], [], [], []), drawn.parse(items, w), style)
+    saved = dict(bm.ROAD_STYLE)
+    bm.ROAD_STYLE.update(style)
+    try:
+        lab = bm.paint_over(np.zeros((400, 400), np.uint8), roads, w)
+    finally:
+        bm.ROAD_STYLE.clear()
+        bm.ROAD_STYLE.update(saved)
+    for i, layer in enumerate(drawn.ROAD_LAYER.values()):
+        row = 200 - (-150 + 30 * i)                                  # y norrut, rad 0 överst
+        assert lab[row, 100] == bm.GROUND_NAMES.index(layer), layer
+        assert lab[row, 200] == bm.GROUND_NAMES.index(layer), layer   # korsningen: grusväg målas först

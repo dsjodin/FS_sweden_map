@@ -23,32 +23,25 @@ const GRASS_R = 60;                          // m: gräs ritas så här långt f
 const GRASS_STEP = 0.6;                      // m mellan grästuvorna
 const GRASS_VIEW = 180;                      // m: gräset ritas bara när kameran är så här nära marken
 
-const SPLAT_DECL = `
+const TEX_SIZE = 512;                         // px per sida för marktexturerna i 3D-vyn (spelets är upp till 1024)
+/** Shaderns deklarationer för n marklager. Texturerna ligger i två texturarrayer (färg och normal), ett lager
+ *  per marklager, så att antalet marklager inte begränsas av hur många texturer en shader får läsa. */
+const splatDecl = (n: number) => `
+  precision highp sampler2DArray;
   uniform sampler2D labels; uniform float labelRes; uniform float size;
-  uniform sampler2D t0, t1, t2, t3, t4, t5, n0, n1, n2, n3, n4, n5;
-  uniform float unit[6]; uniform float useTex[6]; uniform float useNrm[6]; uniform vec3 col[6];
+  uniform sampler2DArray texArr, nrmArr;
+  uniform float unit[${n}]; uniform float useTex[${n}]; uniform float useNrm[${n}]; uniform vec3 col[${n}];
   uniform vec4 hole;                          // rutan där det täta nätet ligger: (x0, z0, x1, z1), tom om x0 > x1
   varying vec2 vXZ; varying vec3 vWN;
   vec3 splatN;
   vec3 layerColor(int i, vec2 p) {
-    vec3 c = col[5];
-    if (i == 0) c = useTex[0] > 0.5 ? texture2D(t0, p / unit[0]).rgb : col[0];
-    else if (i == 1) c = useTex[1] > 0.5 ? texture2D(t1, p / unit[1]).rgb : col[1];
-    else if (i == 2) c = useTex[2] > 0.5 ? texture2D(t2, p / unit[2]).rgb : col[2];
-    else if (i == 3) c = useTex[3] > 0.5 ? texture2D(t3, p / unit[3]).rgb : col[3];
-    else if (i == 4) c = useTex[4] > 0.5 ? texture2D(t4, p / unit[4]).rgb : col[4];
-    else if (useTex[5] > 0.5) c = texture2D(t5, p / unit[5]).rgb;
-    return c;
+    i = clamp(i, 0, ${n - 1});
+    return useTex[i] > 0.5 ? texture(texArr, vec3(p / unit[i], float(i))).rgb : col[i];
   }
   vec3 layerNormal(int i, vec2 p) {           // tangentrummets normal (x, y i texturen, z ut ur ytan)
-    vec3 n = vec3(0.5, 0.5, 1.0);
-    if (i == 0 && useNrm[0] > 0.5) n = texture2D(n0, p / unit[0]).rgb;
-    else if (i == 1 && useNrm[1] > 0.5) n = texture2D(n1, p / unit[1]).rgb;
-    else if (i == 2 && useNrm[2] > 0.5) n = texture2D(n2, p / unit[2]).rgb;
-    else if (i == 3 && useNrm[3] > 0.5) n = texture2D(n3, p / unit[3]).rgb;
-    else if (i == 4 && useNrm[4] > 0.5) n = texture2D(n4, p / unit[4]).rgb;
-    else if (i == 5 && useNrm[5] > 0.5) n = texture2D(n5, p / unit[5]).rgb;
-    return n * 2.0 - 1.0;
+    i = clamp(i, 0, ${n - 1});
+    vec3 c = useNrm[i] > 0.5 ? texture(nrmArr, vec3(p / unit[i], float(i))).rgb : vec3(0.5, 0.5, 1.0);
+    return c * 2.0 - 1.0;
   }
   int labelAt(vec2 px) {
     vec2 uv = (clamp(px, vec2(0.0), vec2(labelRes - 1.0)) + 0.5) / labelRes;
@@ -216,10 +209,12 @@ export class Scene3D {
   private labels: { data: Uint8Array; res: number } | null = null;
   private labelUniform: { value: THREE.DataTexture } | null = null;
   private labelResUniform = { value: 1 };
-  private tex: (THREE.Texture | null)[] | null = null;
-  private nrm: (THREE.Texture | null)[] = [];
+  private texArr: THREE.DataArrayTexture | null = null;
+  private nrmArr: THREE.DataArrayTexture | null = null;
+  private useTex: number[] = [];
+  private useNrm: number[] = [];
+  private grassImg: HTMLImageElement | null = null;
   private texInfo: TextureInfo | null = null;
-  private texWhite: THREE.DataTexture | null = null;
   private clock = new THREE.Clock();
   private cubeRenderer: THREE.WebGLRenderer | null = null;
   private cubeScene = new THREE.Scene();
@@ -320,20 +315,43 @@ export class Scene3D {
          + H[(r0 + 1) * n + c0] * (1 - fc) * fr + H[(r0 + 1) * n + c0 + 1] * fc * fr;
   }
 
-  /** Spelets marktexturer, annars färgerna från översiktskartan. */
+  /** Spelets marktexturer, annars färgerna från översiktskartan. Varje textur skalas till TEX_SIZE och läggs
+   *  som ett lager i en texturarray; marklager utan textur får färgen från översiktskartan i stället. */
   async textures(info: TextureInfo) {
-    if (this.tex) return;
-    const loader = new THREE.TextureLoader(), max = this.renderer.capabilities.getMaxAnisotropy();
-    const white = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1); white.needsUpdate = true;
-    const get = (name: string, srgb: boolean) => new Promise<THREE.Texture | null>(res => {
+    if (this.texArr) return;
+    const load = (name: string) => new Promise<HTMLImageElement | null>(res => {
       if (!info.files.includes(name)) return res(null);
-      loader.load('tex/' + name + '.png', t => {
-        t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = max; if (srgb) t.colorSpace = THREE.SRGBColorSpace; res(t);
-      }, undefined, () => res(null));
+      const img = new Image();
+      img.onload = () => res(img); img.onerror = () => res(null);
+      img.src = 'tex/' + name + '.png';
     });
-    this.tex = await Promise.all(info.layers.map(name => get(name + '_diffuse', true)));
-    this.nrm = await Promise.all(info.layers.map(name => get(name + '_normal', false)));
-    this.texInfo = info; this.texWhite = white;
+    const [diff, nrm] = await Promise.all([Promise.all(info.layers.map(l => load(l + '_diffuse'))),
+                                           Promise.all(info.layers.map(l => load(l + '_normal')))]);
+    const n = info.layers.length, S = TEX_SIZE, cv = document.createElement('canvas');
+    cv.width = cv.height = S;
+    const g = cv.getContext('2d', { willReadFrequently: true })!;
+    const stack = (imgs: (HTMLImageElement | null)[], srgb: boolean) => {
+      const data = new Uint8Array(S * S * 4 * n);
+      imgs.forEach((img, i) => {
+        if (!img) return;
+        // vänd bilden som TextureLoader gör (flipY), så att normalerna pekar åt samma håll som förut
+        g.setTransform(1, 0, 0, -1, 0, S); g.clearRect(0, 0, S, S); g.drawImage(img, 0, 0, S, S);
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        data.set(g.getImageData(0, 0, S, S).data, i * S * S * 4);
+      });
+      const t = new THREE.DataArrayTexture(data, S, S, n);
+      t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+      t.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+      if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+      t.needsUpdate = true;
+      return t;
+    };
+    this.texArr = stack(diff, true); this.nrmArr = stack(nrm, false);
+    this.useTex = diff.map(t => (t ? 1 : 0)); this.useNrm = nrm.map(t => (t ? 1 : 0));
+    this.grassImg = diff[info.layers.indexOf('grass01')] ?? null;
+    this.texInfo = info;
   }
 
   /** Ny förhandsvisning: höjderna, marklagren och vattnet. */
@@ -360,21 +378,18 @@ export class Scene3D {
   }
 
   private terrainMaterial(hole: THREE.Vector4): THREE.Material {
-    const info = this.texInfo!, tex = this.tex!;
+    const info = this.texInfo!;
     const cols = info.layers.map(l => new THREE.Color(...((info.colors[l] || [128, 128, 128]).map(x => x / 255) as [number, number, number])));
     cols.forEach(c => c.convertSRGBToLinear());
     const uni: Record<string, { value: unknown }> = { labels: this.labelUniform!, labelRes: this.labelResUniform, size: { value: this.meta!.size },
-      unit: { value: info.layers.map(l => info.unitSize[l] || 2) }, useTex: { value: tex.map(t => (t ? 1 : 0)) },
-      useNrm: { value: this.nrm.map(t => (t ? 1 : 0)) }, col: { value: cols }, hole: { value: hole } };
-    tex.forEach((t, i) => { uni['t' + i] = { value: t || this.texWhite }; });
-    this.nrm.forEach((t, i) => { uni['n' + i] = { value: t || this.texWhite }; });
-    for (let i = tex.length; i < 6; i++) { uni['t' + i] = { value: this.texWhite }; uni['n' + i] = { value: this.texWhite }; }
+      unit: { value: info.layers.map(l => info.unitSize[l] || 2) }, useTex: { value: this.useTex }, useNrm: { value: this.useNrm },
+      col: { value: cols }, hole: { value: hole }, texArr: { value: this.texArr }, nrmArr: { value: this.nrmArr } };
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, uni);
       sh.vertexShader = 'varying vec2 vXZ;\nvarying vec3 vWN;\n' + sh.vertexShader
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvXZ = (modelMatrix * vec4(transformed, 1.0)).xz; vWN = normalize(mat3(modelMatrix) * normal);');
-      sh.fragmentShader = SPLAT_DECL + sh.fragmentShader
+      sh.fragmentShader = splatDecl(info.layers.length) + sh.fragmentShader
         .replace('#include <map_fragment>', SPLAT_MAIN)
         .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize((viewMatrix * vec4(splatN, 0.0)).xyz);');
     };
@@ -453,7 +468,7 @@ export class Scene3D {
   /** Medelfärgen i spelets grästextur (marklagret grass01), eller översiktskartans färg. */
   private grassBase(): THREE.Color {
     if (this.grassColor) return this.grassColor;
-    const info = this.texInfo, i = info ? info.layers.indexOf('grass01') : -1, img = i >= 0 ? this.tex?.[i]?.image : null;
+    const info = this.texInfo, img = this.grassImg;
     let rgb = (info?.colors?.grass01 || [126, 146, 84]) as number[];
     if (img && (img as HTMLImageElement).width) {
       const cv = document.createElement('canvas'); cv.width = cv.height = 8;
@@ -489,7 +504,7 @@ export class Scene3D {
     const t = this.controls.target, cx = t.x, cy = -t.z, g = this.group('grass');
     this.grassAt = [cx, cy];
     if (this.camera.position.distanceTo(t) > GRASS_VIEW) return;          // högt uppifrån syns gräset inte
-    const roadLayers = new Set(['gravel01', 'asphalt01'].map(n => this.texInfo?.layers.indexOf(n) ?? -1));
+    const roadLayers = new Set((this.texInfo?.roadLayers || ['gravel01', 'asphalt01']).map(n => this.texInfo?.layers.indexOf(n) ?? -1));
     const road = this.onRoad(cx, cy, GRASS_R), z = this.zones;
     const roadDist = segIndex(this.roads, cx, cy, GRASS_R, Math.max(z.vagren, z.slaget));
     const fieldDist = segIndex(z.fields.map(pts => ({ pts, half: 0, closed: true })), cx, cy, GRASS_R, z.akerren + 1.5);

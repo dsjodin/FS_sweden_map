@@ -170,7 +170,7 @@ class Preview:
                                                             for b in json.loads(p.read_text(encoding="utf-8"))]) \
                 if (self.dir / "byggnader.json").exists() else []
             labels = bm.paint_over(base.copy(), roads, w, drawn.overrides(ds, houses), holes)
-            free = ~np.isin(labels, [bm.GROUND_NAMES.index("gravel01"), bm.GROUND_NAMES.index("asphalt01")])
+            free = ~np.isin(labels, [bm.GROUND_NAMES.index(name) for name in bm.ROAD_LAYERS])
             sel = (yard != 255) & free
             labels[sel] = yard[sel]
             lap("marklager")
