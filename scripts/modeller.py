@@ -809,8 +809,8 @@ def source_stamp(ref):
     if not ref.startswith("$moddir$"):
         return ""
     path = find_mod(ref[len("$moddir$"):].partition("/")[0])
-    if path is None:
-        return ""
+    if path is None:                             # borttagen: aldrig en GLB-fil från en tidigare version
+        return "saknas"
     try:
         if path.is_dir():                        # uppackad modd: den senast ändrade filen
             st = [q.stat() for q in path.rglob("*") if q.is_file()]
