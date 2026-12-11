@@ -248,3 +248,71 @@ def test_3d_vyns_modell_ar_lyft_som_i_bygget(tmp_path, monkeypatch):
     info = tradkrona.measure_scene(ET.fromstring(I3D).find("Scene"), shapes)
     assert grow == pytest.approx(4.5 - info["gren"], abs=0.01)
     assert lifted["bbox"][0][1] == pytest.approx(plain["bbox"][0][1])          # står kvar på marken
+
+
+# Som spelets ek (tradkrona.py --info oak_stage04): stammen (typ 4) med kollisionen och löven (typ 5, generic-data)
+# som barn, billboarden och en proxyMesh med grenar under.
+I3D_EK = """<i3D name="oak_stage04" version="1.6"><Files>
+<File fileId="1" filename="textures/oak_bark_diffuse.png"/><File fileId="2" filename="$data/shaders/treeTrunkShader.xml"/></Files>
+<Materials><Material name="bark" materialId="1" customShaderId="2"><Texture fileId="1"/></Material></Materials>
+<Shapes externalShapesFile="oak_stage04.i3d.shapes"/>
+<Scene><TransformGroup name="oak_stage04" lodDistance="0 65" collision="false" nodeId="1">
+  <Shape name="LOD0" shapeId="1" materialIds="1" static="true" density="0.41" collisionFilterGroup="0x830"
+         collisionFilterMask="0xfe3ffb83" splitType="7" splitUvs="0 0 0.125 0.125 1" nodeId="2">
+    <Shape name="LOD0Attachments" shapeId="2" materialIds="1" nodeId="3"/>
+  </Shape>
+  <Shape name="LOD1" shapeId="3" materialIds="1" nodeId="4"/>
+  <Shape name="proxyMesh" shapeId="4" materialIds="1" clipDistance="66" nodeId="5">
+    <Shape name="branches" shapeId="5" materialIds="1" nodeId="6"/>
+  </Shape>
+</TransformGroup></Scene></i3D>"""
+
+
+def oak_shapes():
+    """Stammen (radie 0,3 m) som typ 4, och löven som typ 5: kronan från 1,6 m och skott tätt kring stammen
+    ända ner till 0,55 m (som linden), med generic-data."""
+    shapes, n_trunk = fake_tree()
+    full = shapes[1]
+    trunk = {**full, "pos": full["pos"][:n_trunk], "nrm": full["nrm"][:n_trunk], "uv": full["uv"][:n_trunk],
+             "uv1": None, "farg": None, "idx": np.arange(n_trunk - n_trunk % 3, dtype=np.uint32), "typ": 4}
+    trunk["parts"] = [[0, len(trunk["idx"])]]
+    shoots = [p for y in np.arange(0.55, 4.0, 0.1) for p in ring(float(y), 0.9, 20)]
+    pos = np.vstack([full["pos"][n_trunk:], np.array(shoots, dtype=np.float32)])
+    idx = np.arange(len(pos) - len(pos) % 3, dtype=np.uint32)
+    leaves = {"name": "LOD0Attachments", "pos": pos, "nrm": np.tile([0, 1, 0], (len(pos), 1)).astype(np.float32),
+              "uv": np.zeros((len(pos), 2), dtype=np.float32), "idx": idx, "parts": [[0, len(idx)]], "typ": 5,
+              "gen": np.linspace(0, 1, len(pos)).astype(np.float32), "fasten": 12}
+    billboard = {**shapes[2], "name": "LOD1", "typ": 1}
+    return {1: trunk, 2: leaves, 3: billboard, 4: {**trunk, "name": "proxyMesh", "typ": 1},
+            5: {**leaves, "name": "branches", "typ": 1, "gen": None}}
+
+
+def test_stammen_mats_pa_stammens_form():
+    shapes = oak_shapes()
+    scene = ET.fromstring(I3D_EK).find("Scene")
+    info = tradkrona.measure_scene(scene, shapes)
+    assert abs(info["stam"] - 0.3) < 0.05                       # skotten kring stammen gör den inte bredare
+    assert info["gren"] == pytest.approx(0.55, abs=0.05)          # men de är lägsta gren
+    utan_typ = {k: {**s, "typ": 1} for k, s in shapes.items()}
+    assert tradkrona.measure_scene(scene, utan_typ)["stam"] > 0.8   # som förut, utan stammens typ
+
+
+def test_eken_lyfts_med_proxymesh_och_generic_data():
+    shapes = oak_shapes()
+    root = ET.fromstring(I3D_EK)
+    info = tradkrona.measure_scene(root.find("Scene"), shapes)
+    out = tradkrona.build_files("oak_stage04", 4.5, root, shapes, info, REF, "nat")["oak_stage04_f045.i3d"]
+    its = {i.get("name"): i for i in out.find("Shapes")}
+    assert set(its) == {"LOD0", "LOD0Attachments", "LOD1", "proxyMesh", "branches", "stamkollision"}
+
+    def ys(name):
+        return np.array([float(v.get("p").split()[1]) for v in its[name].find("Vertices")])
+    for name in ("LOD0Attachments", "branches"):                 # löven och proxyMeshens grenar: alla lyfta
+        assert ys(name).min() >= 4.5 - 0.05
+    v = its["LOD0Attachments"].find("Vertices")
+    assert v.get("generic") == "true"
+    assert np.allclose([float(x.get("g")) for x in v], shapes[2]["gen"], atol=1e-5)
+    assert its["branches"].find("Vertices").get("generic") is None
+    coll = [s.get("name") for s in out.find("Scene").iter("Shape")
+            if any(a in tradkrona.PHYSICS or a.startswith(("split", "collision")) for a in s.attrib)]
+    assert coll == ["stamkollision"]

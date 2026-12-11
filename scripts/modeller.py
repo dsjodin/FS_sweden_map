@@ -274,6 +274,9 @@ def decode_shapes(data):
                 shapes[s["id"]][k] = arr(k, "<f4").reshape(-1, 2)
         if "farg" in s:
             shapes[s["id"]]["farg"] = arr("farg", "<f4").reshape(-1, 4)
+        if "gen" in s:                             # generic-data per hörn (trädens löv, typ 5)
+            shapes[s["id"]]["gen"] = arr("gen", "<f4")
+        shapes[s["id"]].update(typ=s.get("typ", 1), tan=bool(s.get("tan")), fasten=s.get("fasten", 0))
     return out["version"], shapes, out.get("fel", [])
 
 

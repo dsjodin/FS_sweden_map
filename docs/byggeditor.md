@@ -249,11 +249,19 @@ Bygget gör då en egen kopia av trädet i `maps/trees/kronlyft/<storlek>_f<höj
 cylinder runt stammen. Trädet blir ett **prydnadsträd** som inte går att fälla. 3D-vyn visar samma modell.
 Granarna ur prefab-paketet lyfts inte.
 
-- `python scripts/tradkrona.py --info oak_stage04` skriver ut trädets noder, LOD-nivåer, kollision och uppmätta
-  mått (stamradie, lägsta gren), och `--mat` materialen. Kör det om ett lyft träd ser fel ut i spelet.
+I spelets lövträd sitter kollisionen på stammens nät (formtyp 4), som också har de grova grenarna. Det är där
+maskinerna fastnar. Kvistar och löv (`LOD0Attachments`, formtyp 5) har ingen kollision, men de har generic-data
+per hörn (lövets gren, troligen för vinden), och den följer med i kopian. Stammens radie mäts bara på stammens
+nät, så att löv och skott nära marken inte gör kollisionscylindern bredare än stammen. Lägsta gren i
+storlek 4: ek 2,6 m, lind 1,4 m, asp 2,4 m och alm 5,3 m. Almen behöver alltså inget lyft, och bygget behåller
+då spelets träd.
+
+- `python scripts/tradkrona.py --info oak_stage04` skriver ut trädets noder, LOD-nivåer, kollision, formerna med
+  typ, hörndata (tangenter, generic-data, fästen) och uppmätta mått (stamradie, lägsta gren). `--mat` mäter alla
+  svenska lövträd i förväg, så att editorn visar måtten direkt. Kör `--info` om ett lyft träd ser fel ut i spelet.
 - Om trädets shader inte klarar det omskrivna nätet (fel färg eller vind i kronan), bygg med
   `KRONLYFT_LAGE=strack`. Då behålls spelets egna former, trädet sträcks i höjdled (högst 1,5 gånger) och
-  kollisionen är fortfarande bara stammen.
+  kollisionen är fortfarande bara stammen. Det räcker inte hela vägen: linden får då 2,0 m fri höjd och eken 3,9 m.
 
 ## Start
 

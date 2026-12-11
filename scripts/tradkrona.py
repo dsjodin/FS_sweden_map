@@ -38,7 +38,8 @@ import numpy as np
 import fs25_objects as obj
 import modeller
 
-VERSION = 1                     # ändras när mätningen eller lyftet räknas annorlunda (cachen görs om)
+TYP_STAM, TYP_LOV = 4, 5        # formtyperna för stammen och löven i spelets .shapes-filer
+VERSION = 2                     # ändras när mätningen eller lyftet räknas annorlunda (cachen görs om)
 STEG = 0.5                      # m, den fria höjden avrundas hit, så att det blir få trädfiler
 MIN_FRI, MAX_FRI = 2.0, 8.0     # m
 ALLE = 4.5                      # m, vanlig fri höjd i en allé (och gränsen för byggeditorns varning)
@@ -80,9 +81,10 @@ def parse_file(filename):
 
 
 # --- Mätning ------------------------------------------------------------------------------------------
-def measure_points(pts):
+def measure_points(pts, trunk=None):
     """Måtten för ett träd ur dess hörn i trädets ram (y uppåt, marken vid y = 0): stammens mitt och radie, höjden
-    till lägsta gren, höjden och kronans radie.
+    till lägsta gren, höjden och kronans radie. trunk: stammens egna hörn (formtyp 4), som stammens mitt och radie
+    mäts på, så att löv och kvistar nära marken inte gör stammen bredare; annars alla hörn.
 
     Stammen är den smalaste skivan (SKIVA m hög) mellan rotbenen och halva höjden: där når nästan inga hörn längre
     ut än barken. Lägsta gren är det lägsta hörnet ovanför rotbenen som ligger mer än MARGINAL m utanför stammen."""
@@ -92,17 +94,25 @@ def measure_points(pts):
         raise modeller.ModelError("trädet har för få hörn att mäta")
     y = p[:, 1]
     top = float(y.max())
-    base = p[(y >= 0) & (y < max(ROT, top * 0.05))]
+    t = p
+    if trunk is not None:
+        t = np.asarray(trunk, dtype=float).reshape(-1, 3)
+        t = t[np.isfinite(t).all(axis=1)]
+        if len(t) < 8:
+            t = p
+    ty = t[:, 1]
+    base = t[(ty >= 0) & (ty < max(ROT, top * 0.05))]
     if len(base) < 3:
-        base = p[y <= np.quantile(y, 0.05)]
+        base = t[ty <= np.quantile(ty, 0.05)]
     cx, cz = float(np.median(base[:, 0])), float(np.median(base[:, 2]))
     r = np.hypot(p[:, 0] - cx, p[:, 2] - cz)
+    tr = np.hypot(t[:, 0] - cx, t[:, 2] - cz)
     radii = []
     for lo in np.arange(min(ROT, top / 4), max(top / 2, ROT + SKIVA), SKIVA):
-        sel = (y >= lo) & (y < lo + SKIVA)
+        sel = (ty >= lo) & (ty < lo + SKIVA)
         if sel.sum() >= 4:
-            radii.append(float(np.quantile(r[sel], 0.9)))
-    stam = min(radii) if radii else float(np.quantile(r, 0.1))
+            radii.append(float(np.quantile(tr[sel], 0.9)))
+    stam = min(radii) if radii else float(np.quantile(tr, 0.1))
     stam = min(max(stam, 0.05), 2.0)
     branch = (r > stam * 1.5 + MARGINAL) & (y > ROT)
     gren = float(y[branch].min()) if branch.any() else top
@@ -130,15 +140,18 @@ def _decode(src, ref, root):
 
 
 def measure_scene(scene, shapes):
-    """measure_points för de synliga formerna i första LOD-nivån (modeller.visible_shapes)."""
-    pts = []
+    """measure_points för de synliga formerna i första LOD-nivån (modeller.visible_shapes). Stammen mäts på
+    stammens form (typ 4 i spelets .shapes-fil) om den finns."""
+    pts, trunk = [], []
     for sid, _mats, m in modeller.visible_shapes(scene):
         s = shapes.get(sid)
         if s is not None:
             pts.append(s["pos"].astype(float) @ m[:3, :3].T + m[:3, 3])
+            if s.get("typ") == TYP_STAM:
+                trunk.append(pts[-1])
     if not pts:
         raise modeller.ModelError("trädet har inga synliga former")
-    return measure_points(np.vstack(pts))
+    return measure_points(np.vstack(pts), np.vstack(trunk) if trunk else None)
 
 
 def _cache():
@@ -278,9 +291,10 @@ def _f(v):
 
 
 def write_its(shapes_el, shape_id, name, s):
-    """En form direkt i i3d-filen (IndexedTriangleSet), med normaler, uv-kanalerna och hörnfärgen som finns."""
+    """En form direkt i i3d-filen (IndexedTriangleSet), med normaler, uv-kanalerna, hörnfärgen och generic-data
+    som finns."""
     pos, n = s["pos"], len(s["pos"])
-    has = {k: s.get(k) is not None and len(s[k]) == n for k in ("nrm", "uv", "uv1", "uv2", "uv3", "farg")}
+    has = {k: s.get(k) is not None and len(s[k]) == n for k in ("nrm", "uv", "uv1", "uv2", "uv3", "farg", "gen")}
     its = ET.SubElement(shapes_el, "IndexedTriangleSet", {"name": name, "shapeId": str(shape_id)})
     attrs = {"count": str(n)}
     if has["nrm"]:
@@ -290,6 +304,8 @@ def write_its(shapes_el, shape_id, name, s):
             attrs[a] = "true"
     if has["farg"]:
         attrs["color"] = "true"
+    if has["gen"]:                               # lövens referens till sin gren (vinden), som GIANTS exportör skriver den
+        attrs["generic"] = "true"
     vs = ET.SubElement(its, "Vertices", attrs)
     for i in range(n):
         v = {"p": " ".join(_f(c) for c in pos[i])}
@@ -300,6 +316,8 @@ def write_its(shapes_el, shape_id, name, s):
                 v[a] = " ".join(_f(c) for c in s[k][i])
         if has["farg"]:
             v["c"] = " ".join(_f(c) for c in s["farg"][i])
+        if has["gen"]:
+            v["g"] = f"{float(s['gen'][i]):.6g}"
         ET.SubElement(vs, "v", v)
     idx = np.asarray(s["idx"]).reshape(-1, 3)
     ts = ET.SubElement(its, "Triangles", {"count": str(len(idx))})
@@ -480,8 +498,12 @@ def info_text(stage):
     shapes = _decode(src, ref, root)
     for sid, s in sorted(shapes.items()):
         extra = [k for k in ("nrm", "uv", "uv1", "uv2", "uv3", "farg") if s.get(k) is not None]
-        lines.append(f"  form {sid} '{s['name']}': {len(s['pos'])} hörn, {len(s['idx']) // 3} trianglar, "
-                     f"{', '.join(extra)}")
+        extra += ["tangenter"] * bool(s.get("tan")) + ["generic"] * (s.get("gen") is not None)
+        if s.get("fasten"):
+            extra.append(f"{s['fasten']} fästen")
+        typ = {TYP_STAM: " (stam)", TYP_LOV: " (löv)"}.get(s.get("typ"), "")
+        lines.append(f"  form {sid} '{s['name']}' typ {s.get('typ', '?')}{typ}: {len(s['pos'])} hörn, "
+                     f"{len(s['idx']) // 3} trianglar, {', '.join(extra)}")
     info = measure_scene(root.find("Scene"), shapes)
     lines.append(f"  mått: stam {info['stam']} m, lägsta gren {info['gren']} m, höjd {info['hojd']} m, "
                  f"krona {info['krona']} m, mitt {info['mitt']}")
