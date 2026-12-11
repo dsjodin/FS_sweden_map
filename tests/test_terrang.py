@@ -199,3 +199,20 @@ def test_torrt_dike_har_rannan_men_inget_vatten():
     assert len(kinds) == 3 and all(bm.dry_ditch(k) for k in kinds)    # dike och två vägdiken: utan kaveldun
     assert not any(bm.dry_ditch(k) for k, _ in wet_ways)
     assert drawn.dry({"kind": "vatten", "type": "bäck", "torrt": True}) is False   # bara diken kan vara torra
+
+
+def test_dikets_botten_utan_trappsteg_i_slant():
+    """I en slänt följer dikets botten lutningen jämnt (water._carve), inte i trappsteg om STREAM_STEP m."""
+    w = world()
+    n = SIZE // 2 + 1
+    xs = np.arange(n) * (w.size / (n - 1)) - w.half
+    game = np.tile((30 + xs * 0.08).astype(np.float32), (n, 1))      # 8 % lutning
+    orig = game.copy()
+    ditch = {"kind": "vatten", "type": "dike", "bredd": 1.5, "djup": 0.6, "torrt": True, "points": [[-60, -40], [60, -40]]}
+    osm = drawn.apply_land(Land([], [], [], [], [], []), drawn.parse([ditch], w), dict(bm.ROAD_STYLE), dict(bm.WATER_CUT))
+    water.build_water(game, w, osm.areas, osm.waterways, [])
+    x = np.arange(-50.0, 50.0, 1.0)
+    depth = water._sample(orig, w, w.e0 + x, w.n0 - 40 + 0 * x) - water._sample(game, w, w.e0 + x, w.n0 - 40 + 0 * x)
+    assert depth.min() > 0.5 and np.ptp(depth) < 0.02                 # samma djup hela vägen
+    side = water._sample(orig, w, w.e0 + x, w.n0 - 37.5 + 0 * x) - water._sample(game, w, w.e0 + x, w.n0 - 37.5 + 0 * x)
+    assert np.ptp(side) < 0.02 and 0 < side.min() < depth.min()         # slänten: grundare, lika längs diket

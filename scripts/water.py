@@ -24,7 +24,8 @@ STREAM_DEPTH = 0.7       # m från vattenytan ned till rännans botten
 WATER_ABOVE_BOTTOM = 0.3 # m vatten över dikesbottnen
 SNAP = 20.0              # m åt sidan där dikets botten söks (Topografi 10:s linjer har 4,5–9,5 m osäkerhet)
 EDGE_CLEAR = 0.1         # m som vattnet minst ligger under terrängen strax utanför remsans kanter
-CUT_RINGS = ((1.5, 1.0), (2.5, 0.5), (3.5, 0.15))   # (m från mitten, andel av STREAM_DEPTH): mjuk ränna
+CUT_PROFILE = ((0.0, 1.0), (1.5, 1.0), (2.5, 0.45), (3.5, 0.0))   # (m från mitten, andel av STREAM_DEPTH): rännans
+                                                                  # tvärsnitt, rakt mellan punkterna
 STREAM_STEP = 4.0        # m mellan punkterna längs remsan
 LEVEL_SLOPE = 0.08       # lutning på vattnet ned mot en trumma (levels i build_water)
 ROAD_GAP = 1.5           # m utanför vägkanten där diket går i trumma (inget vatten, ingen ränna)
@@ -159,7 +160,7 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
     low = np.array(Image.fromarray(game.astype(np.float32)).filter(ImageFilter.MinFilter(2 * SHORE_SEARCH + 1)))
     bed = np.array(Image.fromarray(game.astype(np.float32)).filter(ImageFilter.MinFilter(3)))   # dikesbotten
     inner = world.square(4)
-    meshes, cut_shapes, lakes = [], [], []
+    meshes, cuts, lakes = [], [], []
 
     # Sjöar och breda åar
     water_polys = [p for c, g in areas if c == "water" for p in _polys(g.intersection(inner)) if p.area > 50]
@@ -231,13 +232,7 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
                 faces += [(a, b, c), (b, e, c)]
             if kind not in DRY:                  # ett torrt dike: rännan nedan, men inget vatten
                 meshes.append((f"stream{i + 1:03d}_{len(meshes)}", verts, faces))
-            for k in range(len(pts) - 1):
-                line_k = LineString([pts[k], pts[k + 1]])
-                for radius, share in CUT_RINGS:
-                    seg = line_k.buffer(radius * scale)
-                    if road_zone is not None and road_zone.intersects(seg):
-                        seg = seg.difference(road_zone)
-                    cut_shapes.append((seg, float(min(h[k], h[k + 1])) - depth * share, radius * scale))
+            cuts.append((pts, h, depth, scale))
 
     lake_mask = rasterize(((g, 1) for g in lakes if not g.is_empty), out_shape=game.shape, transform=transform,
                           dtype="uint8") > 0 if lakes else np.zeros(game.shape, bool)
@@ -246,14 +241,44 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
         depth_map = rasterize(((g, d) for g, d in lake_depths if not g.is_empty), out=depth_map,
                               transform=transform, dtype="float32")
     game[lake_mask] = np.minimum(game[lake_mask], np.maximum(low[lake_mask] - depth_map[lake_mask], 0.5))   # följer fallet
-    if cut_shapes:
-        # Yttre ringar först, så att de djupare inre vinner där de överlappar.
-        cut_shapes.sort(key=lambda t: -t[2])
-        bottom = rasterize(((g, v) for g, v, _r in cut_shapes if not g.is_empty), out_shape=game.shape,
-                           transform=transform, fill=np.nan, dtype="float32")
+    if cuts:
+        blocked = rasterize([(road_zone, 1)], out_shape=game.shape, transform=transform, dtype="uint8") > 0 \
+            if road_zone is not None and not road_zone.is_empty else None
+        bottom = np.full(game.shape, np.nan, np.float32)
+        for pts, h, depth, scale in cuts:
+            _carve(bottom, world, pts, h, depth, scale, blocked)
         sel = ~np.isnan(bottom)
         game[sel] = np.minimum(game[sel], np.maximum(bottom[sel], 0.5))
     return meshes
+
+
+def _carve(bottom, world, pts, h, depth, scale, blocked=None):
+    """Rännan längs punkterna pts med vattenytan h i varje punkt: botten följer h rakt mellan punkterna (inga
+    trappsteg i en slänt) och tvärsnittet CUT_PROFILE, skalat med scale. Djupast vinner där rännor möts. Inte i
+    blocked (vägar och trummor)."""
+    n = bottom.shape[0]
+    upp = world.size / (n - 1)
+    e0, n0 = world.e0 - world.half, world.n0 + world.half          # pixel (r, c) har mitten i (e0 + c·upp, n0 - r·upp)
+    a, b = pts[:-1], pts[1:]
+    reach = CUT_PROFILE[-1][0] * scale
+    span = int(np.ceil((np.hypot(*(b - a).T).max() + 2 * reach) / upp)) + 2
+    c0 = np.floor((np.minimum(a[:, 0], b[:, 0]) - reach - e0) / upp).astype(int)
+    r0 = np.floor((n0 - np.maximum(a[:, 1], b[:, 1]) - reach) / upp).astype(int)
+    step = np.arange(span)
+    cc = np.broadcast_to(c0[:, None, None] + step[None, None, :], (len(a), span, span))
+    rr = np.broadcast_to(r0[:, None, None] + step[None, :, None], (len(a), span, span))
+    x, y = e0 + cc * upp, n0 - rr * upp
+    d = (b - a)[:, None, None, :]
+    ax, ay = a[:, 0, None, None], a[:, 1, None, None]
+    t = np.clip(((x - ax) * d[..., 0] + (y - ay) * d[..., 1]) / np.maximum((d ** 2).sum(-1), 1e-9), 0, 1)
+    dist = np.hypot(x - ax - t * d[..., 0], y - ay - t * d[..., 1])
+    radii, shares = zip(*CUT_PROFILE)
+    share = np.interp(dist / scale, radii, shares, right=0.0)
+    level = h[:-1, None, None] + t * (h[1:] - h[:-1])[:, None, None]
+    ok = (share > 0) & (cc >= 0) & (rr >= 0) & (cc < n) & (rr < n)
+    if blocked is not None:
+        ok[ok] = ~blocked[rr[ok], cc[ok]]
+    np.fmin.at(bottom, (rr[ok], cc[ok]), (level - depth * share)[ok].astype(np.float32))
 
 
 def add_to_i3d(root, meshes, world, nid, add_file):
