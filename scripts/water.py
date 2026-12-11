@@ -33,6 +33,7 @@ SHORE_SEARCH = 3         # px (á 2 m) runt en strandpunkt där lägsta terräng
 FLIP = False             # vänd trianglarna om vattnet bara syns underifrån
 STREAM_PARAMS = {}       # vattendragsklass -> (bredd, djup) för byggeditorns ritade åar och bäckar (drawings.py)
 ROAD_DITCH_PARENT = {}   # vattendragsklass -> vägens linje, för diken längs ritade vägar (drawings.road_ditches)
+DRY = set()              # vattendragsklasser utan vatten (torra diken, drawings.dry): bara rännan
 
 
 def _grid(world, n):
@@ -133,7 +134,7 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
     [(namn, vertices [(e, n, höjd)], trianglar [(i, j, k)])]. roads = [(bredd, linje)]:
     under vägar blir det varken vatten eller ränna (trummor och broar). lake_depths = [(yta, djup)]
     för byggeditorns ritade sjöar och dammar, andra vattenytor får LAKE_DEPTH. Vattendrag med en
-    klass i STREAM_PARAMS får sin egen bredd och sitt eget djup. bridges = brornas ytor (broar.footprint):
+    klass i STREAM_PARAMS får sin egen bredd och sitt eget djup, och en klass i DRY bara rännan. bridges = brornas ytor (broar.footprint):
     där går vattnet och rännan under vägen, och ingen vägbank byggs. mouths = trummornas mynningar
     (broar.mouths): där går diket ända fram till vägkanten, så att röret syns. levels = [((e, n), nivå, m)]
     (broar.culvert_plan): vattnet i diken nära punkten högst i nivån inom m, sedan LEVEL_SLOPE uppåt, så
@@ -228,7 +229,8 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
             for k in range(len(pts) - 1):
                 a, b, c, e = 2 * k, 2 * k + 1, 2 * k + 2, 2 * k + 3
                 faces += [(a, b, c), (b, e, c)]
-            meshes.append((f"stream{i + 1:03d}_{len(meshes)}", verts, faces))
+            if kind not in DRY:                  # ett torrt dike: rännan nedan, men inget vatten
+                meshes.append((f"stream{i + 1:03d}_{len(meshes)}", verts, faces))
             for k in range(len(pts) - 1):
                 line_k = LineString([pts[k], pts[k + 1]])
                 for radius, share in CUT_RINGS:

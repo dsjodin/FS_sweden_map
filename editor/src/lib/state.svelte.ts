@@ -68,6 +68,7 @@ class Editor {
     // klonpenseln: bredd, styrka, källpunkten (Alt+klick) och förskjutningen som låses vid första draget
     cloneBrush: { bredd: 20, styrka: 1, forma: false, source: null as Pt | null, offset: null as Pt | null },
     areaType: 'gräs', grassKind: 'högt' as GrassKind, brushRadius: 6, lassoMax: 6, roadProfile: 'grusväg', waterType: 'bäck', treeType: '',
+    dryDitch: false,                                       // nya ritade diken utan vatten (torrt)
     treeFree: 0,                                           // fri höjd under kronan för nya träd, m (0: spelets eget träd)
     catalogMod: '', catalogCategory: '', catalogQuery: '', vehicleQuery: '', vehicleCategory: '', hideSmall: true, onlyOpen: false,
     freeItem: null as null | { path: string; name: string; width: number; length: number; mod: string | null; thumb?: string | null },

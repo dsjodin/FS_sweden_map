@@ -132,6 +132,21 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await E(() => window.byggeditor.setView([20, 20], 1));
   }
 
+  // --- Torrt dike: ett ritat dike utan vatten, som går att ändra tillbaka
+  const Dw = s => D(s).filter(d => d.kind === 'vatten' && d.type === 'dike');
+  await p.keyboard.press('3'); await p.keyboard.press('w');
+  await p.locator('aside section', { hasText: 'Nytt vatten' }).locator('select').selectOption('dike');
+  await p.locator('aside label', { hasText: 'Utan vatten (torrt dike)' }).locator('input').check();
+  for (const q of [[150, -20], [190, -20]]) await click(q);
+  await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+  ok(await until(s => Dw(s).length === 1 && Dw(s)[0].torrt === true), 'Torrt dike: diket sparas utan vatten');
+  ok(await p.isVisible('aside >> text=Bara rännan, med gräs i botten'), 'Torrt dike: det valda diket visar att det är torrt');
+  await p.locator('aside section', { hasText: 'Valt vattendrag' }).locator('label', { hasText: 'Utan vatten' }).locator('input').uncheck();
+  ok(await until(s => Dw(s).length === 1 && !('torrt' in Dw(s)[0])), 'Torrt dike: rutan ur ger vatten igen');
+  await p.locator('aside button', { hasText: 'Ta bort' }).last().click();
+  ok(await until(s => Dw(s).length === 0), 'Torrt dike: diket tas bort');
+  await p.keyboard.press('Escape'); await p.keyboard.press('1');
+
   // --- Byggnader: välj kontur, ta den som passar bäst, dra och vrid den
   await p.keyboard.press('1'); await click([10, 5]);
   ok(await p.isVisible('text=Passar bäst'), 'Byggnader: konturen visar bästa förslag');

@@ -42,6 +42,9 @@
     <select class="wide" value={editor.opts.waterType} onchange={e => (editor.opts.waterType = (e.target as HTMLSelectElement).value)}>
       {#each waterTypes as k (k)}<option>{k}</option>{/each}
     </select>
+    {#if editor.opts.waterType === 'dike'}
+      <label class="check"><input type="checkbox" checked={editor.opts.dryDitch}
+        onchange={e => (editor.opts.dryDitch = (e.target as HTMLInputElement).checked)} />Utan vatten (torrt dike)</label>{/if}
     {#if editor.tool === 'valj'}<div class="row"><button class="btn" onclick={() => editor.setTool('vatten')}>
       Rita {D.waterLines[editor.opts.waterType] ? 'vattendrag' : 'vattenyta'} (W)</button></div>{/if}
   </Section>
@@ -94,7 +97,10 @@
     {#if d.dike}
       <div class="row indent"><Num label="Bredd" value={d.dike.bredd} min={0.5} max={6} step={0.5} width={54} onchange={v => set(x => { x.dike!.bredd = v; })} />
         <Num label="Djup" value={d.dike.djup} min={0.1} max={3} step={0.1} unit="m" width={54} onchange={v => set(x => { x.dike!.djup = v; })} /></div>
-      <p class="muted small">Dikena blir vattendiken som de ritade, utanför vägrenen. Där en annan väg korsar går de i trumma.</p>
+      <label class="check indent"><input type="checkbox" checked={!!d.dike.torrt}
+        onchange={e => set(x => { if ((e.target as HTMLInputElement).checked) x.dike!.torrt = true; else delete x.dike!.torrt; })} />Utan vatten</label>
+      <p class="muted small">{d.dike.torrt ? 'Dikena blir gräsdiken: bara rännan, utan vatten och kaveldun' : 'Dikena blir vattendiken som de ritade'},
+        utanför vägrenen. Där en annan väg korsar går de i trumma.</p>
     {/if}
   </Section>
   <Section title="Vägbank">
@@ -109,9 +115,14 @@
   </Section>
 {:else if d && isWaterLine(d)}
   <Section title="Valt vattendrag{d.ersatter ? ' (övertaget)' : ''}">
-    <select class="wide" value={d.type} onchange={e => set(x => { x.type = (e.target as HTMLSelectElement).value; })}>
+    <select class="wide" value={d.type} onchange={e => set(x => { x.type = (e.target as HTMLSelectElement).value; if (x.type !== 'dike') delete x.torrt; })}>
       {#each Object.keys(D.waterLines) as t (t)}<option>{t}</option>{/each}
     </select>
+    {#if d.type === 'dike'}
+      <label class="check"><input type="checkbox" checked={!!d.torrt}
+        onchange={e => set(x => { if ((e.target as HTMLInputElement).checked) x.torrt = true; else delete x.torrt; })} />Utan vatten (torrt dike)</label>
+      {#if d.torrt}<p class="muted small">Bara rännan, med gräs i botten och utan kaveldun. Trummorna under vägarna finns kvar.</p>{/if}
+    {/if}
     <div class="row"><Num label="Bredd" value={d.bredd} min={0.5} max={30} step={0.5} width={54} onchange={v => set(x => { x.bredd = v; })} />
       <Num label="Djup" value={d.djup} min={0.1} max={5} step={0.1} unit="m" width={54} onchange={v => set(x => { x.djup = v; })} /></div>
     <Slider label="Kurvor" value={Math.round((d.kurva || 0) * 100)} format={v => (v ? pct(v / 100) : 'raka')}

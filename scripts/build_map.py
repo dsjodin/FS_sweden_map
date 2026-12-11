@@ -1458,6 +1458,11 @@ def paint_bushes(path, areas, world, res, on_road=None):
     binfmt.paint_gdm(str(path), res, bush, 4, 1, 0)
 
 
+def dry_ditch(kind):
+    """Ett torrt dike (water.DRY): ingen kaveldun längs det. Här, eftersom paint_vegetation har en parameter water."""
+    return kind in water.DRY
+
+
 def paint_vegetation(path, fields, labels, lawns, roads, world, res, waterways=(), water=(), on_road=None,
                      grass_areas=()):
     """Växtligheten i densityMap_fruits: grödor på fälten (skördeklara, som fields.xml), gräs på öppen
@@ -1489,7 +1494,7 @@ def paint_vegetation(path, fields, labels, lawns, roads, world, res, waterways=(
         put(grass & mask_of([line.buffer(w + MOW_WIDTH) for w, line in near], world, res), "kort")
     forest = ground("forestLeaves01")
     veg[forest] = patches(veg.shape, res, world, FOREST_FLOOR, "forestPlants", 22)[forest]
-    shore = [ln.buffer(REED_WIDTH) for _, ln in waterways if ln.intersects(sq)]
+    shore = [ln.buffer(REED_WIDTH) for k, ln in waterways if ln.intersects(sq) and not dry_ditch(k)]   # torra: gräs
     shore += [g.boundary.buffer(REED_WIDTH) for g in water if g.intersects(sq)]
     reeds = (grass | forest) & mask_of(shore, world, res)
     veg[reeds] = patches(veg.shape, res, world, REEDS, "waterPlants", 23)[reeds]

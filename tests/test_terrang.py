@@ -168,3 +168,34 @@ if __name__ == "__main__":
         if name.startswith("test_"):
             f()
             print("ok", name)
+
+
+def test_torrt_dike_har_rannan_men_inget_vatten():
+    """Ett torrt dike (ritat eller längs en väg) grävs som ett vattendike, men får ingen vattenremsa och ingen
+    kaveldun (build_map.dry_ditch)."""
+    w = world()
+    n = SIZE // 2 + 1
+
+    def build(torrt):
+        game = np.full((n, n), 30.0, np.float32)
+        ditch = {"kind": "vatten", "type": "dike", "bredd": 1.5, "djup": 0.6, "points": [[-60, -40], [60, -40]]}
+        road = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[-60, 40], [60, 40]],
+                "dike": {"bredd": 1.2, "djup": 0.5}}
+        if torrt:
+            ditch["torrt"], road["dike"]["torrt"] = True, True
+        ds = drawn.parse([ditch, road], w)
+        osm = drawn.apply_land(Land([], [], [], [], [], []), ds, dict(bm.ROAD_STYLE), dict(bm.WATER_CUT))
+        drawn.roadbed(game, w, ds)
+        meshes = water.build_water(game, w, osm.areas, osm.waterways, [(4.0, ln) for c, ln in osm.roads])
+        return game, meshes, osm.waterways
+
+    wet, wet_meshes, wet_ways = build(False)
+    dry, dry_meshes, dry_ways = build(True)
+    assert [m for m in wet_meshes if m[0].startswith("stream")] and not dry_meshes
+    assert np.array_equal(wet, dry)                                   # samma ränna
+    at = lambda g, x, y: float(water._sample(g, w, w.e0 + x, w.n0 + y))   # noqa: E731
+    assert at(dry, 0, -40) < 29.6                                     # rännan finns
+    kinds = [k for k, _ in dry_ways]
+    assert len(kinds) == 3 and all(bm.dry_ditch(k) for k in kinds)    # dike och två vägdiken: utan kaveldun
+    assert not any(bm.dry_ditch(k) for k, _ in wet_ways)
+    assert drawn.dry({"kind": "vatten", "type": "bäck", "torrt": True}) is False   # bara diken kan vara torra

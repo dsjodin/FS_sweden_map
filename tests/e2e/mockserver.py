@@ -134,7 +134,7 @@ class Fake:
             self.q = [NS(stop_reason="tool_use", usage=U, content=[T(1, "narmaste_vag", {"objekt": "byggnad 2"})]),
                       NS(stop_reason="tool_use", usage=U, content=[T(2, "foresla_tradrad", {"stage": "oak_stage04",
                           "punkter": [[56, 50], [40, -38]], "avstand": 8, "sidor": 2, "forskjutning": 4, "beskrivning": "allé av ek från länsvägen till gården"}),
-                          T(3, "foresla_vatten", {"typ": "damm", "punkter": [[90, 0], [130, 0], [130, 30], [90, 30]], "bredd": 0, "djup": 1.5, "beskrivning": "damm öster om gården"})]),
+                          T(3, "foresla_vatten", {"typ": "damm", "punkter": [[90, 0], [130, 0], [130, 30], [90, 30]], "bredd": 0, "djup": 1.5, "torrt": False, "beskrivning": "damm öster om gården"})]),
                       NS(stop_reason="end_turn", usage=U, content=[NS(type="text", text="Jag föreslog en allé av ek och en damm.")])]
         return self.q.pop(0)
 
