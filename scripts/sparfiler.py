@@ -18,6 +18,7 @@ Kontrollera filerna som finns för en karta (till exempel efter en uppdatering):
 Koordinater i meter från kartans mitt: x österut, y norrut.
 """
 import argparse
+import inspect
 import json
 import sys
 import types
@@ -414,7 +415,7 @@ def typescript():
         out.append(f"export type {name} = {ts_type(alias, aliases=False)};")
     out.append("")
     for m in seen:
-        doc = (m.__doc__ or "").strip()
+        doc = inspect.cleandoc(m.__doc__ or "")  # som Python 3.13+, så att filen blir lika i 3.12
         if doc:
             out.append(f"/** {doc} */")
         out.append(f"export interface {m.__name__} {{")
