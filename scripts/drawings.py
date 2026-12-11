@@ -424,6 +424,7 @@ def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
             width, depth = float(d.get("bredd") or width), float(d.get("djup") or depth)
             kind = water_kind(d)
             water.STREAM_PARAMS[kind] = (width, depth)
+            water.EXACT.add(kind)
             if dry(d):
                 water.DRY.add(kind)
             if water_cut is not None:
