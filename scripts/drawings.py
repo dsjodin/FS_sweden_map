@@ -38,13 +38,15 @@ eller grus med mossa. Valfria fält:
 - "kurva": 0 = raka linjer mellan styrpunkterna, upp till 1 = mjuka kurvor (spline() nedan,
   samma formel som i byggeditorn)
 - "vagren": {"bredd": m, "typ": "grus" | "gräs"} en remsa på var sida om vägbanan
-- "dike": {"bredd": m, "djup": m} diken på båda sidor, utanför vägrenen
+- "dike": {"bredd": m, "djup": m, "torrt": bool} diken på båda sidor, utanför vägrenen (torrt: utan vatten,
+  bara rännan med gräs i botten)
 - "vagbank": {"utjamning": m, "slant": m} terrängen jämnas ut längs vägen (höjden i mitten
   utjämnad över "utjamning" meter) och möter den verkliga terrängen "slant" meter ut
 - "ersatter": id för en väg från datan (build/<namn>/vagar.json) som ritningen tar över
 
 Vatten ({"kind": "vatten", "type": ..., "points": [...]}):
-- linjer "å", "bäck", "dike" med "bredd" och "djup" (m) och "kurva" som vägarna
+- linjer "å", "bäck", "dike" med "bredd" och "djup" (m) och "kurva" som vägarna. Ett dike med "torrt": true
+  får inget vatten, bara rännan med gräs i botten
 - ytor "sjö", "damm" med "djup" (m från vattenytan till botten)
 - "ersatter": id för ett vattendrag eller en vattenyta från datan (build/<namn>/vatten.json)
 
@@ -347,8 +349,16 @@ def road_ditches(d):
     return out
 
 
+def dry(d):
+    """Ett torrt dike: ett ritat dike med "torrt", eller en väg vars diken har "torrt"."""
+    if d.get("kind") == "väg":
+        return bool((d.get("dike") or {}).get("torrt"))
+    return d.get("kind") == "vatten" and d.get("type") == "dike" and bool(d.get("torrt"))
+
+
 def water_kind(d):
-    return f"ritad {d['type']} {float(d.get('bredd') or WATER_LINES[d['type']][0]):g} m"
+    what = "torrt dike" if dry(d) else d["type"]
+    return f"ritad {what} {float(d.get('bredd') or WATER_LINES[d['type']][0]):g} m"
 
 
 def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
@@ -401,8 +411,10 @@ def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
             for line in road_ditches(d):         # dikena som vattendiken, som de ritade (water.build_water)
                 n_ditch += 1
                 dw, dd = float(d["dike"].get("bredd") or 1.5), float(d["dike"].get("djup") or 0.5)
-                kind = f"vägdike {dw:g} m #{n_ditch}"
+                kind = f"{'torrt ' if dry(d) else ''}vägdike {dw:g} m #{n_ditch}"
                 water.STREAM_PARAMS[kind] = (dw, dd)
+                if dry(d):
+                    water.DRY.add(kind)
                 water.ROAD_DITCH_PARENT[kind] = d["geom"]
                 if water_cut is not None:
                     water_cut[kind] = dw / 2 + 1.0
@@ -412,6 +424,8 @@ def apply_land(osm, drawings, road_style, water_cut=None, replace=True):
             width, depth = float(d.get("bredd") or width), float(d.get("djup") or depth)
             kind = water_kind(d)
             water.STREAM_PARAMS[kind] = (width, depth)
+            if dry(d):
+                water.DRY.add(kind)
             if water_cut is not None:
                 water_cut[kind] = width / 2 + 1.0
             waterways.append((kind, d["geom"]))

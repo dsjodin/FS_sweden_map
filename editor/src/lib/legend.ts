@@ -29,3 +29,4 @@ export const ROAD: Record<string, string> = {
 };
 export const VERGE: Record<string, string> = { 'grus': '#cbb98a', 'gräs': '#7cc46a' };
 export const SEL = '#ffd400', EDIT = '#1d6fd6', WATER = '#3b8fd9', PROP = '#8e44ad';
+export const DRY_DITCH = '#9a8a4e';   // torra diken: ränna med gräs, utan vatten

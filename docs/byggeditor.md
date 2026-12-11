@@ -198,6 +198,12 @@ med en egen färg. Vägarnas ändar fäster mot andra vägar inom 3 m. Åar och
 bäckar får egen bredd och eget djup, sjöar och dammar eget djup. Ritningarna sparas i
 `maps/<namn>/ritningar.json` (se `scripts/drawings.py`).
 
+Ett dike kan vara **utan vatten** (rutan Utan vatten, under Nytt vatten när typen är dike, på det valda diket
+och under Diken för en väg). Ett torrt dike grävs som ett vattendike, med samma bredd och djup, men får ingen
+vattenremsa och ingen kaveldun, så att det blir gräs i botten. Där en väg korsar ligger trumman kvar, utan vatten
+i röret. Ett dike från Topografi 10 görs torrt genom att du tar över det och kryssar i rutan. I kartan visas torra
+diken streckade i gräsbrunt i stället för blått.
+
 Vägarna och vattnet från datan visas efter första bygget (`build/<namn>/vagar.json` och `vatten.json`).
 Klicka på en väg eller ett vatten för att **ta över** den som en ritad kopia att ändra, eller ta bort den
 helt. Tar du bort kopian kommer originalet tillbaka. En ritad väg ersätter också datans vägar som ligger på

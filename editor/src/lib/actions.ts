@@ -372,7 +372,8 @@ export function newRoad(): Drawing {
 
 export function newWater(): Drawing {
   const d = editor.data!, t = editor.opts.waterType, line = d.waterLines[t];
-  return line ? { kind: 'vatten', type: t, bredd: line[0], djup: line[1], kurva: 0.5, points: [] }
+  return line ? { kind: 'vatten', type: t, bredd: line[0], djup: line[1], kurva: 0.5, points: [],
+                  ...(t === 'dike' && editor.opts.dryDitch ? { torrt: true } : {}) }
               : { kind: 'vatten', type: t, djup: d.waterAreas[t], points: [] };
 }
 

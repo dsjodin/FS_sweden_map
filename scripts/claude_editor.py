@@ -146,12 +146,15 @@ TOOLS = [
     {"name": "foresla_vag", "description": "Föreslå en väg. kurva 0 = raka linjer, 1 = mjuka kurvor. vagbank jämnar ut "
      "terrängen längs vägen. Ändarna fästs mot andra vägar inom 3 m.",
      "input_schema": _schema({"profil": {"type": "string"}, "punkter": PTS, "kurva": {"type": "number"},
-                              "vagren": {"type": "number"}, "diken": {"type": "boolean"}, "vagbank": {"type": "boolean"},
-                              "beskrivning": {"type": "string"}})},
+                              "vagren": {"type": "number"}, "diken": {"type": "boolean"},
+                              "torra_diken": {"type": "boolean", "description": "Dikena utan vatten (gräsdiken)."},
+                              "vagbank": {"type": "boolean"}, "beskrivning": {"type": "string"}})},
     {"name": "foresla_vatten", "description": "Föreslå vatten: å, bäck eller dike som linje (med bredd och djup), "
      "sjö eller damm som yta (bredd ignoreras).",
      "input_schema": _schema({"typ": {"type": "string"}, "punkter": PTS, "bredd": {"type": "number"},
-                              "djup": {"type": "number"}, "beskrivning": {"type": "string"}})},
+                              "djup": {"type": "number"},
+                              "torrt": {"type": "boolean", "description": "Bara för dike: utan vatten, ett gräsdike."},
+                              "beskrivning": {"type": "string"}})},
     {"name": "foresla_tradrad", "description": "Föreslå en trädrad längs en linje (sidor 2 = allé på båda sidor, "
      "forskjutning meter från linjen).",
      "input_schema": _schema({"stage": {"type": "string", "description": "Trädart och storlek, t.ex. 'oak_stage04'."},
@@ -301,14 +304,15 @@ class Session:
             road = {"kind": "väg", "profil": a["profil"], "type": t, "width": w, "kurva": max(0, min(1, a["kurva"])),
                     "vagren": {"bredd": max(0, a["vagren"]), "typ": "gräs"}, "points": a["punkter"]}
             if a["diken"]:
-                road["dike"] = {"bredd": 1.5, "djup": 0.5}
+                road["dike"] = {"bredd": 1.5, "djup": 0.5, **({"torrt": True} if a.get("torra_diken") else {})}
             if a["vagbank"]:
                 road["vagbank"] = {"utjamning": 30, "slant": 6}
             p = {"typ": "ritning", "data": road}
         elif name == "foresla_vatten":
             if a["typ"] in d["waterLines"]:
                 p = {"typ": "ritning", "data": {"kind": "vatten", "type": a["typ"], "bredd": a["bredd"], "djup": a["djup"],
-                                                "kurva": 0.5, "points": a["punkter"]}}
+                                                "kurva": 0.5, "points": a["punkter"],
+                                                **({"torrt": True} if a["typ"] == "dike" and a.get("torrt") else {})}}
             elif a["typ"] in d["waterAreas"]:
                 p = {"typ": "ritning", "data": {"kind": "vatten", "type": a["typ"], "djup": a["djup"], "points": a["punkter"]}}
             else:

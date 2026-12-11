@@ -80,6 +80,7 @@ class Vagren(Model):
 class Dike(Model):
     bredd: float
     djup: float
+    torrt: Optional[bool] = Field(None, description="Dikena utan vatten: bara rännan, med gräs i botten.")
 
 
 class Vagbank(Model):
@@ -142,6 +143,7 @@ class Drawing(Model):
     ersatter: Optional[str] = None
     vad: Optional[str] = None
     vridning: Optional[float] = Field(None, description="Ett utsatt träds vridning, grader (spelets y-vridning).")
+    torrt: Optional[bool] = Field(None, description="Ett ritat dike utan vatten: bara rännan, med gräs i botten.")
     fri_hojd: Optional[float] = Field(None, description="Fri höjd under kronan, m (träd, trädrad, plantering): "
                                                         "prydnadsträd med lyft krona och bara stammen som kollision "
                                                         "(tradkrona.py). Saknas: spelets eget träd.")
