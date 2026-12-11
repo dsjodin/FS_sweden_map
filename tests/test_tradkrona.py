@@ -316,3 +316,31 @@ def test_eken_lyfts_med_proxymesh_och_generic_data():
     coll = [s.get("name") for s in out.find("Scene").iter("Shape")
             if any(a in tradkrona.PHYSICS or a.startswith(("split", "collision")) for a in s.attrib)]
     assert coll == ["stamkollision"]
+
+
+def test_smal_stam_mats_vid_marken():
+    """Som aspen: stammen smalnar av från 0,15 m vid marken till 0,02 m i toppen, grenarna först på 6 m."""
+    trunk = [p for y in np.arange(0, 10.01, 0.25) for p in ring(float(y), 0.15 - 0.13 * y / 10)]
+    crown = [p for y in np.arange(6.0, 10.01, 0.4) for p in ring(float(y), 1.5)]
+    info = tradkrona.measure_points(np.array(trunk + crown), np.array(trunk))
+    assert info["stam"] == pytest.approx(0.14, abs=0.015)
+    assert info["gren"] == pytest.approx(6.0, abs=0.05)
+
+
+def test_tangenterna_raknas_fram_av_spelet():
+    shapes = oak_shapes()
+    shapes[1]["tan"] = True
+    el = ET.Element("Shapes")
+    v = tradkrona.write_its(el, 1, "LOD0", shapes[1]).find("Vertices")
+    assert v.get("tangent") == "true" and "tg" not in v[0].attrib       # bara flaggan, som GIANTS exportör
+    assert tradkrona.write_its(el, 2, "x", shapes[2]).find("Vertices").get("tangent") is None
+    assert v[0].get("p") == " ".join(f"{float(c):.6g}" for c in shapes[1]["pos"][0])
+
+
+def test_exportskriptet_hamtar_alla_arter():
+    import re
+    ps1 = (ROOT / "tools/spel_export.ps1").read_text(encoding="utf-8-sig")
+    listed = set(re.findall(r'"(\w+)"', re.search(r"\$arter = @\(([^)]*)\)", ps1).group(1)))
+    swedish = {a for a, (_n, _s, sv) in obj.TREE_SPECIES.items() if sv and a not in obj.PREFAB_TREES}
+    used = set(re.findall(r'tree\("(\w+)"', (ROOT / "scripts/fs25_objects.py").read_text(encoding="utf-8")))
+    assert swedish | (used - set(obj.PREFAB_TREES)) <= listed

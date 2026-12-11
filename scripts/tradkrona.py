@@ -1,14 +1,15 @@
 """Fri höjd under trädkronan: prydnadsträd med lyft krona, för alléer och gårdsträd.
 
-Spelets stora lövträd har grenverket nära marken, och trädets kollision följer kronan, så att maskinerna fastnar i
-en allé. Ett träd, en trädrad eller en plantering i byggeditorn (ritningar.json) med "fri_hojd" (meter) får i
+Spelets stora lövträd har grenverket nära marken, och kollisionen sitter på stammens nät (formtyp 4) med de grova
+grenarna, så att maskinerna fastnar i en allé. Ett träd, en trädrad eller en plantering i byggeditorn (ritningar.json) med "fri_hojd" (meter) får i
 stället en egen kopia av spelets träd i kartan, maps/trees/kronlyft/<storlek>_f<decimeter>.i3d
 (fs25_objects.tree_file):
 
 - Nätet: allt ovanför lägsta grenen flyttas upp, och stammen under den sträcks i höjdled (lift_y), så att kronan
   behåller sin form och bara stammen blir längre. Barkens uv följer med, så att barken inte sträcks. Formerna
   skrivs direkt i filen (IndexedTriangleSet), med trädets material, som pekar på spelets texturer och shader
-  ($data/...). Alla LOD-nivåer lyfts på samma sätt.
+  ($data/...). Alla LOD-nivåer lyfts på samma sätt. Lövens generic-data följer med (g), och tangenterna räknar
+  spelet fram (tangent="true"), som GIANTS exportör gör.
 - Kollisionen: bara en cylinder runt stammen, upp en bit in i kronan. Grenarna har ingen kollision, och ingen form
   har splitType, så trädet går inte att fälla. Det är ett prydnadsträd.
 
@@ -21,7 +22,7 @@ build/modeller/tradkrona.json. Byggeditorn visar dem och varnar för trädrader 
 visar samma träd som bygget (modeller.convert med "|kronlyft=" i referensen, som anropar apply här).
 
     python scripts/tradkrona.py --info oak_stage04          # trädets noder, kollision, hörnattribut och mått
-    python scripts/tradkrona.py --mat                       # mät alla lövträd i spelet
+    python scripts/tradkrona.py --mat                       # mät alla svenska träd i spelet
 """
 import argparse
 import copy
@@ -39,13 +40,14 @@ import fs25_objects as obj
 import modeller
 
 TYP_STAM, TYP_LOV = 4, 5        # formtyperna för stammen och löven i spelets .shapes-filer
-VERSION = 2                     # ändras när mätningen eller lyftet räknas annorlunda (cachen görs om)
+VERSION = 3                     # ändras när mätningen eller lyftet räknas annorlunda (cachen görs om)
 STEG = 0.5                      # m, den fria höjden avrundas hit, så att det blir få trädfiler
 MIN_FRI, MAX_FRI = 2.0, 8.0     # m
 ALLE = 4.5                      # m, vanlig fri höjd i en allé (och gränsen för byggeditorns varning)
 ROT = 0.5                       # m, rotbenen: hörn under den här höjden räknas inte som grenar
 MARGINAL = 0.35                 # m utanför stammen innan ett hörn räknas som gren
 SKIVA = 0.25                    # m, höjden på skivorna som stammens radie mäts i
+BROST = 1.5                     # m, stammens radie mäts mellan ROT och den här höjden (ungefär brösthöjd)
 SKARV = 0.1                     # m under lägsta gren där stammen slutar sträckas
 STRACK_MAX = 1.5                # reservläget sträcker trädet högst så här mycket
 LAGE = os.environ.get("KRONLYFT_LAGE", "nat")      # "nat" (formerna skrivs om) eller "strack" (reservläget)
@@ -86,8 +88,10 @@ def measure_points(pts, trunk=None):
     till lägsta gren, höjden och kronans radie. trunk: stammens egna hörn (formtyp 4), som stammens mitt och radie
     mäts på, så att löv och kvistar nära marken inte gör stammen bredare; annars alla hörn.
 
-    Stammen är den smalaste skivan (SKIVA m hög) mellan rotbenen och halva höjden: där når nästan inga hörn längre
-    ut än barken. Lägsta gren är det lägsta hörnet ovanför rotbenen som ligger mer än MARGINAL m utanför stammen."""
+    Stammen mäts på stammens eget nät som medianen av skivorna (SKIVA m höga) mellan rotbenen och BROST, eftersom
+    nätet smalnar av uppåt. Utan stammens nät är stammen den smalaste skivan mellan rotbenen och halva höjden: där
+    når nästan inga hörn längre ut än barken. Lägsta gren är det lägsta hörnet ovanför rotbenen som ligger mer än
+    MARGINAL m utanför stammen."""
     p = np.asarray(pts, dtype=float).reshape(-1, 3)
     p = p[np.isfinite(p).all(axis=1)]
     if len(p) < 8:
@@ -107,12 +111,19 @@ def measure_points(pts, trunk=None):
     cx, cz = float(np.median(base[:, 0])), float(np.median(base[:, 2]))
     r = np.hypot(p[:, 0] - cx, p[:, 2] - cz)
     tr = np.hypot(t[:, 0] - cx, t[:, 2] - cz)
-    radii = []
-    for lo in np.arange(min(ROT, top / 4), max(top / 2, ROT + SKIVA), SKIVA):
-        sel = (ty >= lo) & (ty < lo + SKIVA)
-        if sel.sum() >= 4:
-            radii.append(float(np.quantile(tr[sel], 0.9)))
-    stam = min(radii) if radii else float(np.quantile(tr, 0.1))
+    def slice_radii(lo_y, hi_y):
+        out = []
+        for lo in np.arange(lo_y, hi_y, SKIVA):
+            sel = (ty >= lo) & (ty < lo + SKIVA)
+            if sel.sum() >= 4:
+                out.append(float(np.quantile(tr[sel], 0.9)))
+        return out
+    low = slice_radii(ROT, BROST) if t is not p and top > BROST * 2 else []
+    if low:                                      # stammens eget nät: radien vid marken (ungefär brösthöjd)
+        stam = float(np.median(low))
+    else:                                        # alla hörn: den smalaste skivan, där inga grenar når ut
+        radii = slice_radii(min(ROT, top / 4), max(top / 2, ROT + SKIVA))
+        stam = min(radii) if radii else float(np.quantile(tr, 0.1))
     stam = min(max(stam, 0.05), 2.0)
     branch = (r > stam * 1.5 + MARGINAL) & (y > ROT)
     gren = float(y[branch].min()) if branch.any() else top
@@ -287,7 +298,7 @@ def _strip(node):
 
 
 def _f(v):
-    return f"{float(v):.4g}"
+    return f"{float(v):.6g}"                    # som GIANTS exportör: millimeter även i toppen av ett 25 m träd
 
 
 def write_its(shapes_el, shape_id, name, s):
@@ -306,6 +317,8 @@ def write_its(shapes_el, shape_id, name, s):
         attrs["color"] = "true"
     if has["gen"]:                               # lövens referens till sin gren (vinden), som GIANTS exportör skriver den
         attrs["generic"] = "true"
+    if s.get("tan"):                             # spelet räknar fram tangenterna själv (exportören skriver inga värden)
+        attrs["tangent"] = "true"
     vs = ET.SubElement(its, "Vertices", attrs)
     for i in range(n):
         v = {"p": " ".join(_f(c) for c in pos[i])}
@@ -317,7 +330,7 @@ def write_its(shapes_el, shape_id, name, s):
         if has["farg"]:
             v["c"] = " ".join(_f(c) for c in s["farg"][i])
         if has["gen"]:
-            v["g"] = f"{float(s['gen'][i]):.6g}"
+            v["g"] = _f(s["gen"][i])
         ET.SubElement(vs, "v", v)
     idx = np.asarray(s["idx"]).reshape(-1, 3)
     ts = ET.SubElement(its, "Triangles", {"count": str(len(idx))})
@@ -513,7 +526,7 @@ def info_text(stage):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--info", nargs="+", metavar="STORLEK", help="trädets noder och mått, t.ex. oak_stage04")
-    ap.add_argument("--mat", action="store_true", help="mät alla svenska lövträd i spelet")
+    ap.add_argument("--mat", action="store_true", help="mät alla svenska träd i spelet")
     args = ap.parse_args()
     if args.info:
         for stage in args.info:
