@@ -839,7 +839,7 @@ export class Scene3D {
         const [x0, y0] = all[i];
         out.push(new THREE.Vector3(x0, this.heightAt(x0, y0) + lift, -y0));
         if (i < all.length - 1) {                            // följ marken mellan punkterna
-          const [x1, y1] = all[i + 1], n = Math.min(200, Math.floor(Math.hypot(x1 - x0, y1 - y0) / 3));
+          const [x1, y1] = all[i + 1], n = Math.min(400, Math.floor(Math.hypot(x1 - x0, y1 - y0) / 2));
           for (let k = 1; k < n; k++) {
             const x = x0 + ((x1 - x0) * k) / n, y = y0 + ((y1 - y0) * k) / n;
             out.push(new THREE.Vector3(x, this.heightAt(x, y) + lift, -y));
