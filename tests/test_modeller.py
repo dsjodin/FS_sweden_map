@@ -243,5 +243,30 @@ def main(out=None):
     print(f"modeller: ok ({rep['former']} former, {rep['texturer']} texturer, {rep['kb']} kB)")
 
 
+def test_index_lases_bara_om_nar_filen_andras():
+    """modeller.index() tolkar index.json en gång och läser om den först när filen ändras (byggeditorn frågar en
+    gång per modell). Kopian som returneras kan ändras utan att det sparade ändras."""
+    old = modeller.OUT
+    modeller.OUT = Path(tempfile.mkdtemp())
+    try:
+        modeller.save_index({"a": {"fil": "a.glb"}})
+        calls = []
+        real = json.loads
+        modeller.json.loads = lambda *a, **k: calls.append(1) or real(*a, **k)
+        try:
+            modeller._index_cache[:] = [None, None]
+            first = modeller.index()
+            first["b"] = {}                                           # ändrar bara kopian
+            assert modeller.index() == {"a": {"fil": "a.glb"}} and len(calls) == 1
+            (modeller.OUT / "index.json").write_text(json.dumps({"c": {}}), encoding="utf-8")
+            assert modeller.index() == {"c": {}} and len(calls) == 2  # filen ändrades: läses om
+            modeller.save_index({"d": {}})
+            assert modeller.index() == {"d": {}} and len(calls) == 2  # det sparade gäller direkt
+        finally:
+            modeller.json.loads = real
+    finally:
+        modeller.OUT = old
+
+
 if __name__ == "__main__":
     main(sys.argv[1] if len(sys.argv) > 1 else None)

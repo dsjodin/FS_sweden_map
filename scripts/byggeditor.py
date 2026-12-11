@@ -57,6 +57,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import types
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -369,7 +370,20 @@ def open_session(project, shared):
         info["layers"] = bm.GROUND_NAMES
         info["roadLayers"] = list(bm.ROAD_LAYERS)
         info["colors"] = {k: list(v) for k, v in bm.OVERVIEW_COLORS.items()}
+        info["version"] = int(path.stat().st_mtime) if path.exists() else 0     # i texturernas URL: webbläsaren sparar dem
         return info
+
+    def scaled_texture(f, size):
+        """Marktexturen f skalad till size px (3D-vyns storlek), gjord en gång och sparad bredvid originalet."""
+        dst = tex_dir / f"s{size}" / f.name
+        if not dst.exists() or dst.stat().st_mtime < f.stat().st_mtime:
+            dst.parent.mkdir(exist_ok=True)
+            with Image.open(f) as img:
+                small = img if max(img.size) <= size else img.resize((size, size), Image.LANCZOS)
+                tmp = dst.with_name(f"{dst.stem}.{threading.get_ident()}.tmp")   # två trådar kan göra samma fil
+                small.save(tmp, format="PNG")
+                tmp.replace(dst)
+        return dst
 
     import claude_editor
     claude = {"session": None}
@@ -502,7 +516,9 @@ def open_session(project, shared):
                 colors = json.loads(q.get("farger", ["{}"])[0]) if path == "/api/modell" else None
             except ValueError:
                 colors = None
+            t0 = time.time()
             rep = modeller.ensure(ref, colors if isinstance(colors, dict) else None)
+            rep = {**rep, "ms": round((time.time() - t0) * 1000)}            # 3D-vyn räknar de som gjordes nu
             glb = modeller.OUT / rep["fil"]
             version = int(glb.stat().st_mtime) if glb.exists() else 0      # ny URL när filen görs om
             return self.send(200, json.dumps({**rep, "url": f"modell/{rep['fil']}?v={version}"},
@@ -530,7 +546,12 @@ def open_session(project, shared):
         if path.startswith("/tex/"):
             f = tex_dir / Path(path).name
             if f.suffix == ".png" and f.exists():
-                return self.send(200, f.read_bytes(), "image/png")
+                q = parse_qs(urlparse(self.path).query)
+                size = q.get("s", [""])[0]
+                if size in ("256", "512", "1024"):
+                    f = scaled_texture(f, int(size))
+                cache = "public, max-age=31536000, immutable" if q.get("v") else "no-store"
+                return self.send(200, f.read_bytes(), "image/png", cache)
         if path in files and files[path][0].exists():
             return self.send(200, files[path][0].read_bytes(), files[path][1])
         if path.startswith("/fimg/"):
@@ -724,6 +745,7 @@ class Maps:
             sessions = list(self.open.values())
         for s in sessions:
             s.reload_catalog()
+        modeller.forget_stamps()
         if "speltexturer" in sorts:
             n = modeller.forget_incomplete()
             if n:

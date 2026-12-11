@@ -10,6 +10,7 @@
 
   const built = $derived(/Klart \(kod 0\)/.test(ui.buildLog));
   const scale = $derived(Math.pow(2, ui.zoom));
+  const UNITLESS = /^(träd|modeller gjorda nu|ändrad ruta)/;     // antal och meter, inte ms
 </script>
 
 <footer class="status">
@@ -18,7 +19,8 @@
   {#if editor.cursor}<span class="mono">x {editor.cursor[0].toFixed(1)} · y {editor.cursor[1].toFixed(1)} m</span>{/if}
   {#if editor.view === '2d'}<span class="mono">{scale >= 1 ? `${scale.toFixed(scale < 4 ? 1 : 0)} px/m` : `${(1 / scale).toFixed(1)} m/px`}</span>{/if}
   <span title={'Förhandsvisningen räknas om en halv sekund efter varje ändring.' + (ui.preview?.tider ? '\n' +
-      Object.entries(ui.preview.tider).map(([k, v]) => `${k}: ${v} ms`).join('\n') : '')}>
+      Object.entries(ui.preview.tider).map(([k, v]) => `${k}: ${v} ms`).join('\n') : '')
+      + (ui.tider3d ? '\n\n3D-vyn:\n' + Object.entries(ui.tider3d).map(([k, v]) => `${k}: ${v}${UNITLESS.test(k) ? '' : ' ms'}`).join('\n') : '')}>
     {#if ui.previewBusy}<LoaderCircle size={12} class="spin" /> Förhandsvisning …
     {:else if ui.previewError}<span class="err"><CircleAlert size={12} /> Förhandsvisning: {ui.previewError}</span>
     {:else if ui.preview}Förhandsvisning {ui.preview.ms} ms{/if}
