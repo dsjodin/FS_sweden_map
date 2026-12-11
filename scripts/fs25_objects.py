@@ -22,6 +22,7 @@ from shapely.ops import unary_union
 # heller, men kommer ur ett prefab-paket i data/mods som kopieras in i kartan (prefab_trees.py).
 TREE_DIR = "$data/maps/trees"
 PREFAB_DIR = "trees"     # i kartans maps-mapp, bredvid kartans i3d-fil
+KRONLYFT_DIR = "trees/kronlyft"   # prydnadsträd med lyft krona (tradkrona.py), i kartans maps-mapp
 PREFAB_TREES = {         # art: paketet i data/mods och ersättare (per storlek) om paketet saknas
     "spruce": {"zip": "FS25_sprucepack_prefab.zip",
                "stages": ["var01_stage01", "var01_stage02", "var01_stage03",
@@ -57,8 +58,14 @@ def tree(art, stage, weight):
     return (art, f"{art}_{stage}", weight)
 
 
-def tree_file(art, stage):
-    """i3d-filen för ett träd, stage som 'oak_stage04'."""
+def tree_file(art, stage, fri_hojd=None):
+    """i3d-filen för ett träd, stage som 'oak_stage04'. Med fri_hojd (meter under kronan) ett prydnadsträd med lyft
+    krona i kartans KRONLYFT_DIR, som tradkrona.install gör vid bygget (bara spelets egna träd, inte granarna)."""
+    if fri_hojd and art not in PREFAB_TREES:
+        import tradkrona                     # här, inte överst: tradkrona läser in modeller och numpy
+        fri = tradkrona.round_free(fri_hojd)
+        if fri:
+            return f"{KRONLYFT_DIR}/{stage}_f{int(round(fri * 10)):03d}.i3d"
     return f"{PREFAB_DIR if art in PREFAB_TREES else TREE_DIR}/{art}/{stage}.i3d"
 
 

@@ -188,6 +188,20 @@ def split_part(ref):
     return base, (path if sep and path else None)
 
 
+# Ett träd med lyft krona (tradkrona.py): trädets referens och "|kronlyft=" med den fria höjden i meter, till
+# exempel "$data/maps/trees/oak/oak_stage04.i3d|kronlyft=4.5". 3D-vyn visar då samma träd som bygget lägger i kartan.
+LIFT_SEP = "|kronlyft="
+
+
+def split_lift(ref):
+    """(referensen utan kronlyft, fri höjd i meter eller None)."""
+    base, sep, value = ref.partition(LIFT_SEP)
+    try:
+        return base, (float(value) if sep else None)
+    except ValueError:
+        return base, None
+
+
 def find_node(scene, path):
     """Noden på vägen "0>2>1" under <Scene>, eller ModelError."""
     node = scene
@@ -255,6 +269,11 @@ def decode_shapes(data):
                            "nrm": None if "nrm" not in s else arr("nrm", "<f4").reshape(-1, 3),
                            "uv": None if "uv" not in s else arr("uv", "<f4").reshape(-1, 2),
                            "idx": arr("idx", "<u4"), "parts": s["delar"]}
+        for k in ("uv1", "uv2", "uv3"):            # fler uv-kanaler och hörnfärgen, om avkodaren gav dem
+            if k in s:
+                shapes[s["id"]][k] = arr(k, "<f4").reshape(-1, 2)
+        if "farg" in s:
+            shapes[s["id"]]["farg"] = arr("farg", "<f4").reshape(-1, 4)
     return out["version"], shapes, out.get("fel", [])
 
 
@@ -767,6 +786,7 @@ def read_texture(src, i3d_ref, filename):
 def convert(ref, dst, colors=None):
     """Gör om modellen ref till GLB-filen dst, med egna färger på materialen (farger.py). Returnerar en
     rapport (dict)."""
+    ref, lift = split_lift(ref)
     ref, part = split_part(ref)
     src = Source(ref)
     i3d_ref = i3d_of(src, ref)
@@ -804,6 +824,12 @@ def convert(ref, dst, colors=None):
         one = ET.Element("Scene")
         one.append(part_root(find_node(scene, part)))
         scene = one
+    if lift:                                     # trädet med lyft krona, som bygget gör det (tradkrona.apply)
+        import tradkrona
+        fri = tradkrona.round_free(lift)
+        info = tradkrona.measure_scene(scene, shapes)
+        if fri and info["gren"] < fri:
+            scene, shapes = tradkrona.apply(scene, shapes, info, fri)
     tex = Textures(src, i3d_ref, files)
     glb = GLB()
     mat_index = {}

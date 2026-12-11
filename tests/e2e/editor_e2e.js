@@ -176,6 +176,25 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await shot('detaljer');
   await p.keyboard.press('Escape'); await p.keyboard.press('1');            // 3D-delen nedan drar i byggnaden
 
+  // --- Träd: en allé av ek längs grusvägen får en varning för låg krona, som försvinner med fri höjd 4,5 m
+  await p.keyboard.press('4'); await p.keyboard.press('r');
+  for (const q of [[3, 0], [7, 90]]) await click(q);
+  await p.keyboard.press('Enter'); await p.waitForTimeout(300);
+  ok(await p.isVisible('aside >> text=Vald trädrad'), 'Träd: den nya trädraden är vald');
+  await p.locator('aside section', { hasText: 'Vald trädrad' }).locator('select').first().selectOption('oak_stage04');
+  ok(await until(s => Dk(s, 'trädrad')[0]?.type === 'oak_stage04'), 'Träd: arten byts till ek');
+  await p.waitForSelector('aside >> text=Grenverket börjar på 1,6 m', { timeout: 5000 }).catch(() => {});
+  ok(await p.isVisible('aside >> text=Grenverket börjar på 1,6 m'), 'Träd: höjden till lägsta gren visas');
+  ok(await p.isVisible('aside >> text=låg krona över väg'), 'Träd: varning för låg krona över vägen');
+  await p.locator('aside label', { hasText: 'Lyft kronan' }).locator('input').check();
+  ok(await until(s => Dk(s, 'trädrad')[0]?.fri_hojd === 4.5), 'Träd: fri höjd 4,5 m sparas');
+  await p.waitForTimeout(300);
+  ok(!(await p.isVisible('aside >> text=låg krona över väg')), 'Träd: varningen försvinner med lyft krona');
+  await shot('trad-kronlyft');
+  await p.locator('aside button', { hasText: 'Ta bort' }).first().click();
+  ok(await until(s => Dk(s, 'trädrad').length === 0), 'Träd: trädraden tas bort');
+  await p.keyboard.press('Escape'); await p.keyboard.press('1');
+
   // --- Mörkt läge
   await E(() => { window.byggeditor.ui.theme = 'mörkt'; }); await p.waitForTimeout(200);
   await shot('2d-mork'); await E(() => { window.byggeditor.ui.theme = 'ljust'; });

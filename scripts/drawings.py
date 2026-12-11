@@ -64,7 +64,8 @@ som inte ska vara med.
 Kanterna (maps/<namn>/kanter.json, se build_map.apply_edges) gäller hela kartan.
 
 Träd ({"kind": "träd", "type": "oak_stage04", "art": "oak", "points": [[x, y]]}): ett träd av vald
-art och storlek på platsen, oavsett vad som finns där. Trädrader och planteringar: se planted().
+art och storlek på platsen, oavsett vad som finns där. Trädrader och planteringar: se planted(). Med
+"fri_hojd" (meter) blir träden prydnadsträd med lyft krona och bara stammen som kollision (tradkrona.py).
 
 Staket ({"kind": "staket", "modell": {...}, "points": linje, ...}) och dekorationer ({"kind": "dekoration",
 "modell": {...}, "points": [[x, y]], ...}): fasta modeller i kartan, se detaljer.py.
@@ -690,15 +691,18 @@ def no_tree_zone(drawings):
 
 def trees(drawings, tree_file, world=None):
     """Utsatta träd, trädrader och planteringar som (e, n, steg, fil) i samma form som
-    fs25_objects.tree_points. Ett utsatt träd med "vridning" (grader, spelets y-vridning) får den som femte värde."""
-    out = [(d["geom"].x, d["geom"].y, d["type"], tree_file(d["art"], d["type"]))
+    fs25_objects.tree_points. Ett utsatt träd med "vridning" (grader, spelets y-vridning) får den som femte värde.
+    En ritning med "fri_hojd" (m under kronan) får kronlyft-filen (fs25_objects.tree_file, tradkrona.install)."""
+    def file(art, stage, d):                  # med fri höjd under kronan: ett träd med lyft krona (tradkrona.py)
+        return tree_file(art, stage, d["fri_hojd"]) if d.get("fri_hojd") else tree_file(art, stage)
+    out = [(d["geom"].x, d["geom"].y, d["type"], file(d["art"], d["type"], d))
            + ((float(d["vridning"]),) if d.get("vridning") is not None else ())
            for d in drawings if d["kind"] == "träd"]
     rows = [d for d in drawings if d["kind"] in ("trädrad", "plantering")]
     if rows and world is not None:
         types = tree_types()
         for d in rows:
-            out += [(world.e0 + x, world.n0 + y, st, tree_file(st.split("_")[0], st)) for x, y, st in planted(d, types)]
+            out += [(world.e0 + x, world.n0 + y, st, file(st.split("_")[0], st, d)) for x, y, st in planted(d, types)]
     return out
 
 

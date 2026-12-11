@@ -236,6 +236,25 @@ Läget **Träd** sätter ut träd av vald art och storlek, och enskilda träd g�
 oregelbundenhet och blandad ålder. Samma inställningar ger samma träd i editorn och i bygget. Granarna
 finns om prefab-paketet ligger i `data/mods` (se [arbetsgang.md](arbetsgang.md)).
 
+### Fri höjd under kronan
+
+Spelets stora lövträd har grenverket nära marken, så i en allé fastnar maskinerna i grenarna. **Fri höjd under
+kronan** (i panelen, för valt träd, vald trädrad eller plantering, och som förval för nya) lyfter kronan till
+2–8 m, i steg om 0,5 m. Knappen **4,5 m (allé)** ger det vanliga måttet för allé- och gårdsträd. Panelen visar
+var grenverket börjar för vald art och storlek, och listan under varnar för trädrader och träd vars krona når in
+över en väg med lägre fri höjd än 4,5 m.
+
+Bygget gör då en egen kopia av trädet i `maps/trees/kronlyft/<storlek>_f<höjd i dm>.i3d`
+(`scripts/tradkrona.py`): stammen förlängs, kronan flyttas upp och behåller sin form, och kollisionen är bara en
+cylinder runt stammen. Trädet blir ett **prydnadsträd** som inte går att fälla. 3D-vyn visar samma modell.
+Granarna ur prefab-paketet lyfts inte.
+
+- `python scripts/tradkrona.py --info oak_stage04` skriver ut trädets noder, LOD-nivåer, kollision och uppmätta
+  mått (stamradie, lägsta gren), och `--mat` materialen. Kör det om ett lyft träd ser fel ut i spelet.
+- Om trädets shader inte klarar det omskrivna nätet (fel färg eller vind i kronan), bygg med
+  `KRONLYFT_LAGE=strack`. Då behålls spelets egna former, trädet sträcks i höjdled (högst 1,5 gånger) och
+  kollisionen är fortfarande bara stammen.
+
 ## Start
 
 Läget **Start** väljer var startgården står (en gul gårdsplan som går att dra, med valfri
@@ -366,7 +385,8 @@ till exempel "allé av ek från vägen till gården", "granskog på 2 ha norr om
 lador på ekonomibyggnaderna i byn". Claude (via Anthropics API) svarar med
 förslag som ritas lila och streckade i kartan, och inget ändras förrän du godkänner dem. Ett
 godkännande är ett steg att ångra. **Föreslå byggnader** låter Claude välja moddbyggnad till varje
-kontur utan byggnad utifrån ändamål och storlek, med en uppskattad kostnad innan det körs.
+kontur utan byggnad utifrån ändamål och storlek, med en uppskattad kostnad innan det körs. Trädrader och
+planteringar som Claude föreslår kan få fri höjd under kronan, till exempel 4,5 m i en allé längs en väg.
 
 Det kräver paketet `anthropic` i projektets venv (det ingår i `requirements.lock`) och en API-nyckel i
 `ANTHROPIC_API_KEY`. Starta `byggeditor.py` i samma venv, annars döljs funktionen. Claude får fälten,

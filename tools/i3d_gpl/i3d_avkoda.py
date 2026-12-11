@@ -20,7 +20,8 @@ Användning:
 
 IMPORTER_MAPP är en klon av blender-i3d-importer. UT.json får formatversionen och en lista med
 former: id, namn, antal hörn, positioner, normaler och UV (float32), index (uint32, 0-baserade)
-och delmängder [första index, antal index] per material, alla som base64.
+och delmängder [första index, antal index] per material, alla som base64. Finns de med kommer också
+uv-kanal 1–3 ("uv1".."uv3") och hörnfärgen ("farg", rgba).
 """
 import base64
 import importlib.util
@@ -68,6 +69,11 @@ def main():
             item["nrm"] = b64("f", [c for v in s.normals for c in (v.x, v.y, v.z)])
         if s.uv_sets[0]:
             item["uv"] = b64("f", [c for uv in s.uv_sets[0] for c in (uv.u, uv.v)])
+        for k in (1, 2, 3):                          # fler uv-kanaler (trädens vind och grenar)
+            if len(s.uv_sets) > k and s.uv_sets[k]:
+                item[f"uv{k}"] = b64("f", [c for uv in s.uv_sets[k] for c in (uv.u, uv.v)])
+        if s.vertex_colors:
+            item["farg"] = b64("f", [c for v in s.vertex_colors for c in (v.x, v.y, v.z, v.w)])
         out["shapes"].append(item)
     Path(dst).write_text(json.dumps(out), encoding="utf-8")
     return 0
