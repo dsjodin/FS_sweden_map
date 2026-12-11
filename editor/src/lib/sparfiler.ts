@@ -91,6 +91,8 @@ export interface Drawing {
   vad?: string;
   /** Ett utsatt träds vridning, grader (spelets y-vridning). */
   vridning?: number;
+  /** Fri höjd under kronan, m (träd, trädrad, plantering): prydnadsträd med lyft krona och bara stammen som kollision (tradkrona.py). Saknas: spelets eget träd. */
+  fri_hojd?: number;
   /** En ihopslagen väg eller ett vattendrag ersätter också dessa från datan. */
   ersatter_fler?: string[];
   /** Hål i en yta (en övertagen tomt eller gårdsplan). */

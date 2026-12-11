@@ -62,7 +62,7 @@ def test_kommandorad():
         NS(stop_reason="tool_use", usage=USAGE, content=[tool(2, "rektangel", {"x": -150, "y": -30, "bredd": 100, "hojd": 100, "vridning": 0})]),
         NS(stop_reason="tool_use", usage=USAGE, content=[
             tool(3, "foresla_plantering", {"stage": "spruce_stage03", "punkter": [[-200, -80], [-100, -80], [-100, 20], [-200, 20]],
-                                           "avstand": 5, "blandad": True, "beskrivning": "granskog 1 ha norr om fält 1"}),
+                                           "avstand": 5, "blandad": True, "fri_hojd": 0, "beskrivning": "granskog 1 ha norr om fält 1"}),
             tool(4, "foresla_vag", {"profil": "okänd", "punkter": [[0, 0], [10, 10]], "kurva": 0.5, "vagren": 0,
                                     "diken": False, "vagbank": False, "beskrivning": "fel profil"})]),
         NS(stop_reason="end_turn", usage=USAGE, content=[NS(type="text", text="Jag föreslog en granskog på 1 ha.")]),

@@ -27,7 +27,8 @@ export interface SavegamePlacement { filename: string; position: [number, number
 export interface LandShapes { roads: { cls: string; w: number; pts: Pt[] }[]; water: Pt[][]; streams: Pt[][] }
 export interface Vehicle { id: string; file: string; group: string; x: number; y: number; h: number | null; rot: number; ny?: boolean }
 export interface VehicleCatalogItem { file: string; name: string; brand?: string; category?: string; width?: number; length?: number; thumb?: string; mod?: string }
-export interface TreeType { art: string; stage: string; label: string; swedish: boolean }
+/** gren: höjden till lägsta gren i meter, för storlekar som servern har mätt (tradkrona.py). */
+export interface TreeType { art: string; stage: string; label: string; swedish: boolean; gren?: number }
 export interface GenRoad { id: string; klass: string; points: Pt[] }
 export interface GenWater { id: string; klass: string; linje: boolean; points: Pt[] }
 export interface Background { name: string; file: string; half: number }

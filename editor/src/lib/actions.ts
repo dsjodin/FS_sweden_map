@@ -359,10 +359,10 @@ export function adoptGenTree(x: number, y: number, stage: string, rot?: number):
 
 export function newPlanting(kind: 'trädrad' | 'plantering'): Drawing {
   const t = editor.data!.treeTypes.find(t => t.stage === editor.opts.treeType) || editor.data!.treeTypes[0];
-  const seed = Math.floor(Math.random() * 1e9);
+  const seed = Math.floor(Math.random() * 1e9), fri = editor.opts.treeFree ? { fri_hojd: editor.opts.treeFree } : {};
   return kind === 'trädrad'
-    ? { kind, type: t.stage, art: t.art, avstand: 8, sidor: 2, forskjutning: 4, jitter: 0.15, blandad: false, seed, points: [] }
-    : { kind, type: t.stage, art: t.art, avstand: 6, kant: 1, jitter: 0.5, blandad: true, seed, points: [] };
+    ? { kind, type: t.stage, art: t.art, avstand: 8, sidor: 2, forskjutning: 4, jitter: 0.15, blandad: false, seed, points: [], ...fri }
+    : { kind, type: t.stage, art: t.art, avstand: 6, kant: 1, jitter: 0.5, blandad: true, seed, points: [], ...fri };
 }
 
 export function newRoad(): Drawing {

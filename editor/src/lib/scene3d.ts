@@ -675,7 +675,8 @@ export class Scene3D {
     if (!this.models.has(id)) { this.modelInfo.asked++; this.showModelStatus(); }
     if (!this.models.has(id)) this.models.set(id, (async () => {
       const url = kind === 'ref' ? 'api/modell?ref=' + encodeURIComponent(key) + (ck ? '&farger=' + encodeURIComponent(ck) : '')
-        : 'api/tradmodell?stage=' + encodeURIComponent(key);
+        : 'api/tradmodell?stage=' + encodeURIComponent(key.split('@')[0])        // "@4.5": fri höjd under kronan
+          + (key.includes('@') ? '&fri_hojd=' + encodeURIComponent(key.split('@')[1]) : '');
       const r = await (await fetch(url)).json();
       if (!r.ok) { this.modelInfo.fel.add(`${key}: ${r.fel}`); return null; }
       const gltf = await this.loader.loadAsync(r.url);

@@ -237,6 +237,9 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/api/delar"):                     # modellens noder (modeller.list_parts)
             return self.send(200, json.dumps({"ok": True, "delar": [{"nod": "0", "namn": "staket", "djup": 0, "former": 2},
                 {"nod": "0>0", "namn": "stolpe", "djup": 1, "former": 1}, {"nod": "0>1", "namn": "sektion", "djup": 1, "former": 1}]}).encode())
+        if p == "/api/tradkrona":                          # som om spelets träd var mätta: grenverket på 1,6 m
+            return self.send(200, json.dumps({"ok": True, "stage": self.path.partition("stage=")[2], "gren": 1.6, "stam": 0.3,
+                                              "hojd": 14.0, "krona": 4.0}).encode())
         if p.startswith("/api/modell") or p.startswith("/api/tradmodell"):
             return self.send(200, b'{"ok": false, "fel": "inga modeller i testet", "fil": "x.glb"}')
         if p.startswith("/prev/"):

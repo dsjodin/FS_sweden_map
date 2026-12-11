@@ -71,6 +71,7 @@ from rasterio.windows import from_bounds
 import kartor
 import modeller
 import new_map
+import tradkrona
 import uppladdning
 from area import ROOT, add_map_argument
 
@@ -407,6 +408,12 @@ def open_session(project, shared):
             return str(project.build / mod_name / "maps" / "trees" / art / f"{stage}.i3d")
         return f"{obj.TREE_DIR}/{art}/{stage}.i3d"
 
+    def tree_types():
+        """Trädarterna och storlekarna, med höjden till lägsta gren ("gren", m) för dem som är mätta (tradkrona.py)."""
+        measured = tradkrona.cached()
+        return [{**t, **({"gren": measured[t["stage"]]["gren"]} if t["stage"] in measured else {})}
+                for t in drawn.tree_types()]
+
     files = {"/prev/index.png": (preview.dir / "nu_index.png", "image/png"),
              "/prev/marklager.png": (preview.dir / "nu_marklager.png", "image/png"),
              "/prev/hojdandring.png": (preview.dir / "nu_hojdandring.png", "image/png"),
@@ -444,7 +451,7 @@ def open_session(project, shared):
             fedits = json.loads(field_edits.read_text(encoding="utf-8")) if field_edits.exists() else {}
             versions = {key: file_version(path) for key, path, *_ in stores.values()}
             return self.send(200, json.dumps({**data, "placed": placed, "doors": doors, "drawings": saved,
-                                              "treeTypes": drawn.tree_types(), "genTrees": generated_trees(),
+                                              "treeTypes": tree_types(), "genTrees": generated_trees(),
                                               "start": chosen, "fields": build_fields(), **vehicles(),
                                               "roads": build_json("vagar.json"), "waters": build_json("vatten.json"),
                                               "fieldsBase": build_json("falt_bas.json"),
@@ -475,11 +482,22 @@ def open_session(project, shared):
             except (KeyError, ValueError):
                 win = None
             return self.send(200, json.dumps(win or {"ok": False}).encode())
+        if path == "/api/tradkrona":                 # en trädstorleks mått: höjden till lägsta gren (tradkrona.measure)
+            stage = parse_qs(urlparse(self.path).query).get("stage", [""])[0]
+            try:
+                if not re.fullmatch(r"[A-Za-z]+_[A-Za-z0-9_]+", stage):
+                    raise modeller.ModelError("okänd trädstorlek")
+                return self.send(200, json.dumps({"ok": True, **tradkrona.measure(stage)}).encode())
+            except (modeller.ModelError, OSError, SyntaxError) as e:      # SyntaxError: trasig XML
+                return self.send(200, json.dumps({"ok": False, "fel": str(e)}, ensure_ascii=False).encode())
         if path in ("/api/modell", "/api/tradmodell"):
             q = parse_qs(urlparse(self.path).query)
             ref = q.get("ref", [""])[0] if path == "/api/modell" else tree_ref(q.get("stage", [""])[0])
             if not ref:
                 return self.send(400, b'{"ok": false, "fel": "ingen modell"}')
+            fri = tradkrona.round_free(q.get("fri_hojd", [""])[0]) if path == "/api/tradmodell" else None
+            if fri and not ref.startswith("/"):      # fri höjd under kronan: samma träd som bygget (tradkrona.apply)
+                ref += f"{modeller.LIFT_SEP}{fri:g}"
             try:                                     # egna färger på en miljöbyggnad (farger.py): {"id": "#rrggbb"}
                 colors = json.loads(q.get("farger", ["{}"])[0]) if path == "/api/modell" else None
             except ValueError:

@@ -1,15 +1,18 @@
-// Varningarna för byggnader och maskiner, med editorns data (warngeo.ts har geometrin). Vägarna och vattnet
+// Varningarna för byggnader, maskiner och träd med låg krona över en väg, med editorns data (warngeo.ts har geometrin). Vägarna och vattnet
 // kommer från senaste bygget (vagar.json, vatten.json) minus det som tagits över av ritningar, plus de ritade
 // vägarna och vattnet. Före första bygget används kartdatan (byggeditor.land_shapes).
 import { isWaterLine, replacedIds } from './actions';
-import { bboxOf } from './geo';
+import { bboxOf, CONIFERS, treeRadius, treesOf } from './geo';
 import { sgInfo, sgPose, isRemoved, placements } from './sparfil';
 import { editor } from './state.svelte';
-import type { Placed, Pt } from './types';
+import type { Drawing, Placed, Pt } from './types';
+import { ALLE, branchHeight, freeOf, measuredKey } from './tradkrona.svelte';
 import { allVehicles, pose, vehInfo } from './vehicles';
-import { area, problems, ring, segmentsOf, shrunk, type Area, type Other, type Rect, type Segment } from './warngeo';
+import { area, problems, ring, segDist, segmentsOf, shrunk, type Area, type Other, type Rect, type Segment } from './warngeo';
 
-export interface Warning { kind: 'bygg' | 'fordon'; name: string; why: string[]; ring: Pt[]; placed?: Placed; vehicle?: string }
+export interface Warning {
+  kind: 'bygg' | 'fordon' | 'trad'; name: string; why: string[]; ring: Pt[]; placed?: Placed; vehicle?: string; drawing?: Drawing;
+}
 
 const CLEARS_ROADS = new Set(['gräs', 'åker', 'skog', 'sudda vägar']);   // som drawings.CLEARS_ROADS
 const NO_BUILD_WATER = 2.5;     // m på var sida om diken och bäckar (build_map.NO_BUILD_WATER)
@@ -63,11 +66,47 @@ export function currentWarnings(): Warning[] {
     }
     buildingCache = { key, list };
   }
-  const out = [...buildingCache.list];
+  const out = [...buildingCache.list, ...treeWarnings(segs)];
   for (const v of allVehicles(d, editor.VE)) {
     const info = vehInfo(d, v.file), ps = pose(v, editor.VE), r: Rect = { x: ps.x, y: ps.y, w: info.w, l: info.l, rot: ps.rot };
     const why = problems(r, d.half, [], water);
     if (why.length) out.push({ kind: 'fordon', name: info.name, why, ring: ring(r), vehicle: v.id });
   }
   return out;
+}
+
+let treeCache: { key: string; list: Warning[] } | null = null;
+const near = (p: Pt, s: Segment, r: number) =>
+  p[0] >= s.box[0] - r && p[0] <= s.box[2] + r && p[1] >= s.box[1] - r && p[1] <= s.box[3] + r && segDist(p, s.a, s.b) < s.r + r;
+
+/** Träd, trädrader och planteringar vars krona når in över en väg och vars fria höjd under kronan (inställd, annars
+ *  den uppmätta höjden till lägsta gren, tradkrona.svelte.ts) är under ALLE: där fastnar maskinerna i grenarna.
+ *  Barrträden och storlekar som inte går att mäta varnas inte för. */
+function treeWarnings(segs: Segment[]): Warning[] {
+  const d = editor.data!, list: Warning[] = [];
+  const trees = editor.drawings.filter(x => (x.kind === 'träd' || x.kind === 'trädrad' || x.kind === 'plantering') && x.points?.length);
+  if (!trees.length) return list;
+  const key = JSON.stringify(trees) + obstacleCache!.key + measuredKey();
+  if (treeCache?.key === key) return treeCache.list;
+  const roads = segs.filter(s => s.what.startsWith('på väg') || s.what.startsWith('på ritad'));
+  const label = (st: string) => d.treeTypes.find(t => t.stage === st)?.label || st;
+  for (const x of trees) {
+    const pts: [number, number, string][] = x.kind === 'träd' ? [[x.points![0][0], x.points![0][1], x.type!]] : treesOf(x, d.treeTypes);
+    let n = 0, low = Infinity, first: Pt | null = null;
+    for (const [tx, ty, st] of pts) {
+      if (CONIFERS.test(st)) continue;
+      const free = freeOf(x) ?? branchHeight(st);
+      if (free === null || free === undefined || free >= ALLE) continue;
+      const r = treeRadius(st);
+      if (!roads.some(s => near([tx, ty], s, r))) continue;
+      n++; low = Math.min(low, free); first ??= [tx, ty];
+    }
+    if (!n || !first) continue;
+    const name = (x.kind === 'träd' ? '' : x.kind === 'trädrad' ? 'Trädrad: ' : 'Plantering: ') + label(x.type!);
+    const r = 3, [cx, cy] = first;
+    list.push({ kind: 'trad', name, drawing: x, ring: [[cx - r, cy - r], [cx + r, cy - r], [cx + r, cy + r], [cx - r, cy + r]],
+                why: [`låg krona över väg, ${low.toFixed(1).replace('.', ',')} m fri höjd` + (n > 1 ? ` (${n} träd)` : '')] });
+  }
+  treeCache = { key, list };
+  return list;
 }

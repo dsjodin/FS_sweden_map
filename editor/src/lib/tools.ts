@@ -240,7 +240,7 @@ export function click(ev: PointerEv) {
   if (t === 'träd') {
     const tt = editor.data.treeTypes.find(x => x.stage === editor.opts.treeType);
     if (!tt) return;
-    editor.drawings.push({ kind: 'träd', type: tt.stage, art: tt.art, points: [p] });
+    editor.drawings.push({ kind: 'träd', type: tt.stage, art: tt.art, points: [p], ...(editor.opts.treeFree ? { fri_hojd: editor.opts.treeFree } : {}) });
     editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - 1], pt: -1 };
     editor.commit('drawings');
     return;

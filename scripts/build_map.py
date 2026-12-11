@@ -72,6 +72,7 @@ import water  # noqa: E402
 import broar  # noqa: E402
 import drawings as drawn  # noqa: E402
 import prefab_trees  # noqa: E402
+import tradkrona  # noqa: E402
 import miljobyggnader  # noqa: E402
 import detaljer  # noqa: E402
 import fastigheter  # noqa: E402
@@ -760,6 +761,10 @@ def place_trees(ctx, osm, cut, sites, own_yard, drawings, sources):
         trees += loose
     prefabs = prefab_trees.install(ctx.maps_dir, obj.PREFAB_TREES)   # granar ur data/mods, kopieras in i kartan
     trees = obj.without_missing_prefabs(trees, prefabs)
+    trees, lifted = tradkrona.install(ctx.maps_dir, trees)          # fri höjd under kronan (byggeditorns träd)
+    if lifted:
+        print("  Kronlyft: " + ", ".join(f"{n} {st}" for st, n in sorted(lifted.items()))
+              + " med lyft krona och bara stammen som kollision (går inte att fälla)")
     if prefabs:
         sources.append("Granar: " + ", ".join(obj.PREFAB_TREES[a]["zip"].removesuffix(".zip") for a in sorted(prefabs))
                        + " (prefab).")

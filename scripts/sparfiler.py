@@ -142,6 +142,9 @@ class Drawing(Model):
     ersatter: Optional[str] = None
     vad: Optional[str] = None
     vridning: Optional[float] = Field(None, description="Ett utsatt träds vridning, grader (spelets y-vridning).")
+    fri_hojd: Optional[float] = Field(None, description="Fri höjd under kronan, m (träd, trädrad, plantering): "
+                                                        "prydnadsträd med lyft krona och bara stammen som kollision "
+                                                        "(tradkrona.py). Saknas: spelets eget träd.")
     ersatter_fler: Optional[list[str]] = Field(
         None, description="En ihopslagen väg eller ett vattendrag ersätter också dessa från datan.")
     halen: Optional[list[list[Pt]]] = Field(None, description="Hål i en yta (en övertagen tomt eller gårdsplan).")

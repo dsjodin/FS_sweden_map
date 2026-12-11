@@ -9,6 +9,7 @@ const polyArea = (pts: Pt[]) => Math.abs(pts.reduce((s, [x, y], i) => { const [u
 import { noTreeTest } from './plain.svelte';
 import { decorationCorners } from './detaljer';
 import { editor } from './state.svelte';
+import { freeOf, treeKey } from './tradkrona.svelte';
 import type { BaseField, Bridge, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt, SavegamePlacement } from './types';
 import { millBuildings, millCorners, shownMill } from './falt';
 import { placements, sgPose } from './sparfil';
@@ -200,12 +201,14 @@ export function allTrees(): [number, number, string, number][] {
   const gone = noTreeTest();
   const out: [number, number, string, number][] = data.genTrees.filter(([x, y]) => !gone(x, y))
     .map(([x, y, st, rot]) => [x, y, st, rot ?? treeTurn(x, y)]);
-  for (const d of editor.drawings) {
+  for (const d of editor.drawings) {                  // med fri höjd under kronan: "@4.5" efter storleken (tradkrona.svelte.ts)
     if (d.kind === 'träd' && d.points) {
       const [x, y] = d.points[0];
-      out.push([x, y, d.type!, d.vridning ?? treeTurn(x, y)]);
-    } else if (d.kind === 'trädrad' || d.kind === 'plantering')
-      out.push(...treesOf(d, data.treeTypes).map(([x, y, st]): [number, number, string, number] => [x, y, st, treeTurn(x, y)]));
+      out.push([x, y, treeKey(d.type!, freeOf(d)), d.vridning ?? treeTurn(x, y)]);
+    } else if (d.kind === 'trädrad' || d.kind === 'plantering') {
+      const fri = freeOf(d);
+      out.push(...treesOf(d, data.treeTypes).map(([x, y, st]): [number, number, string, number] => [x, y, treeKey(st, fri), treeTurn(x, y)]));
+    }
   }
   return out;
 }

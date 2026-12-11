@@ -20,6 +20,8 @@ import time
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import nearest_points
 
+import tradkrona
+
 MODEL = "claude-opus-5-5"
 BETAS = ["server-side-fallback-2026-07-01"]
 PRICE = {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.0}   # USD per miljon token
@@ -118,6 +120,8 @@ def _schema(props, required=None):
 
 PTS = {"type": "array", "items": {"type": "array", "items": {"type": "number"}},
        "description": "Punkter [[x, y], ...] i meter från kartans mitt."}
+FRI = {"type": "number", "description": "Fri höjd under kronan i meter (0 = spelets eget träd). 4,5 i alléer och längs "
+       "vägar och gårdsplaner, så att maskinerna går fria. Trädet blir ett prydnadsträd som inte går att fälla."}
 OBJ = {"type": "string", "description": "'fält 12', 'byggnad 345', 'gård', 'väg <id>', 'ritning 3' eller en punkt 'x,y'."}
 
 TOOLS = [
@@ -152,10 +156,10 @@ TOOLS = [
      "forskjutning meter från linjen).",
      "input_schema": _schema({"stage": {"type": "string", "description": "Trädart och storlek, t.ex. 'oak_stage04'."},
                               "punkter": PTS, "avstand": {"type": "number"}, "sidor": {"type": "integer"},
-                              "forskjutning": {"type": "number"}, "beskrivning": {"type": "string"}})},
+                              "forskjutning": {"type": "number"}, "fri_hojd": FRI, "beskrivning": {"type": "string"}})},
     {"name": "foresla_plantering", "description": "Föreslå en plantering som fyller en yta med träd (blandad = alla "
      "storlekar av arten).", "input_schema": _schema({"stage": {"type": "string"}, "punkter": PTS,
-     "avstand": {"type": "number"}, "blandad": {"type": "boolean"}, "beskrivning": {"type": "string"}})},
+     "avstand": {"type": "number"}, "blandad": {"type": "boolean"}, "fri_hojd": FRI, "beskrivning": {"type": "string"}})},
     {"name": "foresla_byggnad", "description": "Föreslå en moddbyggnad (katalognummer) på en verklig byggnad "
      "(byggnad_id) eller fritt på en punkt (byggnad_id -1, x, y, vridning i grader).",
      "input_schema": _schema({"katalog": {"type": "integer"}, "byggnad_id": {"type": "integer"},
@@ -320,6 +324,9 @@ class Session:
                             blandad=False)
             else:
                 base.update(kind="plantering", kant=1, blandad=bool(a["blandad"]), jitter=0.5)
+            fri = tradkrona.round_free(a.get("fri_hojd"))
+            if fri:
+                base["fri_hojd"] = fri
             p = {"typ": "ritning", "data": base}
         elif name == "foresla_byggnad":
             if not 0 <= a["katalog"] < len(d["catalog"]):
