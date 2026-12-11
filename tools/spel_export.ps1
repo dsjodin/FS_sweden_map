@@ -49,7 +49,9 @@ foreach ($l in $lager) {
 }
 # Trädmodellerna, med samma sökvägar som i spelet (data\maps\trees\<art>\...), för byggeditorns 3D-vy
 if (-not $UtanTrad) {
-    $arter = @("pinusSylvestris", "lodgepolePine", "betulaErmanii", "aspen", "oak", "tiliaAmurensis", "americanElm")
+    # samma arter som fs25_objects.TREE_SPECIES (svenska, utom granarna ur prefab-paketet), tests/test_tradkrona.py
+    $arter = @("pinusSylvestris", "lodgepolePine", "betulaErmanii", "aspen", "oak", "tiliaAmurensis", "americanElm",
+               "boxelder", "beech", "cherry", "apple", "downyServiceBerry")
     $trad = Join-Path $Spel "data\maps\trees"
     $mappar = @($arter | ForEach-Object { Join-Path $trad $_ }) + @(Get-ChildItem $trad -Directory |
         Where-Object { $_.Name -match '^(shared|textures)$' } | ForEach-Object { $_.FullName })
