@@ -86,6 +86,12 @@ def write_map(root):
         {"x": 700, "y": -700, "w": 8, "l": 10, "rot": 0, "file": lada, "mod": "FS25_Lador"},
         {"x": -600, "y": -600, "w": 8, "l": 10, "rot": 0, "file": "$moddir$FS25_Egen/bod.xml", "mod": "FS25_Egen",
          "miljo": True}]), encoding="utf-8")
+    # Ett staket (sektionen är hela ladan, 4 sektioner på 40 m) och en dekoration: fasta modeller, inga beroenden.
+    (root / "maps" / NAME / "ritningar.json").write_text(json.dumps([
+        {"kind": "staket", "modell": {"fil": lada, "matt": [10, 2, 0.2], "mitt": [0, 1, 0]}, "luta": True,
+         "points": [[-300, -300], [-260, -300]]},
+        {"kind": "dekoration", "modell": {"fil": "$moddir$FS25_Egen/bod.xml"}, "points": [[-250, -320]], "vridning": 45}]),
+        encoding="utf-8")
     features = [{"type": "Feature", "properties": {"blockid": block, "grdkod_mar": code},
                  "geometry": {"type": "Polygon", "coordinates": [[[E0 + x, N0 + y] for x, y in rect(*r)]]}}
                 for r, block, code in SKIFTEN]
@@ -182,6 +188,8 @@ def check(project):
     assert [d.text for d in ET.fromstring(moddesc).findall(".//dependency")] == ["FS25_Lador"]
     assert placeables.count("FS25_Lador/lada/lada.xml") == 1 and "FS25_Egen" not in placeables
     assert 'name="lada"' in i3d and 'name="bod"' in i3d
+    group = next(g for g in ET.fromstring(i3d).iter("TransformGroup") if g.get("name") == "detaljer")
+    assert len(group) == 5 and len(group.findall(".//ReferenceNode")) == 5        # staketets 4 sektioner, dekorationen
     for f in ("maps/miljo/FS25_Lador/lada/lada.i3d", "maps/miljo/FS25_Lador/lada/vagg.dds",
               "maps/miljo/FS25_Egen/bod.i3d", "maps/miljo/FS25_Egen/bod.i3d.shapes", "maps/miljo/FS25_Egen/vagg.dds"):
         assert f in names, f"{f} saknas i modden"

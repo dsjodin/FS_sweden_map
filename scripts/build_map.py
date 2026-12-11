@@ -73,6 +73,7 @@ import broar  # noqa: E402
 import drawings as drawn  # noqa: E402
 import prefab_trees  # noqa: E402
 import miljobyggnader  # noqa: E402
+import detaljer  # noqa: E402
 import fastigheter  # noqa: E402
 import faltandringar  # noqa: E402
 
@@ -802,25 +803,29 @@ def emit_layer_block(layers_el):
         sub(layers_el, "CombinedOverlayLayer", **C)
 
 
-def write_i3d(ctx, fields, height_at, spawn_pt, trees, sites, water_meshes, bridges, bridge_meshes):
-    """Kartans i3d: fs25-empty-map:s scen med våra marklager, fält, träd, vatten, broar och miljöbyggnader.
-    Returnerar (filerna som i3d-filen pekar på, miljöbyggnaderna som kom in i kartan)."""
+def write_i3d(ctx, fields, height_at, spawn_pt, trees, sites, water_meshes, bridges, bridge_meshes, drawings=()):
+    """Kartans i3d: fs25-empty-map:s scen med våra marklager, fält, träd, vatten, broar, miljöbyggnader, staket
+    och dekorationer. Returnerar (filerna som i3d-filen pekar på, miljöbyggnaderna som kom in i kartan)."""
     # Miljöbyggnader (byggeditorn): fasta modeller i kartans i3d med egen skala, inte placeables (miljobyggnader.py)
     static = [dict(pl, position=[pl["position"][0], site.height, pl["position"][2]])
               for site, pl in sites.edited if pl["miljo"]]
+    # Staket och dekorationer (läget Detaljer): också fasta modeller, inlagda på samma sätt (detaljer.py)
+    details = detaljer.instances(drawings)
     try:
-        static_refs = miljobyggnader.install(ctx.maps_dir, static)
+        static_refs = miljobyggnader.install(ctx.maps_dir, static + detaljer.items(details))
     except miljobyggnader.MiljoError as e:
-        sys.exit("Miljöbyggnaderna nedan går inte att lägga in i kartan. Med krysset för miljöbyggnad ska modden "
-                 "inte behövas, så bygget stoppas i stället för att göra modden till ett beroende:\n" + str(e) +
-                 "\nLadda upp modden under Filer (eller rätta den), eller ta bort krysset så att modden blir ett beroende.")
+        sys.exit("Miljöbyggnaderna, staketen eller dekorationerna nedan går inte att lägga in i kartan. De ska inte "
+                 "kräva modden, så bygget stoppas i stället för att göra modden till ett beroende:\n" + str(e) +
+                 "\nLadda upp modden under Filer (eller rätta den), byt modell, eller ta bort krysset för miljöbyggnad "
+                 "så att modden blir ett beroende.")
     if static:
         print(f"  Miljöbyggnader: {sum(miljobyggnader.item_key(it) in static_refs for it in static)} av {len(static)} "
               "fasta i kartan")
+    detail_refs = detaljer.install(ctx.maps_dir, details, static_refs) if details else {}
     i3d_path = ctx.maps_dir / ctx.cfg.i3d
     local_files = gen_i3d.build(ctx.cfg, str(i3d_path), emit_layers=emit_layer_block)
     add_fields_to_i3d(i3d_path, fields, ctx.world, height_at, spawn_pt, trees, sites.farm, water_meshes,
-                      (bridges, bridge_meshes), (static, static_refs))
+                      (bridges, bridge_meshes), (static, static_refs), (details, detail_refs))
     return local_files, static_refs
 
 
@@ -949,7 +954,7 @@ def build(project, args):
     own_yard = paint_yards(ctx, labels, sites, st.chosen, drawings, osm)
     trees, loose, spawn_pt = place_trees(ctx, osm, cut, sites, own_yard, drawings, sources)
     local_files, static_refs = write_i3d(ctx, st.fields, height_at, spawn_pt, trees, sites, water_meshes,
-                                         bro + trummor, bridge_meshes)
+                                         bro + trummor, bridge_meshes, drawings)
     farm_arr, n_other = write_layers(ctx, dem, labels, osm, drawings, st, properties, sites, own_yard, static_refs)
     ha, placements = write_configs(ctx, farm_arr, n_other, st, properties, sites, static_refs, bro, sources,
                                    height_at, labels, osm)
@@ -1013,7 +1018,7 @@ def load_land(project, world):
 
 
 def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm, water_meshes=(), bridges=((), ()),
-                      static=((), {})):
+                      static=((), {}), details=((), {})):
     import xml.etree.ElementTree as ET
     tree = ET.parse(i3d_path)
     root = tree.getroot()
@@ -1052,6 +1057,9 @@ def add_fields_to_i3d(i3d_path, fields, world, height_at, start_pt, trees, farm,
     water.add_to_i3d(root, water_meshes, world, nid, lambda f: obj.add_file(root, f, files_cache))
     broar.add_to_i3d(root, bridges[0], bridges[1], world, nid, lambda f: obj.add_file(root, f, files_cache))
     miljobyggnader.add_to_i3d(root, static[0], static[1], world, nid, lambda f: obj.add_file(root, f, files_cache))
+    n = detaljer.add_to_i3d(root, details[0], details[1], world, height_at, nid, lambda f: obj.add_file(root, f, files_cache))
+    if details[0]:
+        print(f"  Staket och dekorationer: {n} av {len(details[0])} modeller i kartan")
     ET.indent(root, space="  ")
     tree.write(i3d_path, encoding="iso-8859-1", xml_declaration=True)
 

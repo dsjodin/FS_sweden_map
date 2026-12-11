@@ -5,6 +5,7 @@
   import House from '@lucide/svelte/icons/house';
   import { onMount } from 'svelte';
   import { isArea, isHeightDrawing, isNet, isWaterLine, openFields, openLand, replacedIds } from '../lib/actions';
+  import { DECORATION, decorationCorners, isDetail, layout, modelRef, SECTION } from '../lib/detaljer';
   import { plain } from '../lib/plain.svelte';
   import { allBridges, rect } from '../lib/bridges';
   import { api } from '../lib/api';
@@ -66,7 +67,26 @@
   function buildings(): Building3D[] {
     return editor.placed.map((p): Building3D => ({ x: p.x, y: p.y, rot: p.rot, w: p.w, l: p.l, file: p.file, scale: p.miljo ? p.skala : undefined,
       colors: p.miljo ? p.farger : undefined }))
-      .concat(builtBuildings());                   // mottagningen och spelets gårdsbyggnader, som bygget sätter ut
+      .concat(builtBuildings())                    // mottagningen och spelets gårdsbyggnader, som bygget sätter ut
+      .concat(details());
+  }
+  /** Staketens sektioner och stolpar och dekorationerna (detaljer.ts), som bygget lägger ut dem. */
+  function details(): Building3D[] {
+    if (!ui.layers.detaljer) return [];
+    const out: Building3D[] = [];
+    for (const d of editor.drawings) {
+      if (!isDetail(d)) continue;
+      const sizeOf = (ref: string) => {
+        const m = [d.modell, d.stolpe].find(x => x && modelRef(x) === ref);
+        return (m?.matt || (d.kind === 'dekoration' ? DECORATION : [SECTION, 1, 0.2])) as [number, number, number];
+      };
+      for (const it of layout(d)) {
+        const size = sizeOf(it.ref);
+        out.push({ x: it.x, y: it.y, rot: it.rot, w: size[0], l: size[2], file: it.ref, scale: it.skala,
+                   detail: { mitt: it.mitt, alfa: it.alfa, ends: it.ends, lyft: it.lyft, size } });
+      }
+    }
+    return out;
   }
   /** Spelets fordon står som data/vehicles/… i sparfilen; modellerna hämtas som $data/…. */
   const gameFile = (f: string) => (f.startsWith('data/') ? '$' + f : f);
@@ -130,6 +150,7 @@
     }
     for (const ln of genOutline()) { lines.push({ pts: ln.pts, color: SEL, closed: ln.closed }); ln.pts.forEach(p => points.push({ p, color: 0xffffff })); }
     if (sel?.kind === 'placed') lines.push({ pts: corners(sel.p), color: SEL, closed: true });
+    if (sel?.kind === 'drawing' && sel.d.kind === 'dekoration') { const c = decorationCorners(sel.d); if (c) lines.push({ pts: c, color: SEL, closed: true }); }
     if (sel?.kind === 'bridge') { const b = allBridges().find(x => x.id === sel.id); if (b) lines.push({ pts: rect(b), color: SEL, closed: true }); }
     if (sel?.kind === 'foot') lines.push({ pts: sel.b.poly, color: SEL, closed: true });
     if (sel?.kind === 'vehicle') {
@@ -209,6 +230,7 @@
   // Varje del byggs om bara när det den visar har ändrats: att dra i ett fälts hörn ska inte bygga om träden.
   const TREES = new Set(['träd', 'trädrad', 'plantering']);
   $effect(() => { if (ready && visible) { JSON.stringify([editor.placed, editor.start]); void editor.data?.sites; schedule('b'); } });
+  $effect(() => { if (ready && visible) { JSON.stringify(editor.drawings.filter(isDetail)); void ui.layers.detaljer; schedule('b'); } });
   $effect(() => {
     if (!ready || !visible) return;
     JSON.stringify(editor.drawings.filter(d => TREES.has(d.kind) || (d.kind === 'yta' && d.type === 'inga träd')));
@@ -254,7 +276,7 @@
     JSON.stringify(overlayLive());
     schedule('l');
   });
-  $effect(() => { if (s) s.pickModels = editor.mode === 'bygg' || editor.mode === 'trad' || editor.mode === 'fordon'; });
+  $effect(() => { if (s) s.pickModels = editor.mode === 'bygg' || editor.mode === 'trad' || editor.mode === 'fordon' || editor.mode === 'detalj'; });
 
   $effect(() => {
     if (!mounted || !s) return;

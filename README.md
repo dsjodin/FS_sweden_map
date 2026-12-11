@@ -35,8 +35,8 @@ kartan, och guiden för kartan tar det sedan steg för steg:
 3. **Hämta och bygg**: Jordbruksverkets fält, Lantmäteriets höjdmodell, marktäcke och träd, sedan kartan
    och kontrollkartan, med status för varje steg.
 
-Sedan öppnas kartan i editorn. Där sätts byggnader ut och mark, vägar, vatten, träd, startgård och fält
-ritas eller ändras. Moddar, spelets filer och sparfiler laddas upp under **Filer**, och kartan laddas ner
+Sedan öppnas kartan i editorn. Där sätts byggnader, staket och dekorationer ut och mark, vägar, vatten, träd,
+startgård och fält ritas eller ändras. Moddar, spelets filer och sparfiler laddas upp under **Filer**, och kartan laddas ner
 därifrån och provas i spelet. Kartväljaren i editorns verktygsfält byter karta. Därmed behövs varken scp
 eller ssh i det dagliga arbetet.
 

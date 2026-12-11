@@ -14,6 +14,7 @@ Modeller anges som i spelets XML-filer:
     $moddir$FS25_Modd/placeable/lada.xml     en byggnad ur en modd (som i mod_katalog.py)
     $moddir$FS25_Modd/modell/lada.i3d        en i3d-fil ur en modd
     $data/maps/trees/oak/oak_stage04.i3d     spelets egna filer (data/spel/)
+    $moddir$FS25_Staket/staket.xml#0>2       en del av modellen: noden 0>2 i i3d-filens scen (split_part)
 
 Användning:
     python scripts/modeller.py --katalog              alla byggnader i moddkatalogen
@@ -173,6 +174,66 @@ def i3d_of(src, ref):
     return f"$moddir${mod}/{rel}" if mod else Source.join(ref, rel)
 
 
+# --- Delar av en modell ---------------------------------------------------------------------------
+# En del är en nod i i3d-filens <Scene> med sina barn, till exempel en stolpe eller en staketsektion ur en modell
+# som har alla delar i samma fil. Noden anges som en väg av index bland barnen, räknat från 0: "0>2" är tredje
+# barnet till scenens första nod. Referensen till delen är modellens referens och vägen: "$moddir$Modd/a.xml#0>2".
+PART_SEP = "#"
+MAX_PARTS = 400                                  # högst så många noder i listan över delar
+
+
+def split_part(ref):
+    """(modellens referens, nodens väg eller None) ur en referens med eller utan del."""
+    base, sep, path = ref.partition(PART_SEP)
+    return base, (path if sep and path else None)
+
+
+def find_node(scene, path):
+    """Noden på vägen "0>2>1" under <Scene>, eller ModelError."""
+    node = scene
+    for part in path.split(">"):
+        kids = list(node)
+        try:
+            node = kids[int(part)]
+        except (ValueError, IndexError):
+            raise ModelError(f"delen {path} finns inte i modellen") from None
+    return node
+
+
+def part_root(node):
+    """Delen som egen rot: en kopia av noden utan förflyttning (vridning och skala står kvar) och synlig, så att
+    den ligger i origo med samma ram i 3D-vyn (convert) och i kartan (detaljer.py)."""
+    import copy
+    root = copy.deepcopy(node)
+    root.attrib.pop("translation", None)
+    root.attrib.pop("visibility", None)
+    return root
+
+
+def list_parts(ref):
+    """Noderna i modellens scen, för byggeditorns val av del: [{nod, namn, djup, former}], former = antal synliga
+    former under noden (0 för tomma noder och kollisioner)."""
+    base, _ = split_part(ref)
+    src = Source(base)
+    root = ET.fromstring(src.read(i3d_of(src, base)))
+    scene = root.find("Scene")
+    if scene is None:
+        raise ModelError("i3d-filen saknar <Scene>")
+    out = []
+
+    def walk(node, path, depth):
+        for i, k in enumerate(node):
+            if len(out) >= MAX_PARTS:
+                return
+            p = f"{path}>{i}" if path else str(i)
+            out.append({"nod": p, "namn": k.get("name") or k.tag, "djup": depth,
+                        "former": len(visible_shapes_of(k, show_hidden=True))})
+            if depth < 3:
+                walk(k, p, depth + 1)
+    walk(scene, "", 0)
+    return out
+
+
 # --- Avkodning (eget program under GPL-3) ---------------------------------------------------------
 def decode_shapes(data):
     """Formerna i en .i3d.shapes-fil, avkodade av tools/i3d_gpl/i3d_avkoda.py i en egen process."""
@@ -251,6 +312,13 @@ def visible_shapes(scene, show_hidden=False):
     for top in scene:
         walk(top, np.eye(4))
     return out
+
+
+def visible_shapes_of(node, show_hidden=False):
+    """Som visible_shapes, för en enda nod och det under den."""
+    holder = ET.Element("Scene")
+    holder.append(node)
+    return visible_shapes(holder, show_hidden)
 
 
 # --- Materialens färg ------------------------------------------------------------------------------
@@ -699,6 +767,7 @@ def read_texture(src, i3d_ref, filename):
 def convert(ref, dst, colors=None):
     """Gör om modellen ref till GLB-filen dst, med egna färger på materialen (farger.py). Returnerar en
     rapport (dict)."""
+    ref, part = split_part(ref)
     src = Source(ref)
     i3d_ref = i3d_of(src, ref)
     root = ET.fromstring(src.read(i3d_ref))
@@ -731,10 +800,15 @@ def convert(ref, dst, colors=None):
     scene = root.find("Scene")
     if scene is None:
         raise ModelError("i3d-filen saknar <Scene>")
+    if part:                                     # bara delen, i origo (part_root)
+        one = ET.Element("Scene")
+        one.append(part_root(find_node(scene, part)))
+        scene = one
     tex = Textures(src, i3d_ref, files)
     glb = GLB()
     mat_index = {}
     n_tris = 0
+    lo, hi = np.full(3, np.inf), np.full(3, -np.inf)       # modellens utbredning (bbox) i dess egen ram
     found = visible_shapes(scene)
     variants = not any(sid in shapes for sid, _, _ in found)
     if variants:                                 # allt dolt: spelet tänder en variant, visa alla
@@ -772,6 +846,8 @@ def convert(ref, dst, colors=None):
             n_tris += len(idx) // 3
         if not prims:
             continue
+        world = s["pos"].astype(np.float64) @ m[:3, :3].T + m[:3, 3]
+        lo, hi = np.minimum(lo, world.min(axis=0)), np.maximum(hi, world.max(axis=0))
         glb.g["meshes"].append({"name": s["name"], "primitives": prims})
         glb.g["nodes"].append({"name": s["name"], "mesh": len(glb.g["meshes"]) - 1,
                                "matrix": m.T.flatten().tolist()})          # glTF: kolumnvis
@@ -788,7 +864,8 @@ def convert(ref, dst, colors=None):
     return {"ok": True, "i3d": i3d_ref, "format": version, "former": len(glb.g["nodes"]), "trianglar": n_tris,
             "texturer": len(glb.g["images"]), "saknade_texturer": sorted(tex.missing)[:10],
             "antal_saknade": len(tex.missing), "spelfiler": sorted(tex.game), "varianter": variants,
-            "avkodningsfel": decode_errors[:5], "kb": dst.stat().st_size // 1024}
+            "avkodningsfel": decode_errors[:5], "kb": dst.stat().st_size // 1024,
+            "bbox": [[round(float(v), 3) for v in lo], [round(float(v), 3) for v in hi]]}
 
 
 # --- Cache ----------------------------------------------------------------------------------------
@@ -839,7 +916,7 @@ def ensure(ref, colors=None):
     with one:
         with _lock:
             idx = index()
-            if key in idx and dst.exists():
+            if key in idx and dst.exists() and "bbox" in idx[key]:     # utan bbox: gjord före detaljerna
                 return idx[key]
             if key in _failed and time.time() - _failed[key][0] < RETRY:
                 gone = _failed[key][1].get("saknad")
@@ -962,7 +1039,7 @@ def material_areas(src, i3d_ref, root):
 def map_game_files(project_dir):
     """Spelets byggnader och maskiner ($data/...) som kartan själv använder: byggnaderna vid
     spannmålsmottagningen (start.json), spelets byggnader i byggnader.json, objekten ur sparfilen
-    (placeringar.json) och maskinerna (fordon.xml, fordon_andringar.json). Då hämtar spel_export.ps1 -Server
+    (placeringar.json), staketen och dekorationerna (ritningar.json) och maskinerna (fordon.xml, fordon_andringar.json). Då hämtar spel_export.ps1 -Server
     deras modeller utan att 3D-vyn först måste ha försökt visa dem."""
     def load(name, empty):
         try:
@@ -973,6 +1050,8 @@ def map_game_files(project_dir):
     files = [b.get("file") for b in load("start.json", {}).get("mottagning_byggnader") or [] if isinstance(b, dict)]
     files += [b.get("file") for b in load("byggnader.json", []) if isinstance(b, dict) and not b.get("mod")]
     files += [b.get("filename") for b in load("placeringar.json", []) if isinstance(b, dict)]
+    files += [m.get("fil") for d in load("ritningar.json", []) if isinstance(d, dict) and d.get("kind") in ("staket", "dekoration")
+              for m in (d.get("modell"), d.get("stolpe")) if isinstance(m, dict)]      # staket och dekorationer
     vehicles = [b.get("file") for b in load("fordon_andringar.json", {}).get("nya") or [] if isinstance(b, dict)]
     try:                                         # maskinerna i sparfilen (fordon.read läser samma fil)
         root = ET.parse(Path(project_dir) / "fordon.xml").getroot()

@@ -7,6 +7,7 @@ import { corners, curve, distToLine, farmCorners, inside, nearestOnSegment, tree
 /** Ytan av en polygon, m². */
 const polyArea = (pts: Pt[]) => Math.abs(pts.reduce((s, [x, y], i) => { const [u, v] = pts[(i + 1) % pts.length]; return s + x * v - u * y; }, 0)) / 2;
 import { noTreeTest } from './plain.svelte';
+import { decorationCorners } from './detaljer';
 import { editor } from './state.svelte';
 import type { BaseField, Bridge, Building, Drawing, Field, GenRoad, GenWater, LandArea, Placed, Pt, SavegamePlacement } from './types';
 import { millBuildings, millCorners, shownMill } from './falt';
@@ -67,7 +68,7 @@ export function handles(p: Pt, tol: number): Hit | null {
   if (s?.kind !== 'drawing' || !s.d.points) return null;
   const d = s.d, m = editor.mode, P = s.d.points;
   const editable = (m === 'mala' && d.kind === 'yta') || (m === 'vag' && isNet(d))
-    || (m === 'trad' && (d.kind === 'trädrad' || d.kind === 'plantering'));
+    || (m === 'trad' && (d.kind === 'trädrad' || d.kind === 'plantering')) || (m === 'detalj' && d.kind === 'staket');
   if (!editable) return null;
   const h = onLine(p, P, isArea(d), tol);
   if (!h) return null;
@@ -152,6 +153,17 @@ export function hitTest(p: Pt, tol: number): Hit | null {
         if (!near(p, [x, y], Math.max(treeRadius(stage), tol * 0.6))) continue;
         if (gone(x, y)) continue;
         return { kind: 'gentree', x, y, stage, rot: rot ?? treeTurn(x, y) };
+      }
+      return null;
+    }
+    case 'detalj': {                                          // dekorationerna ligger ovanpå staketen
+      for (let i = editor.drawings.length - 1; i >= 0; i--) {
+        const d = editor.drawings[i], c = decorationCorners(d);
+        if (c && d.points && (inside(p, c) || near(p, d.points[0], tol))) return { kind: 'drawing', d };
+      }
+      for (let i = editor.drawings.length - 1; i >= 0; i--) {
+        const d = editor.drawings[i];
+        if (d.kind === 'staket' && d.points && d.points.length >= 2 && distToLine(p, d.points) <= Math.max(tol, 1)) return { kind: 'drawing', d };
       }
       return null;
     }

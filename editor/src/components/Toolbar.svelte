@@ -73,7 +73,7 @@
   <div class="row2" role="toolbar" aria-label="Verktyg">
     {#each tools as t (t.id)}
       <button class="tool" class:on={editor.tool === t.id} title={t.help}
-              onclick={() => { if (t.id === 'fri' || t.id === 'nyfordon') ui.catalogOpen = true; else editor.setTool(t.id); }}>
+              onclick={() => ui.pickTool(t.id)}>
         <t.icon size={16} /><span>{t.label}</span><kbd>{t.key}</kbd>
       </button>
     {/each}

@@ -4,6 +4,7 @@ import type { Component } from 'svelte';
 import Box from '@lucide/svelte/icons/box';
 import Brush from '@lucide/svelte/icons/brush';
 import Eraser from '@lucide/svelte/icons/eraser';
+import Fence from '@lucide/svelte/icons/fence';
 import Flag from '@lucide/svelte/icons/flag';
 import House from '@lucide/svelte/icons/house';
 import Lasso from '@lucide/svelte/icons/lasso';
@@ -12,6 +13,7 @@ import MousePointer2 from '@lucide/svelte/icons/mouse-pointer-2';
 import PaintBucket from '@lucide/svelte/icons/paint-bucket';
 import PenTool from '@lucide/svelte/icons/pen-tool';
 import Plus from '@lucide/svelte/icons/plus';
+import Armchair from '@lucide/svelte/icons/armchair';
 import Route from '@lucide/svelte/icons/route';
 import Tractor from '@lucide/svelte/icons/tractor';
 import TreeDeciduous from '@lucide/svelte/icons/tree-deciduous';
@@ -80,6 +82,13 @@ export const MODES: ModeDef[] = [
       help: 'Klicka punkt för punkt tvärs över fältet, dubbelklicka eller Enter avslutar. Längs linjen blir det en ren på 3 m.' },
     { id: 'ihop', label: 'Slå ihop', key: 'H', icon: Merge,
       help: 'Välj ett fält, klicka sedan på grannfältet. De måste ligga intill varandra, utan väg eller dike emellan.' },
+  ] },
+  { id: 'detalj', label: 'Detaljer', key: '8', icon: Fence, tools: [
+    select('Klicka på ett staket eller en dekoration. Dra en dekoration för att flytta den, dra staketets punkter för att ändra linjen.'),
+    { id: 'staket', label: 'Staket', key: 'S', icon: Fence,
+      help: 'Välj sektionen i katalogen och klicka punkt för punkt längs staketet. Dubbelklicka eller Enter avslutar.' },
+    { id: 'dekoration', label: 'Dekoration', key: 'D', icon: Armchair,
+      help: 'Välj modellen i katalogen och klicka i kartan, en gång för varje. Esc slutar.' },
   ] },
 ];
 

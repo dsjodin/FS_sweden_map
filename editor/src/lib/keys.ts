@@ -54,7 +54,7 @@ export function onKey(e: KeyboardEvent) {
   if ((k === 'e' || k === 'E') && (s || editor.mode === 'start')) { rotateSelected(big ? 15 : 1); return done(); }
   if ((k === 'f' || k === 'F') && s?.kind === 'placed') { rotateSelected(180); return done(); }
   if (t) {
-    if (t.id === 'fri' || t.id === 'nyfordon') ui.catalogOpen = true; else editor.setTool(t.id);
+    ui.pickTool(t.id);
     return done();
   }
   if (k === 'c' || k === 'C') { ui.claudeOpen = !ui.claudeOpen; if (ui.claudeOpen && !claude.status) claude.init(); return done(); }

@@ -234,6 +234,9 @@ class H(BaseHTTPRequestHandler):
             from urllib.parse import parse_qs, urlparse
             q = parse_qs(urlparse(self.path).query)
             return self.send(200, json.dumps(PREV.window(float(q["x"][0]), float(q["y"][0]), float(q["r"][0])) or {"ok": False}).encode())
+        if p.startswith("/api/delar"):                     # modellens noder (modeller.list_parts)
+            return self.send(200, json.dumps({"ok": True, "delar": [{"nod": "0", "namn": "staket", "djup": 0, "former": 2},
+                {"nod": "0>0", "namn": "stolpe", "djup": 1, "former": 1}, {"nod": "0>1", "namn": "sektion", "djup": 1, "former": 1}]}).encode())
         if p.startswith("/api/modell") or p.startswith("/api/tradmodell"):
             return self.send(200, b'{"ok": false, "fel": "inga modeller i testet", "fil": "x.glb"}')
         if p.startswith("/prev/"):

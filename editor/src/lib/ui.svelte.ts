@@ -5,7 +5,7 @@ import type { MapFile, PreviewMeta } from './types';
 
 export type Base = 'marklager' | 'overview' | 'ortofoto' | 'markomraden' | 'preview' | 'none';
 export type Layer = 'foot' | 'areas' | 'land' | 'net' | 'placed' | 'trees' | 'genTrees' | 'vehicles' | 'start' | 'ortho'
-  | 'sparfil' | 'falt' | 'warn' | 'hojdandring';
+  | 'sparfil' | 'falt' | 'warn' | 'hojdandring' | 'detaljer';
 
 function stored<T>(key: string, fallback: T): T {
   try { const v = localStorage.getItem('byggeditor2.' + key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; }
@@ -15,15 +15,16 @@ function store(key: string, v: unknown) { try { localStorage.setItem('byggeditor
 class UI {
   base = $state<Base>(stored('base', 'preview'));
   layers = $state<Record<Layer, boolean>>({ foot: true, areas: true, land: true, net: true, placed: true, trees: true, genTrees: true,
-                                            vehicles: true, start: true, ortho: false, sparfil: true, falt: true, warn: true, hojdandring: true,
+                                            vehicles: true, start: true, ortho: false, sparfil: true, falt: true, warn: true, hojdandring: true, detaljer: true,
                                             ...stored('layers', {}) });
   orthoOpacity = $state<number>(stored('orthoOpacity', 0.4));
   theme = $state<'ljust' | 'mörkt' | 'system'>(stored('theme', 'system'));
   zoom = $state(0);
 
   catalogOpen = $state(false);
-  /** Katalogen öppnad för att lägga till en byggnad vid spannmålsmottagningen (Start-läget). */
-  catalogFor = $state<'mottagning' | null>(null);
+  /** Katalogen öppnad för att lägga till en byggnad vid spannmålsmottagningen (Start-läget), eller för att välja
+   *  modellen till ett staket, en stolpe eller en dekoration (läget Detaljer, actions.pickDetailModel). */
+  catalogFor = $state<'mottagning' | 'staket' | 'dekoration' | 'stolpe' | 'modell' | null>(null);
   shortcutsOpen = $state(false);
   logOpen = $state(false);
   claudeOpen = $state(false);
@@ -47,6 +48,16 @@ class UI {
   async refreshMapFile() {
     try { this.mapFile = await api.mapFile(); } catch { /* servern utan /api/karta: ingen knapp */ }
   }
+
+  /** Ett verktyg ur verktygsfältet eller tangentbordet: de som behöver en modell öppnar katalogen. */
+  pickTool(id: string) {
+    if (id === 'fri' || id === 'nyfordon') { this.catalogOpen = true; return; }
+    editor.setTool(id);
+    const need = id === 'staket' ? !editor.opts.fenceModel : id === 'dekoration' ? !editor.opts.decoModel : false;
+    if (need && editor.tool === id) { this.catalogFor = id as 'staket' | 'dekoration'; this.catalogOpen = true; }
+  }
+  /** Katalogen för läget Detaljer: modellen till nya staket eller dekorationer, eller till det valda. */
+  chooseModel(what: 'staket' | 'dekoration' | 'stolpe' | 'modell') { this.catalogFor = what; this.catalogOpen = true; }
 
   persist() {
     store('base', this.base); store('layers', this.layers); store('orthoOpacity', this.orthoOpacity); store('theme', this.theme);

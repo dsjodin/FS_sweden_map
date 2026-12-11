@@ -15,7 +15,7 @@
   ] as [Base, string, boolean][]).filter(b => b[2]));
   const LAYERS: [Layer, string][] = [
     ['foot', 'Verkliga byggnader'], ['placed', 'Placerade byggnader'], ['areas', 'Ritade ytor'], ['land', 'Fält och tomter från bygget'], ['net', 'Vägar och vatten'],
-    ['trees', 'Utsatta träd och rader'], ['genTrees', 'Träd från bygget'], ['start', 'Startgård och fält'], ['vehicles', 'Maskiner'],
+    ['trees', 'Utsatta träd och rader'], ['genTrees', 'Träd från bygget'], ['detaljer', 'Staket och dekorationer'], ['start', 'Startgård och fält'], ['vehicles', 'Maskiner'],
     ['sparfil', 'Objekt från sparfilen'], ['falt', 'Fältens grödor (Fält)'], ['warn', 'Varningar'],
     ['hojdandring', 'Höjdändringar (Mark)'],
   ];
@@ -25,6 +25,7 @@
     land: new Set((editor.data?.fieldsBase || []).map(f => f.id)).size + (editor.data?.landAreas?.length ?? 0),
     net: (editor.data?.roads.length ?? 0) + editor.drawings.filter(d => d.kind === 'väg' || d.kind === 'vatten').length,
     trees: editor.drawings.filter(d => d.kind === 'träd' || d.kind === 'trädrad' || d.kind === 'plantering').length,
+    detaljer: editor.drawings.filter(d => d.kind === 'staket' || d.kind === 'dekoration').length,
     genTrees: editor.data?.genTrees.length ?? 0, start: editor.data?.fields.length ?? 0, vehicles: editor.data?.vehicles.length ?? 0,
     sparfil: editor.data?.placements?.length ?? 0, falt: editor.FE.groda.length + editor.FE.dela.length + editor.FE.sla_ihop.length,
     warn: currentWarnings().length,

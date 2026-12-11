@@ -1,7 +1,8 @@
 // Verktygen. 2D-kartan och 3D-vyn skickar mushändelser hit i kartans koordinater, med det som
 // träffades (hittest.ts eller en modell i 3D). Verktygen vet inte vilken vy händelsen kom ifrån.
 import {
-  addVehicle, adoptGenTree, adoptSelected, finishBrush, finishCloneStroke, finishHeightStroke, finishCurrent, lassoFill, newPlanting, newRoad, newWater, placeFree,
+  addVehicle, adoptGenTree, adoptSelected, finishBrush, finishCloneStroke, finishHeightStroke, finishCurrent, lassoFill, newFence, newPlanting, newRoad, newWater,
+  placeDecoration, placeFree,
   removeGenTree, removePoint, snapPoint,
 } from './actions';
 import { fit, inside } from './geo';
@@ -129,7 +130,7 @@ export function down(ev: PointerEv): boolean {
     case 'drawing': {
       const already = editor.sel?.kind === 'drawing' && editor.sel.d === hit.d;
       editor.sel = { kind: 'drawing', d: hit.d, pt: -1 };
-      if (hit.d.kind === 'träd' && hit.d.points) {
+      if ((hit.d.kind === 'träd' || hit.d.kind === 'dekoration') && hit.d.points) {
         const d = hit.d;
         drag = { move: q => { d.points![0] = round(q); }, end: () => editor.commit('drawings') };
       } else if (already && editor.mode === 'mala' && (hit.d.kind === 'yta' || isHeightDrawing(hit.d)) && hit.d.points) {
@@ -226,11 +227,13 @@ export function click(ev: PointerEv) {
     return;
   }
   if (t === 'mottagning') { placeMill(p); editor.tool = 'valj'; return; }
-  if (['yta', 'väg', 'vatten', 'trädrad', 'plantering'].includes(t)) {
+  if (t === 'dekoration') { placeDecoration(p); return; }       // en för varje klick, tills Esc
+  if (t === 'staket' && !editor.current && !editor.opts.fenceModel) return;
+  if (['yta', 'väg', 'vatten', 'trädrad', 'plantering', 'staket'].includes(t)) {
     if (!editor.current) editor.current = t === 'yta' ? { kind: 'yta', type: editor.opts.areaType, points: [],
                                                           ...(editor.opts.areaType === 'gräshöjd' ? { grashojd: editor.opts.grassKind } : {}),
                                                           ...(['höjd', 'åkerholme'].includes(editor.opts.areaType) ? { terrang: { ...TERRAIN_NEW } } : {}) }
-      : t === 'väg' ? newRoad() : t === 'vatten' ? newWater() : newPlanting(t as 'trädrad' | 'plantering');
+      : t === 'väg' ? newRoad() : t === 'vatten' ? newWater() : t === 'staket' ? newFence() : newPlanting(t as 'trädrad' | 'plantering');
     editor.current.points!.push(t === 'väg' ? snapPoint(p, null) : p);
     return;
   }
