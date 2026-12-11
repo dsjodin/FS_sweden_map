@@ -20,6 +20,7 @@
   import { FRUIT_COLOR, cropOf, fruitOf, millBuildings, millCorners, millTriggerPoint, outsideMill, shownMill } from '../lib/falt';
   import { isRemoved, placements, sgInfo, sgPose } from '../lib/sparfil';
   import { currentWarnings } from '../lib/warnings';
+  import { decorationCorners, fencePlan } from '../lib/detaljer';
 
   let { visible = true }: { visible?: boolean } = $props();
   let el: HTMLDivElement;
@@ -348,6 +349,32 @@
     }
   });
 
+  // --- Staket och dekorationer (läget Detaljer) --------------------------------------------------
+  const FENCE = '#8d5a2b', DECO = '#c2185b';
+  $effect(() => {
+    if (!ready) return;
+    const g = group('detaljer'), canvas = rend('detaljer'); g.clearLayers();
+    if (!ui.layers.detaljer) return;
+    const sel = editor.sel, on = editor.mode === 'detalj';
+    void ui.zoom;
+    for (const d of editor.drawings) {
+      const isSel = sel?.kind === 'drawing' && sel.d === d;
+      if (d.kind === 'staket' && d.points && d.points.length >= 2) {
+        if (isSel) L.polyline(d.points.map(ll), { renderer: canvas, interactive: false, color: SEL, weight: 9, opacity: 0.6 }).addTo(g);
+        L.polyline(d.points.map(ll), { renderer: canvas, interactive: false, color: FENCE, weight: on ? 3.5 : 2.5 }).addTo(g);
+        if (ui.zoom >= 0) for (const [q] of fencePlan(d).joints)        // skarvarna, där stolparna står
+          L.circleMarker(ll(q), { renderer: canvas, interactive: false, radius: d.stolpe ? 3 : 2, color: FENCE, weight: 1,
+            fillColor: d.stolpe ? FENCE : '#fff', fillOpacity: 1 }).addTo(g);
+      } else if (d.kind === 'dekoration' && d.points?.length) {
+        const c = decorationCorners(d);
+        if (c) L.polygon(c.map(ll), { renderer: canvas, interactive: false, color: isSel ? SEL : DECO, weight: isSel ? 3 : 1.5,
+          fillColor: DECO, fillOpacity: on ? 0.55 : 0.35 }).addTo(g);
+        L.circleMarker(ll(d.points[0]), { renderer: canvas, interactive: false, radius: 3, color: isSel ? SEL : DECO, weight: 1.5,
+          fillColor: '#fff', fillOpacity: 1 }).addTo(g);
+      }
+    }
+  });
+
   // --- Startgård och fält, maskiner ------------------------------------------------------------
   $effect(() => {
     if (!ready) return;
@@ -448,7 +475,8 @@
     }
     if (sel?.kind === 'drawing' && sel.d.points) {
       const d = sel.d, m = editor.mode, P = sel.d.points;
-      const editable = (m === 'mala' && d.kind === 'yta') || (m === 'vag' && isNet(d)) || (m === 'trad' && (d.kind === 'trädrad' || d.kind === 'plantering'));
+      const editable = (m === 'mala' && d.kind === 'yta') || (m === 'vag' && isNet(d)) || (m === 'trad' && (d.kind === 'trädrad' || d.kind === 'plantering'))
+        || (m === 'detalj' && d.kind === 'staket');
       if (editable) {
         const n = P.length, closed = isArea(d);
         if (m !== 'trad') for (let i = 0; i < (closed ? n : n - 1); i++) {

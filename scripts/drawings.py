@@ -65,6 +65,9 @@ Kanterna (maps/<namn>/kanter.json, se build_map.apply_edges) gäller hela kartan
 
 Träd ({"kind": "träd", "type": "oak_stage04", "art": "oak", "points": [[x, y]]}): ett träd av vald
 art och storlek på platsen, oavsett vad som finns där. Trädrader och planteringar: se planted().
+
+Staket ({"kind": "staket", "modell": {...}, "points": linje, ...}) och dekorationer ({"kind": "dekoration",
+"modell": {...}, "points": [[x, y]], ...}): fasta modeller i kartan, se detaljer.py.
 """
 import hashlib
 import json
@@ -288,6 +291,10 @@ def parse(items, world):
         elif d.get("kind") == "plantering" and len(pts) >= 3 and d.get("type"):
             geom = Polygon(pts).buffer(0)
         elif d.get("kind") == "träd" and pts and d.get("type") and d.get("art"):
+            geom = Point(pts[0])
+        elif d.get("kind") == "staket" and len(pts) >= 2 and (d.get("modell") or {}).get("fil"):
+            geom = LineString(pts)
+        elif d.get("kind") == "dekoration" and pts and (d.get("modell") or {}).get("fil"):
             geom = Point(pts[0])
         elif d.get("kind") == HEIGHT_STROKE and pts and float(d.get("meter") or 0) and float(d.get("bredd") or 0) > 0:
             geom = LineString(pts) if len(pts) >= 2 else Point(pts[0])   # ett klick utan dragning blir en rund kulle

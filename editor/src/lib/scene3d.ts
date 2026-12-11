@@ -138,6 +138,10 @@ function segIndex(lines: { pts: Pt[]; half: number; closed?: boolean }[], cx: nu
 export interface Building3D {
   x: number; y: number; rot: number; w: number; l: number; file?: string; scale?: [number, number, number];
   colors?: Record<string, string>;      // miljöbyggnadens egna färger per material (farger.py)
+  /** Staketets sektion eller stolpe, eller en dekoration (detaljer.ts): som detaljer.add_to_i3d i bygget,
+   *  flytt · vridning(y) · lutning(z, ur markens höjd i ends) · alfa(y) · skala · (−mitt). size: modellens mått
+   *  (x, y, z) för lådan tills modellen har laddats. */
+  detail?: { mitt: [number, number]; alfa: number; ends: [Pt, Pt] | null; lyft: number; size: [number, number, number] };
 }
 export interface Vehicle3D { x: number; y: number; rot: number; w: number; l: number; file?: string }
 /** Färgvalet som en fast sträng (sorterat), för cachen och servern: '' utan färger. */
@@ -771,9 +775,32 @@ export class Scene3D {
     const roofGeo = new THREE.ExtrudeGeometry(roofShape, { depth: 1, bevelEnabled: false }).translate(0, 0, -0.5);
     const roofs = new THREE.InstancedMesh(roofGeo, new THREE.MeshLambertMaterial({ color: 0x3b3b3b }), list.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-    const place = (b: Building3D) => new THREE.Matrix4().compose(new THREE.Vector3(b.x, this.heightAt(b.x, b.y), -b.y),
+    const rad = (deg: number) => (deg * Math.PI) / 180, zAxis = new THREE.Vector3(0, 0, 1);
+    const detailMatrix = (b: Building3D) => {
+      const dt = b.detail!;
+      let y = this.heightAt(b.x, b.y), pitch = 0;
+      if (dt.ends) {
+        const [[ax, ay], [bx, by]] = dt.ends, ha = this.heightAt(ax, ay), hb = this.heightAt(bx, by);
+        y = (ha + hb) / 2; pitch = Math.atan2(hb - ha, Math.hypot(bx - ax, by - ay) || 1);
+      }
+      return new THREE.Matrix4().makeTranslation(b.x, y + dt.lyft, -b.y)
+        .multiply(new THREE.Matrix4().makeRotationY(rad(b.rot)))
+        .multiply(new THREE.Matrix4().makeRotationAxis(zAxis, pitch))
+        .multiply(new THREE.Matrix4().makeRotationY(rad(dt.alfa)))
+        .multiply(new THREE.Matrix4().makeScale(...(b.scale || [1, 1, 1])))
+        .multiply(new THREE.Matrix4().makeTranslation(-dt.mitt[0], 0, -dt.mitt[1]));
+    };
+    const place = (b: Building3D) => b.detail ? detailMatrix(b) : new THREE.Matrix4().compose(new THREE.Vector3(b.x, this.heightAt(b.x, b.y), -b.y),
       new THREE.Quaternion().setFromAxisAngle(up, (b.rot * Math.PI) / 180), new THREE.Vector3(...(b.scale || [1, 1, 1])));
+    const flat = new THREE.Matrix4().makeScale(0, 0, 0);
     list.forEach((b, i) => {
+      if (b.detail) {                                     // en låda med modellens mått tills modellen har laddats
+        const [sx, sy, sz] = b.detail.size;
+        walls.setMatrixAt(i, detailMatrix(b).multiply(new THREE.Matrix4().makeTranslation(b.detail.mitt[0], 0, b.detail.mitt[1]))
+          .multiply(new THREE.Matrix4().makeScale(Math.max(sx, 0.05), Math.max(sy, 0.05), Math.max(sz, 0.05))));
+        roofs.setMatrixAt(i, flat);
+        return;
+      }
       const gy = this.heightAt(b.x, b.y), wall = Math.max(3, Math.min(8, Math.min(b.w, b.l) * 0.45));
       q.setFromAxisAngle(up, (b.rot * Math.PI) / 180);
       walls.setMatrixAt(i, m.compose(p.set(b.x, gy, -b.y), q, s.set(b.w, wall, b.l)));

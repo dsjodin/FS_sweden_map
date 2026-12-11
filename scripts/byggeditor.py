@@ -489,6 +489,13 @@ def open_session(project, shared):
             version = int(glb.stat().st_mtime) if glb.exists() else 0      # ny URL när filen görs om
             return self.send(200, json.dumps({**rep, "url": f"modell/{rep['fil']}?v={version}"},
                                              ensure_ascii=False).encode())
+        if path == "/api/delar":                     # modellens noder, för att välja en del (modeller.list_parts)
+            ref = parse_qs(urlparse(self.path).query).get("ref", [""])[0]
+            try:
+                return self.send(200, json.dumps({"ok": True, "delar": modeller.list_parts(ref)},
+                                                 ensure_ascii=False).encode())
+            except (modeller.ModelError, ValueError, OSError, SyntaxError) as e:      # SyntaxError: trasig XML
+                return self.send(200, json.dumps({"ok": False, "fel": str(e)}, ensure_ascii=False).encode())
         if path == "/api/material":                  # modellens material för färgvalet (modeller.material_list)
             ref = parse_qs(urlparse(self.path).query).get("ref", [""])[0]
             try:

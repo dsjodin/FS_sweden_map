@@ -62,8 +62,8 @@ startsidan. En karta tas bort från startsidan med papperskorgen, och namnet må
 
 ## Översikt
 
-Överst väljer du läge (Byggnader, Mark, Vägar och vatten, Träd, Start, Maskiner, Fält, eller
-<kbd>1</kbd>–<kbd>7</kbd>) och under det lägets verktyg, med kortkommandon (<kbd>?</kbd> visar alla).
+Överst väljer du läge (Byggnader, Mark, Vägar och vatten, Träd, Start, Maskiner, Fält, Detaljer, eller
+<kbd>1</kbd>–<kbd>8</kbd>) och under det lägets verktyg, med kortkommandon (<kbd>?</kbd> visar alla).
 Till vänster tänds och släcks lagren, till höger ändras det du valt. Statusraden visar
 koordinaterna, förhandsvisningen och bygget. Ljust och mörkt läge följer datorn eller
 väljs med solen/månen.
@@ -276,6 +276,36 @@ Läget **Maskiner** visar startgårdens maskiner (från `import_savegame.py --fo
 <kbd>Q</kbd>/<kbd>E</kbd>. Bygget sätter den på marken där den hamnar. Nya maskiner väljs ur en katalog: kör
 `tools/fordon_export.ps1` på Windows-datorn (spelets maskinfiler och butiksbilder i en zip, raden finns under
 **Filer**). Moddarnas maskiner i `data/mods` kommer också med. Ändringarna sparas i `maps/<namn>/fordon_andringar.json`.
+
+## Detaljer
+
+Läget **Detaljer** sätter ut staket och dekorationer: flaggstänger, bänkar, brevlådor, skyltar, vedtravar och annat
+som ger liv åt gården. Modellerna väljs i samma katalog som byggnaderna, alltså moddarnas byggnader och spelets
+egna om `byggnader_export.ps1` har körts. Sök till exempel på *fence*, *gate*, *flag*, *bench* eller *decoration*.
+
+**Staket** (<kbd>S</kbd>) öppnar katalogen för sektionen. Klicka sedan punkt för punkt längs staketet, och
+dubbelklicka eller tryck <kbd>Enter</kbd> för att avsluta. Varje rak bit mellan två punkter delas i så många
+sektioner som får plats, och sektionerna sträcks eller krymps lite så att de möts i skarvarna. Sektionens längsta
+vågräta sida läggs längs linjen. Till höger väljs:
+
+- **Del**: många staketmoddar har stolpar, sektioner och grindar i samma modellfil. Listan visar modellens delar
+  (noderna i i3d-filen), och den valda delen läggs ut ensam. Siffran efter namnet är antalet former i delen.
+- **Stolpe**: en modell (eller en del av samma modell, **Ur samma**) som står i varje skarv och i ändarna.
+- **Sektion var**: avståndet mellan skarvarna, som standard sektionens egen längd. Utan krysset för att sträcka
+  står sektionerna i sin egen längd, med glapp eller överlapp.
+- **Luta med marken**: sektionen följer marken mellan sina ändar, annars står den vågrätt.
+- **Höjd**, **Lyft** och **Vänd** (ett halvt varv, om framsidan ska åt andra hållet).
+
+**Dekoration** (<kbd>D</kbd>) öppnar katalogen och sätter sedan ut modellen där du klickar, en gång för varje
+klick tills du trycker <kbd>Esc</kbd>. En dekoration dras för att flyttas, vrids med <kbd>Q</kbd>/<kbd>E</kbd> och
+kan skalas, göras högre och lyftas. Även en dekoration kan vara en del ur en modell.
+
+Staket och dekorationer blir fasta modeller i kartans i3d, som miljöbyggnaderna (`scripts/detaljer.py`): modden
+kopieras in i kartan och blir inget beroende, och modellen har ingen funktion i spelet. En grind går alltså inte att
+öppna, och en lykta tänds inte på kvällen. Behövs funktionen sätts föremålet ut med **Placera fritt** under
+Byggnader i stället. En vald del blir en egen kopia av modellfilen med bara den delen. Är delen ur spelets egen
+modell pekar kopian på spelets texturer och former (`$data/...`). Måtten läses ur modellen när den väljs och sparas
+i ritningen (`maps/<namn>/ritningar.json`), så att 2D-kartan, 3D-vyn och bygget lägger ut den likadant.
 
 ## Förhandsvisning och 3D
 

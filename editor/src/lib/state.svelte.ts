@@ -2,11 +2,11 @@
 // läge och verktyg, det valda objektet, ångra och gör om, och sparandet till byggeditor.py.
 import { api, FILE_NAMES, onSaveProblems, setVersions } from './api';
 import type {
-  BridgeSettings, Building, Data, Drawing, Field, FieldEdits, GenRoad, GenWater, GrassKind, Kanter, LandArea, Placed, Pt,
+  BridgeSettings, Building, Data, DetailModel, Drawing, Field, FieldEdits, GenRoad, GenWater, GrassKind, Kanter, LandArea, Placed, Pt,
   RemovedPlacement, SavegamePlacement, Start, VehicleEdits,
 } from './types';
 
-export type Mode = 'bygg' | 'mala' | 'vag' | 'trad' | 'start' | 'fordon' | 'falt';
+export type Mode = 'bygg' | 'mala' | 'vag' | 'trad' | 'start' | 'fordon' | 'falt' | 'detalj';
 export type View = '2d' | '3d';
 
 /** Det valda objektet. */
@@ -71,6 +71,9 @@ class Editor {
     catalogMod: '', catalogCategory: '', catalogQuery: '', vehicleQuery: '', vehicleCategory: '', hideSmall: true, onlyOpen: false,
     freeItem: null as null | { path: string; name: string; width: number; length: number; mod: string | null; thumb?: string | null },
     newVehicle: null as null | { file: string; name: string; mod?: string },
+    /** Läget Detaljer: modellen som nya staket (sektionen) och dekorationer får (detaljer.ts). */
+    fenceModel: null as null | DetailModel,
+    decoModel: null as null | DetailModel,
   });
   notes = $state<Note[]>([]);
   history = $state<{ undo: { before: string; after: string; label: string }[]; redo: { before: string; after: string; label: string }[] }>(

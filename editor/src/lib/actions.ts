@@ -3,7 +3,8 @@
 import { api } from './api';
 import { bboxOf, curve, fit, inside, joinLines, nearestOnSegment, overlaps, placeOnContour, startRot, treeTurn, wrap180 } from './geo';
 import { editor } from './state.svelte';
-import type { BaseField, Building, CatalogItem, Drawing, GenRoad, GenWater, LandArea, Pt } from './types';
+import type { BaseField, Building, CatalogItem, DetailModel, Drawing, GenRoad, GenWater, LandArea, Pt } from './types';
+import { isDetail, measure } from './detaljer';
 import { allVehicles, members, removeGroup, rotateGroup } from './vehicles';
 import { TERRAIN_NEW } from './legend';
 import { adoptMill, millBuildings, moveMillBuilding, removeFieldEdit, removeMillBuilding, rotateMill, rotateMillBuilding } from './falt';
@@ -45,6 +46,7 @@ export function rotateSelected(deg: number) {
   else if (s?.kind === 'mill') rotateMill(deg);
   else if (s?.kind === 'millbuilding') rotateMillBuilding(s.i, deg);
   else if (s?.kind === 'drawing' && s.d.kind === 'träd' && s.d.points) rotateTree(s.d, deg);
+  else if (s?.kind === 'drawing' && isDetail(s.d)) { s.d.vridning = Math.round(wrap180((s.d.vridning || 0) + deg) * 10) / 10; editor.commit('drawings'); }
   else if (editor.mode === 'start' && editor.start.gard) { editor.start.vridning = wrap180(editor.start.vridning + deg); editor.commit('start'); }
 }
 
@@ -64,8 +66,11 @@ export function nudge(dx: number, dy: number) {
       e.tx += dx; e.ty += dy;
     }
     editor.commit('vehicles');
-  } else if (s?.kind === 'drawing' && s.d.kind === 'träd' && s.d.points) {
+  } else if (s?.kind === 'drawing' && (s.d.kind === 'träd' || s.d.kind === 'dekoration') && s.d.points) {
     s.d.points[0] = [s.d.points[0][0] + dx, s.d.points[0][1] + dy]; editor.commit('drawings');
+  } else if (s?.kind === 'drawing' && s.d.kind === 'staket' && s.d.points && editor.mode === 'detalj') {   // hela staketet
+    s.d.points = s.d.points.map(([x, y]) => [Math.round((x + dx) * 10) / 10, Math.round((y + dy) * 10) / 10] as Pt);
+    editor.commit('drawings');
   } else if (s?.kind === 'drawing' && (s.d.kind === 'yta' || isHeightDrawing(s.d)) && editor.mode === 'mala' && s.d.points) {   // hela ytan eller draget
     const mv = ([x, y]: Pt): Pt => [Math.round((x + dx) * 10) / 10, Math.round((y + dy) * 10) / 10];
     s.d.points = s.d.points.map(mv);
@@ -369,6 +374,55 @@ export function newWater(): Drawing {
   const d = editor.data!, t = editor.opts.waterType, line = d.waterLines[t];
   return line ? { kind: 'vatten', type: t, bredd: line[0], djup: line[1], kurva: 0.5, points: [] }
               : { kind: 'vatten', type: t, djup: d.waterAreas[t], points: [] };
+}
+
+// --- Staket och dekorationer (läget Detaljer, detaljer.ts) ----------------------------------------
+export type DetailPick = 'staket' | 'dekoration' | 'stolpe' | 'modell';
+
+/** Modellen ur katalogen: till nya staket eller dekorationer, eller till det valda staketets stolpe eller sektion
+ *  (dekorationens modell). Måtten hämtas från servern först, så att den läggs ut rätt direkt. */
+export async function pickDetailModel(what: DetailPick, c: CatalogItem) {
+  const d = editor.sel?.kind === 'drawing' && isDetail(editor.sel.d) ? editor.sel.d : null;
+  const m0: DetailModel = { fil: c.path, namn: c.name, mod: c.mod };
+  // Verktyget går att använda direkt; måtten kommer när servern har läst modellen (första gången kan det ta en stund)
+  if (what === 'staket' || what === 'dekoration') {
+    if (what === 'staket') editor.opts.fenceModel = m0; else editor.opts.decoModel = m0;
+    if (editor.tool !== what) editor.setTool(what);             // setTool växlar av ett verktyg som redan är valt
+  }
+  const m = await measure(m0);
+  if (!m.matt) { editor.note(`Kunde inte läsa måtten för ${c.name}. Den läggs ut med standardmått, och 3D-vyn visar en låda.`, 'fel'); return; }
+  if (what === 'staket' && editor.opts.fenceModel?.fil === m.fil) editor.opts.fenceModel = m;
+  else if (what === 'dekoration' && editor.opts.decoModel?.fil === m.fil) editor.opts.decoModel = m;
+  else if (d && (what === 'stolpe' || what === 'modell')) { setDetailModel(d, what, m); return; }
+  // det som hann ritas innan måtten kom får dem nu
+  let changed = false;
+  for (const x of editor.drawings) for (const k of ['modell', 'stolpe'] as const) {
+    const xm = x[k];
+    if (isDetail(x) && xm && xm.fil === m.fil && !xm.nod && !xm.matt) { xm.matt = m.matt; xm.mitt = m.mitt; changed = true; }
+  }
+  if (changed) editor.commit('drawings');
+}
+
+/** Byt det valda staketets sektion eller stolpe, eller dekorationens modell. */
+export function setDetailModel(d: Drawing, what: 'stolpe' | 'modell', m: DetailModel | null) {
+  if (what === 'stolpe') { if (m) d.stolpe = m; else delete d.stolpe; }
+  else if (m) {
+    d.modell = m;
+    if (d.kind === 'staket') { delete d.avstand; editor.opts.fenceModel = m; } else editor.opts.decoModel = m;
+  }
+  editor.commit('drawings');
+}
+
+export function newFence(): Drawing {
+  return { kind: 'staket', modell: { ...editor.opts.fenceModel! }, luta: true, points: [] };
+}
+
+export function placeDecoration(at: Pt) {
+  const m = editor.opts.decoModel;
+  if (!m) return;
+  editor.drawings.push({ kind: 'dekoration', modell: { ...m }, points: [at], vridning: 0 });
+  editor.sel = { kind: 'drawing', d: editor.drawings[editor.drawings.length - 1], pt: -1 };
+  editor.commit('drawings');
 }
 
 // --- Maskiner -------------------------------------------------------------------------------------

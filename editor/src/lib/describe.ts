@@ -21,6 +21,8 @@ export function describeHit(h: Hit | null): string | null {
       if (d.kind === 'trädrad' || d.kind === 'plantering') return `${d.kind === 'trädrad' ? 'Trädrad' : 'Plantering'}, ${TREE(d.type || '')}`;
       if (d.kind === 'väg') return `${d.profil || d.type}, ${d.width} m`;
       if (d.kind === 'höjdklon') return `Klon: höjden från ${Math.round(Math.hypot(d.kalla![0], d.kalla![1]))} m bort, ${d.bredd} m brett, ${Math.round((d.styrka ?? 1) * 100)} %`;
+      if (d.kind === 'staket') return `Staket: ${d.modell?.namn || 'sektion'}${d.stolpe ? ' med ' + (d.stolpe.namn || 'stolpar') : ''}`;
+      if (d.kind === 'dekoration') return `${d.modell?.namn || 'Dekoration'}: dra för att flytta, Q/E vrider`;
       if (d.kind === 'höjddrag') return `Höjddrag: ${(d.meter || 0) > 0 ? 'höjer' : 'sänker'} ${Math.abs(d.meter || 0)} m, ${d.bredd} m brett`;
       return `${d.type || d.kind}`;
     }

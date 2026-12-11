@@ -3,7 +3,7 @@
   // "passar bäst" för vald kontur.
   import Search from '@lucide/svelte/icons/search';
   import X from '@lucide/svelte/icons/x';
-  import { placeOn } from '../lib/actions';
+  import { pickDetailModel, placeOn } from '../lib/actions';
   import { addMillBuilding } from '../lib/falt';
   import { GAME, modKey } from '../lib/tools';
   import { fit } from '../lib/geo';
@@ -46,11 +46,14 @@
       && w.every(x => `${c.name} ${c.brand || ''} ${c.category || ''} ${c.mod || ''} ${c.file}`.toLowerCase().includes(x)));
   });
   const LIMIT = 400;
+  const TITLES = { mottagning: 'Byggnad vid spannmålsmottagningen', staket: 'Staketets sektion', stolpe: 'Staketets stolpe',
+                   dekoration: 'Dekoration', modell: 'Ny modell' } as const;
 
   $effect(() => { if (!ui.catalogOpen) ui.catalogFor = null; });
   function pickBuilding(c: CatalogItem) {
     ui.catalogOpen = false;
     if (ui.catalogFor === 'mottagning') { ui.catalogFor = null; addMillBuilding(c); return; }
+    if (ui.catalogFor) { const what = ui.catalogFor; ui.catalogFor = null; pickDetailModel(what, c); return; }
     if (foot) { placeOn(foot, c); return; }
     editor.setTool('fri');
     o.freeItem = { path: c.path, name: c.name, width: c.width, length: c.length, mod: c.mod, thumb: c.thumb };
@@ -67,7 +70,7 @@
   <div class="backdrop" role="presentation" onclick={() => (ui.catalogOpen = false)}></div>
   <div class="dialog" role="dialog" aria-label="Katalog">
     <header>
-      <h2>{ui.catalogFor === 'mottagning' ? 'Byggnad vid spannmålsmottagningen' : vehicles ? 'Maskiner' : foot ? `Byggnad till konturen (${foot.length} × ${foot.width} m)` : 'Placera en byggnad fritt'}</h2>
+      <h2>{ui.catalogFor ? TITLES[ui.catalogFor] : vehicles ? 'Maskiner' : foot ? `Byggnad till konturen (${foot.length} × ${foot.width} m)` : 'Placera en byggnad fritt'}</h2>
       <button class="btn icon" onclick={() => (ui.catalogOpen = false)} title="Stäng (Esc)"><X size={16} /></button>
     </header>
     <div class="filters">

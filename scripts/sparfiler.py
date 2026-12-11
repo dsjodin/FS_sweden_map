@@ -18,6 +18,7 @@ Kontrollera filerna som finns för en karta (till exempel efter en uppdatering):
 Koordinater i meter från kartans mitt: x österut, y norrut.
 """
 import argparse
+import inspect
 import json
 import sys
 import types
@@ -96,7 +97,21 @@ class Terrang(Model):
 DrawingKind = Literal["yta", "väg", "vatten", "träd", "trädrad", "plantering", "bort",
                       "delning",     # bara medan en delningslinje ritas i Fält-läget (sparas i faltandringar.json)
                       "höjddrag",    # höjdpenseln: höjer (meter > 0) eller sänker marken längs draget (drawings.stroke)
-                      "höjdklon"]    # klonpenseln: kopierar höjden från kalla (dx, dy) m bort (drawings.clone)
+                      "höjdklon",    # klonpenseln: kopierar höjden från kalla (dx, dy) m bort (drawings.clone)
+                      "staket",      # en modell (sektion) upprepad längs linjen, med stolpar i skarvarna (detaljer.py)
+                      "dekoration"]  # en modell på en punkt, till exempel en flaggstång eller en bänk (detaljer.py)
+
+
+class DetailModel(Model):
+    """Modellen till ett staket, dess stolpar eller en dekoration (detaljer.py). Måtten läses av byggeditorn ur
+    modellen när den väljs (modeller.convert, "bbox"), så att editorn och bygget lägger ut den likadant."""
+    fil: str = Field(description="Byggnadens XML eller en i3d-fil, som i katalogen ($moddir$Modd/... eller $data/...).")
+    nod: Optional[str] = Field(None, description="En del av modellen: nodens väg i i3d-filens scen, till exempel "
+                                                 "\"0>2\" (modeller.split_part). Utan nod: hela modellen.")
+    namn: Optional[str] = None
+    mod: Annotated[Optional[str], NULL] = None
+    matt: Optional[tuple[float, float, float]] = Field(None, description="Modellens (delens) storlek i x, y och z, m.")
+    mitt: Optional[tuple[float, float, float]] = Field(None, description="Mitten av modellens utbredning, m.")
 
 
 class Drawing(Model):
@@ -134,6 +149,13 @@ class Drawing(Model):
     block: Optional[str] = None
     grashojd: Optional[GrassKind] = Field(None, description="Gräsets höjd i spelet (gräs, tomt, gräshöjd).")
     terrang: Optional[Terrang] = Field(None, description="Höjden inom ytan (alla ytor, och ytan höjd).")
+    modell: Optional[DetailModel] = Field(None, description="Staketets sektion eller dekorationens modell.")
+    stolpe: Optional[DetailModel] = Field(None, description="Staketets stolpe, i varje skarv och i ändarna.")
+    luta: Optional[bool] = Field(None, description="Staketets sektioner lutar med marken (annars vågräta).")
+    strack: Optional[bool] = Field(None, description="Staketets sektioner sträcks eller krymps så att de möts i "
+                                                     "varje skarv (standard), annars står de i sin egen längd.")
+    skala: Optional[tuple[float, float, float]] = Field(None, description="Skala i modellens x, y och z.")
+    lyft: Optional[float] = Field(None, description="Höjd över marken, m (negativ: ned i marken).")
 
 
 # --- start.json -----------------------------------------------------------------------------------------------
@@ -393,7 +415,7 @@ def typescript():
         out.append(f"export type {name} = {ts_type(alias, aliases=False)};")
     out.append("")
     for m in seen:
-        doc = (m.__doc__ or "").strip()
+        doc = inspect.cleandoc(m.__doc__ or "")  # som Python 3.13+, så att filen blir lika i 3.12
         if doc:
             out.append(f"/** {doc} */")
         out.append(f"export interface {m.__name__} {{")

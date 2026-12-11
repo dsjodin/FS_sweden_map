@@ -4,7 +4,7 @@ import type {
   BridgeSettings, Drawing, FieldEdits, Kanter, Placed, Pt, RemovedPlacement, Start, VehicleEdits,
 } from './sparfiler';
 export type {
-  BridgeSettings, CropChoice, Dike, Drawing, FieldEdits, GrassKind, Kanter, MillBuilding, MillPlace, NewVehicle, Placed, Pt,
+  BridgeSettings, CropChoice, DetailModel, Dike, Drawing, FieldEdits, GrassKind, Kanter, MillBuilding, MillPlace, NewVehicle, Placed, Pt,
   RemovedPlacement, Start, TerrainForm, Terrang, Vagbank, Vagren, VehicleEdits, VehicleMove,
 } from './sparfiler';
 

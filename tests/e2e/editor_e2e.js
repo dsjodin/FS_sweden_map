@@ -151,6 +151,31 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await click([-100, -100]);
   ok(await until(s => P(s).length === 2), 'Katalogen: fri placering');
 
+  // --- Detaljer: ett staket med stolpar ur samma modell, och en dekoration som vrids
+  const Dk = (s, kind) => D(s).filter(d => d.kind === kind);
+  await p.keyboard.press('8'); await p.keyboard.press('s'); await p.waitForSelector('.dialog');
+  ok(await p.isVisible('.dialog >> text=Staketets sektion'), 'Detaljer: katalogen öppnas för staketets sektion');
+  await p.locator('.dialog .card', { hasText: 'Röd lada' }).click();
+  for (const q of [[60, -120], [100, -120], [100, -90]]) await click(q);
+  await p.keyboard.press('Enter');
+  ok(await until(s => Dk(s, 'staket').length === 1 && Dk(s, 'staket')[0].points.length === 3
+    && Dk(s, 'staket')[0].modell.fil === 'mods/lada.i3d'), 'Detaljer: staketet sparas med sin sektion');
+  await click([80, -120]);
+  ok(await p.isVisible('aside >> text=Valt staket'), 'Detaljer: staketet går att välja');
+  await p.locator('aside button', { hasText: 'Ur samma' }).click();
+  await p.locator('aside label.part').nth(1).locator('select').selectOption('0>0');
+  ok(await until(s => Dk(s, 'staket')[0].stolpe?.nod === '0>0'), 'Detaljer: stolpen är en del av samma modell');
+  await p.keyboard.press('Escape'); await p.keyboard.press('d'); await p.waitForSelector('.dialog');
+  await p.locator('.dialog .card', { hasText: 'Bostadshus' }).click();
+  await click([130, -100]); await click([140, -100]);
+  ok(await until(s => Dk(s, 'dekoration').length === 2), 'Detaljer: en dekoration för varje klick');
+  await p.keyboard.press('Escape'); await p.keyboard.press('Escape');
+  await click([140, -100]);
+  await p.keyboard.press('Shift+E');
+  ok(await until(s => Dk(s, 'dekoration')[1].vridning === 15), 'Detaljer: E vrider dekorationen');
+  await shot('detaljer');
+  await p.keyboard.press('Escape'); await p.keyboard.press('1');            // 3D-delen nedan drar i byggnaden
+
   // --- Mörkt läge
   await E(() => { window.byggeditor.ui.theme = 'mörkt'; }); await p.waitForTimeout(200);
   await shot('2d-mork'); await E(() => { window.byggeditor.ui.theme = 'ljust'; });

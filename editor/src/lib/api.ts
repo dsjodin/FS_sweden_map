@@ -81,6 +81,12 @@ export const api = {
   buildStart: () => post('api/build', {}),
   materials: (ref: string) => fetch('api/material?ref=' + encodeURIComponent(ref))
     .then(r => json<{ ok: boolean; fel?: string; material?: { id: string; namn: string; textur: string | null; farg: string; andel?: number }[] }>(r)),
+  /** En modell eller en del av den (scripts/modeller.py): GLB-filen och modellens utbredning (bbox) i dess egen ram. */
+  model: (ref: string) => fetch('api/modell?ref=' + encodeURIComponent(ref))
+    .then(r => json<{ ok: boolean; fel?: string; url?: string; bbox?: [[number, number, number], [number, number, number]] }>(r)),
+  /** Noderna i en modells scen, för att välja en del av den (modeller.list_parts). */
+  parts: (ref: string) => fetch('api/delar?ref=' + encodeURIComponent(ref))
+    .then(r => json<{ ok: boolean; fel?: string; delar?: { nod: string; namn: string; djup: number; former: number }[] }>(r)),
   mapFile: () => fetch('api/karta').then(r => json<MapFile>(r)),
   buildStatus: () => fetch('api/build').then(r => json<{ running: boolean; log: string }>(r)),
   claudeStatus: () => fetch('api/claude').then(r => json<ClaudeStatus>(r)),
