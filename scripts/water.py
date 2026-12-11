@@ -35,6 +35,7 @@ FLIP = False             # vänd trianglarna om vattnet bara syns underifrån
 STREAM_PARAMS = {}       # vattendragsklass -> (bredd, djup) för byggeditorns ritade åar och bäckar (drawings.py)
 ROAD_DITCH_PARENT = {}   # vattendragsklass -> vägens linje, för diken längs ritade vägar (drawings.road_ditches)
 DRY = set()              # vattendragsklasser utan vatten (torra diken, drawings.dry): bara rännan
+EXACT = set()            # ritade vattendrag (byggeditorn): bara vägbanan spärras, inte ROAD_GAP utanför den
 
 
 def _grid(world, n):
@@ -153,6 +154,14 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
         road_zone = shapely.union_all([road_zone] + list(closed)) if road_zone is not None else shapely.union_all(list(closed))
     if road_zone is not None:
         shapely.prepare(road_zone)
+    # Ritade diken och vägdiken: bara vägbanan, så att ett dike längs vägen inte klipps bort av trummzonen
+    deck = shapely.union_all([ln.buffer(w / 2) for w, ln in roads]) if roads else None
+    if deck is not None and open_zone is not None:
+        deck = deck.difference(open_zone)
+    if closed:
+        deck = shapely.union_all([deck] + list(closed)) if deck is not None else shapely.union_all(list(closed))
+    if deck is not None:
+        shapely.prepare(deck)
     inner_sq = world.square(4)
     road_banks(game, world, transform,
                [p for c, g in areas if c == "water" for p in _polys(g.intersection(inner_sq)) if p.area > 50],
@@ -197,6 +206,9 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
             zone = _other_roads_zone(line, parent, roads, bridges, mouths, closed)
             if zone is not None:
                 geom = geom.difference(zone)
+        elif kind in EXACT:
+            if deck is not None:
+                geom = geom.difference(deck)     # ritat: bara vägbanan och trummans rör
         elif road_zone is not None:
             geom = geom.difference(road_zone)    # trumma under vägen
         if surface is not None:
@@ -232,7 +244,7 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
                 faces += [(a, b, c), (b, e, c)]
             if kind not in DRY:                  # ett torrt dike: rännan nedan, men inget vatten
                 meshes.append((f"stream{i + 1:03d}_{len(meshes)}", verts, faces))
-            cuts.append((pts, h, depth, scale))
+            cuts.append((pts, h, depth, scale, parent is not None or kind in EXACT))
 
     lake_mask = rasterize(((g, 1) for g in lakes if not g.is_empty), out_shape=game.shape, transform=transform,
                           dtype="uint8") > 0 if lakes else np.zeros(game.shape, bool)
@@ -242,14 +254,31 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
                               transform=transform, dtype="float32")
     game[lake_mask] = np.minimum(game[lake_mask], np.maximum(low[lake_mask] - depth_map[lake_mask], 0.5))   # följer fallet
     if cuts:
-        blocked = rasterize([(road_zone, 1)], out_shape=game.shape, transform=transform, dtype="uint8") > 0 \
-            if road_zone is not None and not road_zone.is_empty else None
+        def mask(zone):
+            return rasterize([(zone, 1)], out_shape=game.shape, transform=transform, dtype="uint8") > 0 \
+                if zone is not None and not zone.is_empty else None
+        wide = mask(road_zone)
+        narrow = mask(deck) if any(c[4] for c in cuts) else None
         bottom = np.full(game.shape, np.nan, np.float32)
-        for pts, h, depth, scale in cuts:
-            _carve(bottom, world, pts, h, depth, scale, blocked)
+        for pts, h, depth, scale, exact in cuts:
+            _carve(bottom, world, pts, h, depth, scale, narrow if exact else wide)
         sel = ~np.isnan(bottom)
         game[sel] = np.minimum(game[sel], np.maximum(bottom[sel], 0.5))
     return meshes
+
+
+def cut_radii(scale, upp=2.0):
+    """CUT_PROFILE:s avstånd från mitten i meter, skalade med scale. Den plana botten är minst 0,75 × upp bred åt
+    var sida (höjdkartans avstånd mellan punkterna upp), annars blir ett smalt dike vågigt mellan punkterna;
+    slänterna utanför behåller sin bredd."""
+    flat = CUT_PROFILE[1][0]
+    extra = max(0.0, 0.75 * upp - flat * scale)
+    return [r * scale + (extra if r >= flat else 0.0) for r, _s in CUT_PROFILE]
+
+
+def cut_reach(width, upp=2.0):
+    """Rännans radie (m från mitten till där den möter marken) för ett vattendrag med bredden width."""
+    return cut_radii(width / STREAM_WIDTH, upp)[-1]
 
 
 def _carve(bottom, world, pts, h, depth, scale, blocked=None):
@@ -260,7 +289,8 @@ def _carve(bottom, world, pts, h, depth, scale, blocked=None):
     upp = world.size / (n - 1)
     e0, n0 = world.e0 - world.half, world.n0 + world.half          # pixel (r, c) har mitten i (e0 + c·upp, n0 - r·upp)
     a, b = pts[:-1], pts[1:]
-    reach = CUT_PROFILE[-1][0] * scale
+    radii, shares = cut_radii(scale, upp), [s for _r, s in CUT_PROFILE]
+    reach = radii[-1]
     span = int(np.ceil((np.hypot(*(b - a).T).max() + 2 * reach) / upp)) + 2
     c0 = np.floor((np.minimum(a[:, 0], b[:, 0]) - reach - e0) / upp).astype(int)
     r0 = np.floor((n0 - np.maximum(a[:, 1], b[:, 1]) - reach) / upp).astype(int)
@@ -272,8 +302,7 @@ def _carve(bottom, world, pts, h, depth, scale, blocked=None):
     ax, ay = a[:, 0, None, None], a[:, 1, None, None]
     t = np.clip(((x - ax) * d[..., 0] + (y - ay) * d[..., 1]) / np.maximum((d ** 2).sum(-1), 1e-9), 0, 1)
     dist = np.hypot(x - ax - t * d[..., 0], y - ay - t * d[..., 1])
-    radii, shares = zip(*CUT_PROFILE)
-    share = np.interp(dist / scale, radii, shares, right=0.0)
+    share = np.interp(dist, radii, shares, right=0.0)
     level = h[:-1, None, None] + t * (h[1:] - h[:-1])[:, None, None]
     ok = (share > 0) & (cc >= 0) & (rr >= 0) & (cc < n) & (rr < n)
     if blocked is not None:

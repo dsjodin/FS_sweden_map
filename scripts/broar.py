@@ -174,7 +174,7 @@ def crossings(roads, waterways, water_polys):
             if not road.intersects(ww):
                 continue
             w = water.STREAM_PARAMS.get(kind, (water.STREAM_WIDTH, water.STREAM_DEPTH))[0]
-            ditch = 2 * water.CUT_PROFILE[-1][0] * w / water.STREAM_WIDTH          # rännans hela bredd
+            ditch = 2 * water.cut_reach(w, GRID)                                   # rännans hela bredd
             pts = [p for p in shapely.get_parts(road.intersection(ww)) if p.geom_type == "Point"]
             # Ett vattendrag som sicksackar vid vägen korsar den flera gånger på några meter: en korsning, med
             # vattnets riktning ur en längre sträcka (annars pekar den nästan längs vägen och röret blir snett)
