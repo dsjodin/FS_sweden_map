@@ -222,6 +222,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const tider = () => E(() => window.byggeditor.ui.tider3d);
   const t0 = await tider();
   ok(t0 && t0['terräng'] >= 0 && t0['texturer'] >= 0, '3D: tiderna för öppningen mäts');
+  ok(await p.waitForFunction(() => { const n = window.byggeditor.ui.tider3d; return n && 'tät ruta: hämta' in n && 'tät ruta: objekt' in n; },
+    null, { timeout: 20000 }).then(() => true, () => false), '3D: den täta rutans delar mäts');
   ok(/3D \d+ ms/.test(await p.textContent('.status .tider')), '3D: 3D-vyns tid syns i statusraden');
   await p.click('.status .tider');
   const ruta = (await p.textContent('.tiderbox pre')) || '';

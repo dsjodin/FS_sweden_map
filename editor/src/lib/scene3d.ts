@@ -170,6 +170,7 @@ function overlaps(a: [number, number, number, number], b: [number, number, numbe
 
 export type Tree3D = [number, number, string, number?];      // x, y, storlek, vridning (grader)
 export interface Line3D { pts: Pt[]; color: number; closed?: boolean }
+const OVERLAY_LIFT = 0.35;                 // m över marken för det som ritas
 export interface Overlay3D { lines: Line3D[]; points: { p: Pt; color: number }[] }
 
 /** Mushändelserna i kartans meter. p är punkten på marken, at punkten under en modell om en träffades. */
@@ -230,6 +231,11 @@ export class Scene3D {
   private vehicles: Vehicle3D[] = [];
   private overlay: Overlay3D = { lines: [], points: [] };
   private overlayLive: Overlay3D = { lines: [], points: [] };
+  /** Varje linje i overlay och overlayLive med sin utsträckning, så att bara de som når en ändrad ruta draperas om. */
+  private overlayObjs: { line: THREE.Line; l: Line3D; bb: [number, number, number, number] }[][] = [[], []];
+  /** Flyttar byggnaderna och maskinerna inom en ruta till marken där, utan att bygga om dem (placeIn). */
+  private movers: { buildings?: (inside: (x: number, y: number) => boolean) => boolean;
+                    vehicles?: (inside: (x: number, y: number) => boolean) => boolean } = {};
   private roads: { pts: Pt[]; half: number }[] = [];
   private grassColor: THREE.Color | null = null;
   private zones: GrassZones = { mark: 'kort', tomt: 'klippt', slaget: 1.5, vagren: 4, akerren: 2, lawns: [], fields: [], areas: [] };
@@ -528,6 +534,7 @@ export class Scene3D {
     try {
       const r = await (await fetch(`prev/ruta?x=${cx}&y=${cy}&r=${DETAIL / 2}&v=${this.meta.version}`)).json();
       if (!r.ok) return;
+      const t1 = performance.now();
       const raw = Uint8Array.from(atob(r.h), (ch: string) => ch.charCodeAt(0));
       const h = new Float32Array(raw.buffer), n: number = r.n, side = (n - 1) * r.cell;
       this.detail = { h, n, cell: r.cell, x0: r.x0, y0: r.y0 };
@@ -546,9 +553,13 @@ export class Scene3D {
       this.hole.set(r.x0 + m, -r.y0 + m, r.x0 + side - m, -r.y0 + side - m);
       this.grassAt = null;
       this.dirty = true;
+      const t2 = performance.now();
       const now = this.detailBox()!;     // objekten står på det täta nätets höjder: bara de i rutorna flyttas
       this.placeIn(before ? [Math.min(before[0], now[0]), Math.min(before[1], now[1]), Math.max(before[2], now[2]), Math.max(before[3], now[3])] : now);
-      this.report({ ...this.timings, 'tät ruta': Math.round(performance.now() - t0) });
+      const t3 = performance.now(), T = { ...this.timings };
+      delete T['tät ruta'];
+      this.report({ ...T, 'tät ruta: hämta': Math.round(t1 - t0), 'tät ruta: terräng': Math.round(t2 - t1),
+                    'tät ruta: objekt': Math.round(t3 - t2) });
     } catch { this.detailAt = null; } finally { this.detailBusy = false; }
   }
 
@@ -699,6 +710,7 @@ export class Scene3D {
   setTrees(list: Tree3D[]) {
     this.treeList = list;
     if (this.h) { this.buildFarTrees(); this.treeCenter = null; this.updateTrees(); }
+    if (Object.keys(this.timings).length) this.report({ ...this.timings, 'träd': list.length });
   }
   setBuildings(list: Building3D[]) { this.buildings = list; if (this.h) this.buildBuildings(); }
   /** Glöm modellerna som har hämtats: efter en ny version av en modd (eller spelets filer) hämtas de på nytt
@@ -743,21 +755,37 @@ export class Scene3D {
     this.placeFarTrees(inside);
     const t = this.controls.target;
     if (inside(t.x, -t.z) || this.treeList.some(([x, y], i) => this.hidden.has(i) && inside(x, y))) this.treeCenter = null;
-    if (this.buildings.some(b => inside(b.x, b.y))) this.buildBuildings();
-    if (this.vehicles.some(v => inside(v.x, v.y))) this.buildVehicles();
-    this.buildOverlay(false); this.buildOverlay(true);
+    if (this.buildings.some(b => inside(b.x, b.y)) && !this.movers.buildings?.(inside)) this.buildBuildings();
+    if (this.vehicles.some(v => inside(v.x, v.y)) && !this.movers.vehicles?.(inside)) this.buildVehicles();
+    this.redrape(false, box, M); this.redrape(true, box, M);
+  }
+
+  /** Linjerna och punkterna i en overlay som når rutan box (plus marginalen M) draperas om på marken där. */
+  private redrape(live: boolean, box: [number, number, number, number], M: number) {
+    const o = live ? this.overlayLive : this.overlay;
+    const inside = ([x, y]: Pt) => x >= box[0] - M && x <= box[2] + M && y >= box[1] - M && y <= box[3] + M;
+    if (o.points.some(pt => inside(pt.p))) { this.buildOverlay(live); return; }     // punkterna: få, byggs om
+    for (const ob of this.overlayObjs[live ? 1 : 0]) {
+      const bb = ob.bb;
+      if (bb[2] < box[0] - M || bb[0] > box[2] + M || bb[3] < box[1] - M || bb[1] > box[3] + M) continue;
+      ob.line.geometry.dispose();
+      ob.line.geometry = new THREE.BufferGeometry().setFromPoints(this.drape(ob.l.pts, ob.l.closed));
+      this.dirty = true;
+    }
   }
 
   /** Startgårdens maskiner: spelets eller moddens modell (scripts/modeller.py), och en låda med rätt mått tills
    *  modellen har laddats eller om den saknas. */
   private buildVehicles() {
     const gen = ++this.vgen, g = this.group('vehicles'), list = this.vehicles;
+    this.movers.vehicles = undefined;
     if (!list.length) return;
     const box = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
                                         new THREE.MeshLambertMaterial({ color: 0xe8c33a }), list.length);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-    list.forEach((v, i) => box.setMatrixAt(i, m.compose(new THREE.Vector3(v.x, this.heightAt(v.x, v.y), -v.y),
-      q.setFromAxisAngle(up, (v.rot * Math.PI) / 180), new THREE.Vector3(v.w, Math.min(3.5, Math.max(1.5, v.w)), v.l))));
+    const setBox = (v: Vehicle3D, i: number) => box.setMatrixAt(i, m.compose(new THREE.Vector3(v.x, this.heightAt(v.x, v.y), -v.y),
+      q.setFromAxisAngle(up, (v.rot * Math.PI) / 180), new THREE.Vector3(v.w, Math.min(3.5, Math.max(1.5, v.w)), v.l)));
+    list.forEach(setBox);
     box.castShadow = true;
     g.add(box);
     const place = (v: Vehicle3D) => new THREE.Matrix4().compose(new THREE.Vector3(v.x, this.heightAt(v.x, v.y), -v.y),
@@ -765,11 +793,22 @@ export class Scene3D {
     const byFile = new Map<string, number[]>();
     list.forEach((v, i) => { if (v.file) { if (!byFile.has(v.file)) byFile.set(v.file, []); byFile.get(v.file)!.push(i); } });
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    const slots: [THREE.InstancedMesh, number][][] = list.map(() => []), loaded = new Uint8Array(list.length);
+    this.movers.vehicles = inside => {                     // bara höjden under dem: flytta, bygg inte om
+      list.forEach((v, i) => {
+        if (!inside(v.x, v.y)) return;
+        if (!loaded[i]) setBox(v, i);
+        const mm = place(v);
+        for (const [im, k] of slots[i]) { im.setMatrixAt(k, mm); im.instanceMatrix.needsUpdate = true; }
+      });
+      box.instanceMatrix.needsUpdate = true; this.dirty = true;
+      return true;
+    };
     for (const [file, idx] of byFile) {
       this.model('ref', file).then(parts => {
         if (!parts || gen !== this.vgen) return;
-        this.instanced(parts, idx.map(i => place(list[i])), g);
-        idx.forEach(i => box.setMatrixAt(i, zero));
+        for (const im of this.instanced(parts, idx.map(i => place(list[i])), g)) idx.forEach((i, k) => slots[i].push([im, k]));
+        idx.forEach(i => { box.setMatrixAt(i, zero); loaded[i] = 1; });
         box.instanceMatrix.needsUpdate = true;
         this.dirty = true;
         this.showModelStatus();
@@ -814,14 +853,16 @@ export class Scene3D {
     return this.models.get(id)!;
   }
 
-  private instanced(parts: Part[], matrices: THREE.Matrix4[], group: THREE.Group) {
+  private instanced(parts: Part[], matrices: THREE.Matrix4[], group: THREE.Group): THREE.InstancedMesh[] {
+    const out: THREE.InstancedMesh[] = [];
     for (const part of parts) {
       const im = new THREE.InstancedMesh(part.geometry, part.material, matrices.length);
       matrices.forEach((m, i) => im.setMatrixAt(i, m));
       im.castShadow = im.receiveShadow = true;
-      group.add(im);
+      group.add(im); out.push(im);
     }
     this.dirty = true;
+    return out;
   }
 
   /** Enkla former för alla träd (barr: kon, löv: klot), en instans per träd. Byggs när trädlistan eller hela
@@ -917,6 +958,7 @@ export class Scene3D {
   /** Moddarnas byggnader, lådor tills modellen har laddats eller om den saknas. */
   private buildBuildings() {
     const gen = ++this.bgen, g = this.group('buildings'), list = this.buildings;
+    this.movers.buildings = undefined;
     if (!list.length) return;
     const walls = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
                                           new THREE.MeshLambertMaterial({ color: 0x9c3b2e }), list.length);
@@ -942,7 +984,7 @@ export class Scene3D {
     const place = (b: Building3D) => b.detail ? detailMatrix(b) : new THREE.Matrix4().compose(new THREE.Vector3(b.x, this.heightAt(b.x, b.y), -b.y),
       new THREE.Quaternion().setFromAxisAngle(up, (b.rot * Math.PI) / 180), new THREE.Vector3(...(b.scale || [1, 1, 1])));
     const flat = new THREE.Matrix4().makeScale(0, 0, 0);
-    list.forEach((b, i) => {
+    const setBox = (b: Building3D, i: number) => {
       if (b.detail) {                                     // en låda med modellens mått tills modellen har laddats
         const [sx, sy, sz] = b.detail.size;
         walls.setMatrixAt(i, detailMatrix(b).multiply(new THREE.Matrix4().makeTranslation(b.detail.mitt[0], 0, b.detail.mitt[1]))
@@ -954,7 +996,8 @@ export class Scene3D {
       q.setFromAxisAngle(up, (b.rot * Math.PI) / 180);
       walls.setMatrixAt(i, m.compose(p.set(b.x, gy, -b.y), q, s.set(b.w, wall, b.l)));
       roofs.setMatrixAt(i, m.compose(p.set(b.x, gy + wall, -b.y), q, s.set(b.w * 1.05, Math.min(b.w, 12) * 0.7, b.l * 1.04)));
-    });
+    };
+    list.forEach(setBox);
     walls.castShadow = roofs.castShadow = walls.receiveShadow = true;
     g.add(walls, roofs);
     const byFile = new Map<string, number[]>();
@@ -965,11 +1008,23 @@ export class Scene3D {
       byFile.get(k)!.push(i);
     });
     const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    const slots: [THREE.InstancedMesh, number][][] = list.map(() => []), loaded = new Uint8Array(list.length);
+    this.movers.buildings = inside => {                    // bara höjden under dem: flytta, bygg inte om
+      list.forEach((b, i) => {
+        if (!inside(b.x, b.y)) return;
+        if (!loaded[i]) setBox(b, i);
+        if (!slots[i].length) return;
+        const mm = place(b);
+        for (const [im, k] of slots[i]) { im.setMatrixAt(k, mm); im.instanceMatrix.needsUpdate = true; }
+      });
+      walls.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = true; this.dirty = true;
+      return true;
+    };
     for (const [, idx] of byFile) {
       this.model('ref', list[idx[0]].file!, list[idx[0]].colors).then(parts => {
         if (!parts || gen !== this.bgen) return;
-        this.instanced(parts, idx.map(i => place(list[i])), g);
-        idx.forEach(i => { walls.setMatrixAt(i, zero); roofs.setMatrixAt(i, zero); });
+        for (const im of this.instanced(parts, idx.map(i => place(list[i])), g)) idx.forEach((i, k) => slots[i].push([im, k]));
+        idx.forEach(i => { walls.setMatrixAt(i, zero); roofs.setMatrixAt(i, zero); loaded[i] = 1; });
         walls.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = true;
         this.dirty = true;
         this.showModelStatus();
@@ -977,30 +1032,37 @@ export class Scene3D {
     }
   }
 
+  /** Linjen pts draperad på marken, med en punkt var 2:a meter mellan hörnen. */
+  private drape(pts: Pt[], closed?: boolean): THREE.Vector3[] {
+    const lift = OVERLAY_LIFT;
+    const out: THREE.Vector3[] = [];
+    const all = closed && pts.length > 2 ? [...pts, pts[0]] : pts;
+    for (let i = 0; i < all.length; i++) {
+      const [x0, y0] = all[i];
+      out.push(new THREE.Vector3(x0, this.heightAt(x0, y0) + lift, -y0));
+      if (i < all.length - 1) {                            // följ marken mellan punkterna
+        const [x1, y1] = all[i + 1], n = Math.min(400, Math.floor(Math.hypot(x1 - x0, y1 - y0) / 2));
+        for (let k = 1; k < n; k++) {
+          const x = x0 + ((x1 - x0) * k) / n, y = y0 + ((y1 - y0) * k) / n;
+          out.push(new THREE.Vector3(x, this.heightAt(x, y) + lift, -y));
+        }
+      }
+    }
+    return out;
+  }
+
   /** Det som ritas och väljs i editorn, draperat på marken. */
   private buildOverlay(live: boolean) {
     const o = live ? this.overlayLive : this.overlay, g = this.group(live ? 'overlayLive' : 'overlay');
-    const lift = 0.35, drape = (pts: Pt[], closed?: boolean) => {
-      const out: THREE.Vector3[] = [];
-      const all = closed && pts.length > 2 ? [...pts, pts[0]] : pts;
-      for (let i = 0; i < all.length; i++) {
-        const [x0, y0] = all[i];
-        out.push(new THREE.Vector3(x0, this.heightAt(x0, y0) + lift, -y0));
-        if (i < all.length - 1) {                            // följ marken mellan punkterna
-          const [x1, y1] = all[i + 1], n = Math.min(400, Math.floor(Math.hypot(x1 - x0, y1 - y0) / 2));
-          for (let k = 1; k < n; k++) {
-            const x = x0 + ((x1 - x0) * k) / n, y = y0 + ((y1 - y0) * k) / n;
-            out.push(new THREE.Vector3(x, this.heightAt(x, y) + lift, -y));
-          }
-        }
-      }
-      return out;
-    };
+    const lift = OVERLAY_LIFT, objs: { line: THREE.Line; l: Line3D; bb: [number, number, number, number] }[] = [];
+    this.overlayObjs[live ? 1 : 0] = objs;
     for (const l of o.lines) {
       if (!l.pts || l.pts.length < 2) continue;
-      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(drape(l.pts, l.closed)),
+      const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(this.drape(l.pts, l.closed)),
                                   new THREE.LineBasicMaterial({ color: l.color, depthTest: false, transparent: true }));
       line.renderOrder = 999; g.add(line);
+      const xs = l.pts.map(q => q[0]), ys = l.pts.map(q => q[1]);
+      objs.push({ line, l, bb: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] });
     }
     const byColor = new Map<number, Pt[]>();
     for (const pt of o.points) { if (!byColor.has(pt.color)) byColor.set(pt.color, []); byColor.get(pt.color)!.push(pt.p); }
