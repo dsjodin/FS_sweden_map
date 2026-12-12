@@ -230,7 +230,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(ruta.includes('3D-vyn:') && ruta.includes('terräng'), '3D: ett klick visar alla tider');
   ok(/marklager: 1024 punkter \(1 per meter\)/.test(ruta) && ruta.includes('Bygg om kartan för 2 punkter per meter'),
      'tiderna visar marklagrens upplösning och att kartan ska byggas om');
-  ok(((await p.textContent('.status .tider')) || '').includes('bygg om'), 'tidsknappen säger bygg om vid ett äldre bygge');
+  ok((await p.locator('.status button.old', { hasText: 'Bygg om' }).count()) === 1
+     && ((await p.getAttribute('.status button.old', 'title')) || '').includes('bygga om kartan'), 'statusraden har knappen Bygg om vid ett äldre bygge');
+  ok((await p.locator('.tiderbox button', { hasText: 'Bygg kartan' }).count()) === 1, 'tidsrutan har knappen Bygg kartan vid ett äldre bygge');
   ok(ruta.includes('höjdkartan: 1 m mellan punkterna') && ruta.includes('Kartan är inställd på 2 m'),
      'tiderna visar höjdkartans avstånd och att inställningen skiljer sig från underlaget');
   await p.keyboard.press('Escape'); await p.waitForTimeout(100);

@@ -4,6 +4,7 @@
   import Clock from '@lucide/svelte/icons/clock';
   import Copy from '@lucide/svelte/icons/copy';
   import FileText from '@lucide/svelte/icons/file-text';
+  import Hammer from '@lucide/svelte/icons/hammer';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import { claude } from '../lib/claude.svelte';
   import { files } from '../lib/filer.svelte';
@@ -55,8 +56,9 @@
     {:else if ui.previewError}<span class="err"><CircleAlert size={12} /> Förhandsvisning: {ui.previewError}</span>
     {:else if ui.preview}<Clock size={12} /> Förhandsvisning {ui.preview.ms} ms{/if}
     {#if sum3d !== null}<span class="mono">· 3D {sum3d} ms</span>{/if}
-    {#if oldBuild}<span class="old" title="Underlaget är från ett äldre bygge eller en annan inställning. Bygg om kartan.">· bygg om</span>{/if}
   </button>
+  {#if oldBuild}<button class="link old" disabled={ui.building} onclick={() => ui.build()}
+      title="Underlaget är från ett äldre bygge eller en annan inställning. Klicka för att bygga om kartan (Ctrl+B)."><Hammer size={12} /> Bygg om</button>{/if}
   {#if ui.building || ui.buildLog}
     <button class="link" onclick={() => (ui.logOpen = !ui.logOpen)} title="Visa byggloggen">
       {#if ui.building}<LoaderCircle size={12} class="spin" /> Bygger …{:else if built}<FileText size={12} /> Byggd{:else}<span class="err"><CircleAlert size={12} /> Bygget misslyckades</span>{/if}
@@ -75,6 +77,8 @@
       <button class="btn" onclick={copy} disabled={!tiderText}><Copy size={12} /> Kopiera</button>
       <button class="btn" onclick={() => (ui.tiderOpen = false)}>Stäng</button></div>
     <pre class="log" bind:this={pre}>{tiderText.trim() || 'Inga tider än. Gör en ändring, eller öppna 3D-vyn med Tab.'}</pre>
+    {#if oldBuild}<div class="row"><button class="btn primary" disabled={ui.building} onclick={() => ui.build()}>
+      <Hammer size={12} /> Bygg kartan</button></div>{/if}
   </div>
 {/if}
 
@@ -101,7 +105,7 @@
   .logbox pre { max-height: 50vh; }
   .tider { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
   .tider:hover { border-color: var(--accent); }
-  .tider .old { color: var(--warn); }
+  .old { color: var(--warn); }
   .tiderbox { width: min(420px, 90vw); }
   .tiderbox .row { gap: 8px; align-items: center; }
   .muted { color: var(--muted); font-size: 12px; }
