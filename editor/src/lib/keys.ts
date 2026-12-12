@@ -18,8 +18,8 @@ export function onKey(e: KeyboardEvent) {
   const done = () => e.preventDefault();
 
   if (k === 'Escape') {
-    if (ui.catalogOpen || ui.shortcutsOpen || ui.logOpen || ui.downloadOpen || files.open) {
-      ui.catalogOpen = ui.shortcutsOpen = ui.logOpen = ui.downloadOpen = files.open = false; return done();
+    if (ui.catalogOpen || ui.shortcutsOpen || ui.logOpen || ui.tiderOpen || ui.downloadOpen || files.open) {
+      ui.catalogOpen = ui.shortcutsOpen = ui.logOpen = ui.tiderOpen = ui.downloadOpen = files.open = false; return done();
     }
     if (ui.claudeOpen) { ui.claudeOpen = false; return done(); }
     editor.current = null; editor.stroke = null; editor.opts.freeItem = null; editor.opts.newVehicle = null;
