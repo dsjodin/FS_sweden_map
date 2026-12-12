@@ -14,7 +14,6 @@ terrängen under dem, så att vattnet syns:
 """
 import numpy as np
 import shapely
-from PIL import Image, ImageFilter
 from rasterio.features import rasterize
 from rasterio.transform import from_origin
 from shapely.geometry import LineString
@@ -92,6 +91,66 @@ def snap_lines(game, world, waterways):
     return out
 
 
+class _Zone:
+    """En zon av många ytor (parts, till exempel vägarnas buffertar) minus ytorna i minus, plus ytorna i plus.
+    Slås aldrig ihop för hela kartan: cut och mask använder bara de delar som når fram (STRtree), och ger samma
+    resultat som den sammanslagna zonen."""
+
+    def __init__(self, parts, minus=(), plus=()):
+        self.parts = [g for g in parts if not g.is_empty]
+        self.tree = shapely.STRtree(self.parts) if self.parts else None
+        self.minus = [g for g in minus if g is not None and not g.is_empty]
+        self.plus = [g for g in plus if g is not None and not g.is_empty]
+
+    def __bool__(self):
+        return bool(self.parts or self.plus)
+
+    def near(self, geom):
+        """Zonen där den når geom (dess utsträckning), eller None."""
+        idx = self.tree.query(geom) if self.tree is not None else []
+        zone = shapely.union_all([self.parts[i] for i in idx]) if len(idx) else None
+        if zone is not None:
+            for g in self.minus:
+                zone = zone.difference(g)
+        plus = [g for g in self.plus if g.intersects(geom)]
+        if plus:
+            zone = shapely.union_all(([zone] if zone is not None else []) + plus)
+        return None if zone is None or zone.is_empty else zone
+
+    def cut(self, geom):
+        """geom utan zonen."""
+        zone = self.near(geom)
+        return geom if zone is None else geom.difference(zone)
+
+    def mask(self, where, shape, transform):
+        """Zonen i rutnätet där den når ytorna i where (annars falskt), eller None."""
+        idx = np.unique(self.tree.query(where, predicate="intersects")[1]) \
+            if self.tree is not None and len(where) else []
+        if not len(idx) and not self.plus:
+            return None
+        m = rasterize([(self.parts[i], 1) for i in idx], out_shape=shape, transform=transform, dtype="uint8") > 0 \
+            if len(idx) else np.zeros(shape, bool)
+        if self.minus:
+            m &= ~(rasterize([(g, 1) for g in self.minus], out_shape=shape, transform=transform, dtype="uint8") > 0)
+        if self.plus:
+            m |= rasterize([(g, 1) for g in self.plus], out_shape=shape, transform=transform, dtype="uint8") > 0
+        return m
+
+
+def _min_filter(a, r):
+    """Lägsta värdet inom r punkter åt varje håll (en ruta på (2r + 1)²), kanterna förlängda: samma som PIL:s
+    MinFilter(2r + 1), men delat i rader och kolumner och därför många gånger snabbare."""
+    out = np.asarray(a, dtype=np.float32)
+    for axis in (0, 1):
+        pad = np.pad(out, [(r, r) if k == axis else (0, 0) for k in range(2)], mode="edge")
+        n = out.shape[axis]
+        res = pad.take(range(0, n), axis=axis)
+        for k in range(1, 2 * r + 1):
+            res = np.minimum(res, pad.take(range(k, k + n), axis=axis))
+        out = res
+    return out
+
+
 def road_banks(game, world, transform, water_polys, roads, open_zone=None):
     """Där en väg korsar en vattenyta (höjdmodellen saknar broar) byggs en vägbank i vägens
     höjd strax utanför vattnet, så att vägen går att köra på. Inte där en bro går (open_zone)."""
@@ -144,37 +203,26 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
     varken vatten eller ränna, som under en väg."""
     n = game.shape[0]
     transform, _upp = _grid(world, n)
-    road_zone = shapely.union_all([ln.buffer(w / 2 + ROAD_GAP) for w, ln in roads]) if roads else None
+    # Vägarnas zoner: road_zone (vägen och ROAD_GAP, trumma under vägen) och deck (bara vägbanan, för ritade diken
+    # och vägdiken). Inte en sammanslagen yta för hela kartan (det tar över en halv sekund med tusentals vägar),
+    # utan vägarna nära det som klipps (_Zone).
     open_zone = shapely.union_all(list(bridges)) if bridges else None
-    if road_zone is not None and open_zone is not None:
-        road_zone = road_zone.difference(open_zone)          # under broarna: vattnet går igenom
-    if road_zone is not None and mouths:
-        road_zone = road_zone.difference(shapely.union_all(list(mouths)))   # diket fram till trumman
-    if closed:
-        road_zone = shapely.union_all([road_zone] + list(closed)) if road_zone is not None else shapely.union_all(list(closed))
-    if road_zone is not None:
-        shapely.prepare(road_zone)
-    # Ritade diken och vägdiken: bara vägbanan, så att ett dike längs vägen inte klipps bort av trummzonen
-    deck = shapely.union_all([ln.buffer(w / 2) for w, ln in roads]) if roads else None
-    if deck is not None and open_zone is not None:
-        deck = deck.difference(open_zone)
-    if closed:
-        deck = shapely.union_all([deck] + list(closed)) if deck is not None else shapely.union_all(list(closed))
-    if deck is not None:
-        shapely.prepare(deck)
+    road_zone = _Zone([ln.buffer(w / 2 + ROAD_GAP) for w, ln in roads],
+                      [open_zone] + ([shapely.union_all(list(mouths))] if mouths else []), closed)
+    deck = _Zone([ln.buffer(w / 2) for w, ln in roads], [open_zone], closed)
     inner_sq = world.square(4)
     road_banks(game, world, transform,
                [p for c, g in areas if c == "water" for p in _polys(g.intersection(inner_sq)) if p.area > 50],
                [(w, ln) for w, ln in roads if ln.intersects(inner_sq)], open_zone)
-    low = np.array(Image.fromarray(game.astype(np.float32)).filter(ImageFilter.MinFilter(2 * SHORE_SEARCH + 1)))
-    bed = np.array(Image.fromarray(game.astype(np.float32)).filter(ImageFilter.MinFilter(3)))   # dikesbotten
+    low = _min_filter(game, SHORE_SEARCH)
+    bed = _min_filter(game, 1)                   # dikesbotten
     inner = world.square(4)
     meshes, cuts, lakes = [], [], []
 
     # Sjöar och breda åar
     water_polys = [p for c, g in areas if c == "water" for p in _polys(g.intersection(inner)) if p.area > 50]
-    if road_zone is not None:   # vattnet slutar vid vägbanken
-        water_polys = [q for p in water_polys for q in _polys(p.difference(road_zone)) if q.area > 50]
+    if road_zone:   # vattnet slutar vid vägbanken
+        water_polys = [q for p in water_polys for q in _polys(road_zone.cut(p)) if q.area > 50]
     for i, poly in enumerate(water_polys):
         poly = poly.simplify(1.5)
         if poly.is_empty or poly.geom_type != "Polygon":
@@ -207,10 +255,9 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
             if zone is not None:
                 geom = geom.difference(zone)
         elif kind in EXACT:
-            if deck is not None:
-                geom = geom.difference(deck)     # ritat: bara vägbanan och trummans rör
-        elif road_zone is not None:
-            geom = geom.difference(road_zone)    # trumma under vägen
+            geom = deck.cut(geom)                # ritat: bara vägbanan och trummans rör
+        else:
+            geom = road_zone.cut(geom)           # trumma under vägen
         if surface is not None:
             geom = geom.difference(surface)
         width, depth = STREAM_PARAMS.get(kind, (STREAM_WIDTH, STREAM_DEPTH))
@@ -252,11 +299,9 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
                               transform=transform, dtype="float32")
     game[lake_mask] = np.minimum(game[lake_mask], np.maximum(low[lake_mask] - depth_map[lake_mask], 0.5))   # följer fallet
     if cuts:
-        def mask(zone):
-            return rasterize([(zone, 1)], out_shape=game.shape, transform=transform, dtype="uint8") > 0 \
-                if zone is not None and not zone.is_empty else None
-        wide = mask(road_zone)
-        narrow = mask(deck) if any(c[4] for c in cuts) else None
+        near = [LineString(c[0]).buffer(cut_reach(c[3] * STREAM_WIDTH, _upp) + 1) for c in cuts if len(c[0]) >= 2]
+        wide = road_zone.mask(near, game.shape, transform) if any(not c[4] for c in cuts) else None
+        narrow = deck.mask(near, game.shape, transform) if any(c[4] for c in cuts) else None
         bottom = np.full(game.shape, np.nan, np.float32)
         for pts, h, depth, scale, exact in cuts:
             _carve(bottom, world, pts, h, depth, scale, narrow if exact else wide)
