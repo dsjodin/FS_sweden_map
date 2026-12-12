@@ -163,6 +163,14 @@ mot åkern högt med örter, och längs åkerkanterna likaså. Bredderna ställs
 yttypen **gräshöjd** ändrar bara gräset på en plats (till exempel högt längs ett dike). 3D-vyn
 visar samma höjder.
 
+Under **Höjdkartan** väljs avståndet mellan höjdkartans punkter för hela kartan, 2 m (som spelets
+egna kartor) eller 1 m (`hojd_m_per_punkt` i `kanter.json`). Med 1 m följer markens form diken och
+vägkanter med hälften så stora trianglar. Höjdkartan blir då 4097 × 4097 punkter för en 4 km-karta,
+lika många som en 8 km-karta med 2 m, och bygget och förhandsvisningen tar längre tid. Inställningen
+gäller först när kartan byggts om: tidsknappen i statusraden visar höjdkartans avstånd i underlaget
+och "bygg om" så länge det skiljer sig från inställningen. Prova 1 m med en ny sparfil, och välj 2 m
+igen om kartan inte fungerar i spelet.
+
 ### Höjder
 
 Varje yta kan få en egen **höjd** i terrängen: en **kulle** som är högst mitt i ytan

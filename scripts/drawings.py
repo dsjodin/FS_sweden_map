@@ -335,7 +335,7 @@ def side_bands(d):
 def road_ditches(d):
     """Dikena längs en ritad väg med "dike": vägens linje förskjuten till dikets mitt (utanför vägrenen) på var
     sida. De blir vattendiken i water.build_water, som de ritade dikena: en vattenremsa med dikets bredd och en
-    mjuk ränna under. Bara i terrängen (höjdkartan har 2 m mellan punkterna) blir ett dike på 1–1,5 m
+    mjuk ränna under. Bara i terrängen (höjdkartan har 1 eller 2 m mellan punkterna) blir ett dike på 1–1,5 m
     antingen gropar eller flera meter brett."""
     if d.get("kind") != "väg" or not d.get("dike"):
         return []
@@ -521,7 +521,7 @@ def _smooth(x):
 
 
 def terrain(game, world, drawings):
-    """Höjden på ritade ytor med "terrang" (se överst): höjdkartan (spelets höjder, 2 m per pixel)
+    """Höjden på ritade ytor med "terrang" (se överst): höjdkartan (spelets höjder, 1 eller 2 m per pixel)
     ändras inom varje yta, i ritordning. Körs efter att gårdsplanerna har planats och före vägbankarna,
     så att en ritad väg över ytan får sin bank som vanligt."""
     n = game.shape[0]
@@ -591,7 +591,7 @@ def _brush(game, world, geom, bredd):
 
 
 def stroke(game, world, geom, bredd, meter):
-    """Ett höjddrag: höjdkartan (spelets höjder, 2 m per pixel) höjs med meter (sänks om negativ) längs
+    """Ett höjddrag: höjdkartan (spelets höjder, 1 eller 2 m per pixel) höjs med meter (sänks om negativ) längs
     geom (linje eller punkt), fullt mitt på draget och ned till noll vid halva bredden (cosinus)."""
     meter = max(-STROKE_METER, min(STROKE_METER, meter))
     b = _brush(game, world, geom, bredd) if meter else None
@@ -644,7 +644,7 @@ def clone(game, world, geom, bredd, dx, dy, styrka=1.0, forma=False):
 
 
 def roadbed(game, world, drawings):
-    """Vägbank för ritade vägar: höjdkartan (spelets höjder, 2 m per pixel) jämnas ut längs vägar med
+    """Vägbank för ritade vägar: höjdkartan (spelets höjder, 1 eller 2 m per pixel) jämnas ut längs vägar med
     "vagbank", vägrenen och dikena inräknade. Dikena grävs sedan i water.build_water (road_ditches).
     Körs efter att gårdsplanerna har planats."""
     n = game.shape[0]

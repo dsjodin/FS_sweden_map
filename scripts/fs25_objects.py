@@ -237,21 +237,31 @@ def _mill_site(roads, farm, blocked, inner, classes, size=MILL_SIZE):
 
 
 def flatten(game, world, sites):
-    """Planar höjdkartan (spelets höjder, 2 m per pixel) under varje plats, med mjuk övergång."""
+    """Planar höjdkartan (spelets höjder, upp m per pixel) under varje plats, med mjuk övergång. Bara rutan runt
+    platsen räknas (en hel höjdkarta per plats tar för lång tid med 1 m mellan punkterna)."""
     n = game.shape[0]
     upp = world.size / (n - 1)
-    ys, xs = np.mgrid[0:n, 0:n]
-    ex = world.e0 - world.half + xs * upp
-    ny = world.n0 + world.half - ys * upp
     for s in sites:
+        reach = math.hypot(s.width, s.length) / 2 + FLATTEN_BLEND + upp
+        c0 = max(int((s.e - reach - world.e0 + world.half) / upp), 0)
+        c1 = min(int((s.e + reach - world.e0 + world.half) / upp) + 2, n)
+        r0 = max(int((world.n0 + world.half - s.n - reach) / upp), 0)
+        r1 = min(int((world.n0 + world.half - s.n + reach) / upp) + 2, n)
+        if c0 >= c1 or r0 >= r1:
+            continue
+        ys, xs = np.mgrid[r0:r1, c0:c1]
+        ex = world.e0 - world.half + xs * upp
+        ny = world.n0 + world.half - ys * upp
         r = math.radians(s.rot)
         u = (ex - s.e) * math.cos(r) + (ny - s.n) * math.sin(r)           # längs bredden
         v = -(ex - s.e) * math.sin(r) + (ny - s.n) * math.cos(r)          # längs längden
         dist = np.maximum(np.abs(u) - s.width / 2, np.abs(v) - s.length / 2)   # 0 eller mindre inne i rutan
-        s.height = float(np.median(game[dist <= 0]))
+        part = game[r0:r1, c0:c1]
+        inner = dist <= 0
+        s.height = float(np.median(part[inner])) if inner.any() else float(part[np.unravel_index(dist.argmin(), dist.shape)])
         w = np.clip(1 - dist / FLATTEN_BLEND, 0, 1)
         w = w * w * (3 - 2 * w)                                        # mjuk kurva
-        game[:] = game * (1 - w) + s.height * w
+        game[r0:r1, c0:c1] = part * (1 - w) + s.height * w
 
 
 # --- Träd i skogen -----------------------------------------------------------------------------

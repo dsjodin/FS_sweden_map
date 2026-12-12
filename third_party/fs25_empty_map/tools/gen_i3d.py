@@ -113,7 +113,7 @@ def build_terrain(cfg, scene, emit_layers=None):
     t = sub(scene, "TerrainTransformGroup", name="terrain", static="true",
             collisionFilterGroup="0x100", collisionFilterMask="0xfffff9c3", nodeId=nid(),
             heightMapId=R.fid("data/map_dem.png"), patchSize="65", heightScale=HEIGHT_SCALE,
-            unitsPerPixel="2", maxLODDistance="750", lodBlendStart="200", lodBlendEnd="300",
+            unitsPerPixel=str(cfg.UNITS_PER_PIXEL), maxLODDistance="750", lodBlendStart="200", lodBlendEnd="300",
             lodTextureSize="8192", lodBlendStartDynamic="50", lodBlendEndDynamic="97",
             detailLodBlendDelta="5", materialId="1", castShadowMap="true",
             occNumLODs="0", occMaxLODDistance="300", occPatchSize="65", occLevel="1",

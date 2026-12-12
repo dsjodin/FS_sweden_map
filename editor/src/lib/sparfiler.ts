@@ -236,4 +236,6 @@ export interface Kanter {
   slaget: number;
   /** Örter längs åkerkanterna, m. */
   akerren: number;
+  /** Höjdkartans avstånd mellan punkterna, m (build_map.height_grid). */
+  hojd_m_per_punkt?: 1 | 2;
 }

@@ -228,6 +228,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await p.click('.status .tider');
   const ruta = (await p.textContent('.tiderbox pre')) || '';
   ok(ruta.includes('3D-vyn:') && ruta.includes('terräng'), '3D: ett klick visar alla tider');
+  ok(/marklager: 1024 punkter \(1 per meter\)/.test(ruta) && ruta.includes('Bygg om kartan för 2 punkter per meter'),
+     'tiderna visar marklagrens upplösning och att kartan ska byggas om');
+  ok(((await p.textContent('.status .tider')) || '').includes('bygg om'), 'tidsknappen säger bygg om vid ett äldre bygge');
+  ok(ruta.includes('höjdkartan: 1 m mellan punkterna') && ruta.includes('Kartan är inställd på 2 m'),
+     'tiderna visar höjdkartans avstånd och att inställningen skiljer sig från underlaget');
   await p.keyboard.press('Escape'); await p.waitForTimeout(100);
   ok(!(await p.isVisible('.tiderbox')), '3D: tidsrutan stängs med Esc');
   await drag([30, 5], [40, 15]);

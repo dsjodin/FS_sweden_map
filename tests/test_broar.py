@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import numpy as np
+import pytest
 from shapely.geometry import Point, LineString, box
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +17,7 @@ import build_map as bm  # noqa: E402
 import water  # noqa: E402
 
 SIZE = 256
+UPP = 2                  # höjdkartans avstånd mellan punkterna; körs med 2 och 1 (se nederst)
 
 
 def world():
@@ -73,7 +75,7 @@ def test_sicksack_vid_vagen_blir_en_korsning():
     parts = broar.crossings([(5.0, road)], [("vattendrag", split_a), ("vattendrag", split_b)], [])
     assert len(parts) == 1 and abs(parts[0]["ror"] - found_hug[0]["ror"]) < 1.0, parts
     # Hela kedjan för hug-fallet: vattnet når fram till rörets båda ändar, och vägen täcker röret
-    size = SIZE // 2 + 1
+    size = SIZE // UPP + 1
     game = np.full((size, size), 30.0, np.float32)
     found = broar.crossings([(5.0, road)], [("vattendrag", hug)], [])
     tr = broar.culverts(found, [{"x": found[0]["e"] - e, "y": found[0]["n"] - n, "typ": "trumma"}], w)
@@ -109,7 +111,7 @@ def test_installningar():
 def test_vattnet_gar_under_bron():
     w = world()
     road, stream, _ = scene(w)
-    n = SIZE // 2 + 1
+    n = SIZE // UPP + 1
     at = lambda g, x, y: float(water._sample(g, w, w.e0 + x, w.n0 + y))
     flat = np.full((n, n), 30.0, np.float32)
     culvert = flat.copy()
@@ -131,7 +133,7 @@ def test_vattnet_gar_under_bron():
 def test_trumma():
     w = world()
     road, stream, _ = scene(w)
-    n = SIZE // 2 + 1
+    n = SIZE // UPP + 1
     at = lambda g, x, y: float(water._sample(g, w, w.e0 + x, w.n0 + y))
     found = broar.crossings([(5.0, road)], [("vattendrag", stream)], [])
     tr = broar.culverts(found, [{"x": 30, "y": 0, "typ": "trumma"}], w)
@@ -187,7 +189,7 @@ def test_trumma_vagen_hel_och_mynningarna_fria():
     import shapely
     w = world()
     e, n = w.e0, w.n0
-    size = SIZE // 2 + 1
+    size = SIZE // UPP + 1
     upp = w.size / (size - 1)
     xs = w.e0 - w.half + np.arange(size) * upp
     ys = w.n0 + w.half - np.arange(size) * upp
@@ -269,7 +271,7 @@ def test_dike_nara_trumma_blir_ingen_ravin():
     import drawings as drawn
     from analyze_area import Land
     w = world()
-    n = SIZE // 2 + 1
+    n = SIZE // UPP + 1
     xs = np.arange(n) * (w.size / (n - 1)) - w.half
     X, Y = np.meshgrid(xs, -xs)
     road = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[0, -90], [0, 90]]}
@@ -296,8 +298,19 @@ def test_dike_nara_trumma_blir_ingen_ravin():
             assert depth.max() < 1.1, np.round(depth, 2)                              # inte sänkt mot trumman
 
 
+@pytest.fixture(params=[2, 1], autouse=True)
+def _upp(request):
+    """Alla testerna med 2 och 1 m mellan höjdkartans punkterna (build_map.height_grid)."""
+    global UPP
+    old, UPP, broar.GRID = UPP, request.param, float(request.param)
+    yield
+    UPP, broar.GRID = old, float(old)
+
+
 if __name__ == "__main__":
-    for name, f in list(globals().items()):
-        if name.startswith("test_"):
-            f()
-            print("ok", name)
+    for UPP in (2, 1):
+        broar.GRID = float(UPP)
+        for name, f in list(globals().items()):
+            if name.startswith("test_"):
+                f()
+                print("ok", name, f"({UPP} m)")
