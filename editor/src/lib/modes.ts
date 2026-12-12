@@ -26,6 +26,7 @@ import Warehouse from '@lucide/svelte/icons/warehouse';
 import Wheat from '@lucide/svelte/icons/wheat';
 import Mountain from '@lucide/svelte/icons/mountain';
 import Stamp from '@lucide/svelte/icons/stamp';
+import CloudSun from '@lucide/svelte/icons/cloud-sun';
 import type { Mode } from './state.svelte';
 
 export interface ToolDef { id: string; label: string; key: string; icon: Component<any>; help: string }
@@ -90,6 +91,7 @@ export const MODES: ModeDef[] = [
     { id: 'dekoration', label: 'Dekoration', key: 'D', icon: Armchair,
       help: 'Välj modellen i katalogen och klicka i kartan, en gång för varje. Esc slutar.' },
   ] },
+  { id: 'klimat', label: 'Klimat', key: '9', icon: CloudSun, tools: [] },
 ];
 
 export const modeDef = (m: Mode) => MODES.find(x => x.id === m)!;

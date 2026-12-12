@@ -1,11 +1,11 @@
 // Datan från byggeditor.py (/api/data). Koordinater i meter från kartans mitt: x österut, y norrut.
 // Det som editorn sparar (sparfilerna) står i sparfiler.ts, som skrivs av scripts/sparfiler.py.
 import type {
-  BridgeSettings, Drawing, FieldEdits, Kanter, Placed, Pt, RemovedPlacement, Start, VehicleEdits,
+  BridgeSettings, Drawing, FieldEdits, Kanter, Klimat, Placed, Pt, RemovedPlacement, Start, VehicleEdits,
 } from './sparfiler';
 export type {
-  BridgeSettings, CropChoice, DetailModel, Dike, Drawing, FieldEdits, GrassKind, Kanter, MillBuilding, MillPlace, NewVehicle, Placed, Pt,
-  RemovedPlacement, Start, TerrainForm, Terrang, Vagbank, Vagren, VehicleEdits, VehicleMove,
+  BridgeSettings, CropChoice, DetailModel, Dike, Drawing, FieldEdits, GrassKind, Kanter, Klimat, MillBuilding, MillPlace, NewVehicle, Placed, Pt,
+  RemovedPlacement, Season, Start, TerrainForm, Terrang, Vagbank, Vagren, VehicleEdits, VehicleMove,
 } from './sparfiler';
 
 export interface Building {          // Topografi 10:s byggnadskontur
@@ -45,7 +45,7 @@ export interface Data {
   roads: GenRoad[]; waters: GenWater[]; profiles: Record<string, [string, number]>;
   waterLines: Record<string, [number, number]>; waterAreas: Record<string, number>;
   roadStyle: Record<string, [string, number]>;
-  fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter; broar?: BridgeSettings[];
+  fieldsBase?: BaseField[]; landAreas?: LandArea[]; kanter?: Kanter; broar?: BridgeSettings[]; klimat?: Klimat;
   fieldEdits?: Partial<FieldEdits>; sites?: Sites; millSize?: number; millFile?: string; fruits?: string[];
   /** Lossningsytans mitt i mottagningens egen ram ([x, z] m), ur spelets grainMill.i3d (byggeditor.mill_trigger). */
   millTrigger?: [number, number] | null;
@@ -134,3 +134,22 @@ export interface MapStatus {
 }
 export interface MapsOverview { kartor: MapStatus[]; lm: LmStatus; storlekar: number[]; uppladdning: boolean }
 export interface Place { namn: string; lat: number; lon: number }
+
+/** Årstiderna i klimat.json, i ordning. */
+export type SeasonKey = 'var' | 'sommar' | 'host' | 'vinter';
+/** Värdena för en årstid när allt är ifyllt (SMHI:s, eller med ändringarna ovanpå). */
+export interface SeasonValues { tmin: number; tmax: number; sol: number; moln: number; regn: number; sno: number; hagel: number; dimma: number }
+/** En av spelets klimatfiler (klimat.summary): per årstid vädertypernas vikter, temperaturspannet och dimdelarna. */
+export interface GameClimate {
+  latitud: number | null;
+  arstider: Partial<Record<SeasonKey, { vikter: Record<string, number>; tmin: number | null; tmax: number | null; dimma: number }>>;
+}
+export interface SmhiStation { id: number; namn: string; lat: number; lon: number; fran: number; km?: number }
+/** /api/klimat/info (klimat.smhi_info). */
+export interface KlimatInfo {
+  stationer: SmhiStation[]; station: SmhiStation; nederbord_station: SmhiStation;
+  smhi: { ar: [number, number]; arstider: Record<SeasonKey, { tmin: number | null; tmax: number | null; medel_min: number | null;
+    medel_max: number | null; regn: number | null; sno: number | null; torrt: number | null }> };
+  bas: 'mapEU' | 'mapUS' | 'mapAS'; standard: Record<SeasonKey, SeasonValues>; latitud_karta: number;
+  spelkartor: Partial<Record<'mapEU' | 'mapUS' | 'mapAS', GameClimate>>; arstider: Record<SeasonKey, string>;
+}

@@ -62,8 +62,8 @@ startsidan. En karta tas bort från startsidan med papperskorgen, och namnet må
 
 ## Översikt
 
-Överst väljer du läge (Byggnader, Mark, Vägar och vatten, Träd, Start, Maskiner, Fält, Detaljer, eller
-<kbd>1</kbd>–<kbd>8</kbd>) och under det lägets verktyg, med kortkommandon (<kbd>?</kbd> visar alla).
+Överst väljer du läge (Byggnader, Mark, Vägar och vatten, Träd, Start, Maskiner, Fält, Detaljer, Klimat, eller
+<kbd>1</kbd>–<kbd>9</kbd>) och under det lägets verktyg, med kortkommandon (<kbd>?</kbd> visar alla).
 Till vänster tänds och släcks lagren, till höger ändras det du valt. Statusraden visar
 koordinaterna, förhandsvisningen och bygget. Ljust och mörkt läge följer datorn eller
 väljs med solen/månen.
@@ -351,6 +351,36 @@ Byggnader i stället. En vald del blir en egen kopia av modellfilen med bara den
 modell pekar kopian på spelets texturer och former (`$data/...`). Måtten läses ur modellen när den väljs och sparas
 i ritningen (`maps/<namn>/ritningar.json`), så att 2D-kartan, 3D-vyn och bygget lägger ut den likadant.
 
+## Klimat
+
+Läget **Klimat** (<kbd>9</kbd>) bestämmer kartans väder: temperaturer, väder och dimma per årstid, och solens
+latitud. Bygget gör en egen `environment.xml` till kartan (`scripts/klimat.py`) och `map.xml` pekar på den. Utan den
+använder kartan spelets amerikanska klimat (Riverbend Springs).
+
+- **SMHI:** värdena börjar som SMHI:s för stationen närmast kartans mitt, normalperioden 1991–2020 (eller de senaste
+  30 åren om stationen är yngre). Lägst och högst är spannet som 9 av 10 dygn håller sig inom. Andelen dagar med
+  regn och snö kommer från dygnets nederbörd (minst 1 mm, snö när dygnets medeltemperatur är under 1 °C). Stationen
+  går att byta i panelen. SMHI:s filer hämtas en gång och sparas i `data/klimat/`.
+- **Grund:** en av spelets kartor (Europa, USA eller Asien). Filen kopieras och får våra värden, och resten (vind,
+  moln, regnets och snöns utseende, hur länge vädret håller i sig) är som i spelets. Andra vädertyper i grunden
+  behåller sin andel. Panelen visar spelets kartors värden i grått bredvid, och diagrammet i mitten jämför kartans
+  temperaturer och väder med grundens.
+- **Temperatur:** variationerna i grunden (soligt, mulet, regn) skalas om till ditt spann, så att skillnaden mellan
+  dem finns kvar.
+- **Väder:** procent av dagarna för sol, moln, regn, snö och hagel. Torra dagar delas mellan sol och moln som i
+  grunden. Behövs en vädertyp som grunden inte har den årstiden, till exempel regn på vintern, kopieras den från en
+  annan årstid.
+- **Dimma:** 0 tar bort den, 1 är som i grunden, över 1 blir den vanligare och tätare.
+- **Latitud:** solens höjd och skuggornas längd. Den ändrar inte temperaturerna.
+
+Det du ändrar sparas per årstid i `maps/<namn>/klimat.json`, ovanpå SMHI:s värden. **Tillbaka till SMHI** tar bort
+ändringarna för årstiden. Årstidernas månader går inte att ändra (våren är mars–maj och så vidare).
+
+Spelets klimatfiler kommer med `tools/spel_export.ps1`. Finns de inte behåller bygget det amerikanska klimatet och
+säger det i loggen. `python scripts/klimat.py --info` visar vad spelets filer innehåller per årstid, och
+`python scripts/klimat.py --smhi` visar SMHI:s värden för kartan. Formatet för environment.xml är inte dokumenterat
+av GIANTS. Dimman och latituden letas upp efter namn i filen, och bygget skriver i loggen om något inte hittades.
+
 ## Förhandsvisning och 3D
 
 Bakgrunden **Förhandsvisning** räknar servern om marklagren, fälten, vägbankarna och vattnet med dina
@@ -440,6 +470,7 @@ format vägras också, och editorn visar vad som var fel.
 | `start.json` | Start |
 | `faltandringar.json` | Fält |
 | `fordon_andringar.json` | Maskiner |
+| `klimat.json` | Klimat |
 | `maps/modellriktning.json` | Byggnader (dörrens sida per modell, gemensam för kartorna) |
 
 Filerna checkas inte in i git. Formatet för varje fil står i `scripts/sparfiler.py`, och

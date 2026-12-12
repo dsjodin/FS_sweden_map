@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import area  # noqa: E402
 import build_map as bm  # noqa: E402
+import klimat  # noqa: E402
 import landcover  # noqa: E402
 import miljobyggnader  # noqa: E402
 import modeller  # noqa: E402
@@ -112,7 +113,7 @@ def write_map(root):
 
 
 # Lokala data (Topografi 10, moddar, spelets byggnader) ska inte påverka testet.
-ISOLATE = [(landcover, "TOPO_DIR"), (prefab_trees, "MODS"), (miljobyggnader, "GAME_EXPORT")]
+ISOLATE = [(landcover, "TOPO_DIR"), (prefab_trees, "MODS"), (miljobyggnader, "GAME_EXPORT"), (klimat, "GAME")]
 
 
 def write_mods(mods):
@@ -128,9 +129,9 @@ def write_mods(mods):
             z.writestr(str(Path(i3d).parent / "vagg.dds").lstrip("./"), b"dds")
 
 
-def run(root, mods=True, hojd=None):
+def run(root, mods=True, hojd=None, game=None):
     """Bygg den påhittade kartan under root, med hojd m mellan höjdkartans punkter (kanter.json) om den är
-    given. Returnerar projektet."""
+    given, och spelets klimatfiler i game (annars inga). Returnerar projektet."""
     root = Path(root)
     project = write_map(root)
     if hojd is not None:
@@ -141,6 +142,8 @@ def run(root, mods=True, hojd=None):
     saved_mods = modeller.MODS
     for m, a in ISOLATE:
         setattr(m, a, empty)
+    if game is not None:
+        klimat.GAME = Path(game)
     modeller.MODS = root / "data" / "mods"
     try:
         if mods:
@@ -173,6 +176,27 @@ def test_hela_bygget_med_1_m_mellan_hojdpunkterna():
         assert np.load(project.build / "forhandsvisning" / "hojd_bas.npy").shape == (SIZE + 1, SIZE + 1)
 
 
+def test_hela_bygget_med_eget_klimat():
+    """Med spelets klimatfil (här en liten i samma uppbyggnad) och SMHI:s värden (påhittade) får modden en egen
+    environment.xml, och map.xml pekar på den. Utan klimatfilen pekar map.xml på spelets (test_hela_bygget)."""
+    import test_klimat
+    with tempfile.TemporaryDirectory() as tmp:
+        game = Path(tmp) / "spel"
+        (game / "data/maps/mapEU/config").mkdir(parents=True)
+        (game / "data/maps/mapEU/config/environment.xml").write_text(test_klimat.BASE_XML, encoding="utf-8")
+        saved = klimat._cached
+        klimat._cached = test_klimat.fake_fetch(*test_klimat.climate())
+        try:
+            project = run(tmp, game=game)
+        finally:
+            klimat._cached = saved
+        with zipfile.ZipFile(project.build / "FS25_Syntet.zip") as z:
+            map_xml = z.read("maps/map.xml").decode("utf-8")
+            env = ET.fromstring(z.read("maps/config/environment.xml"))
+    assert 'environment filename="maps/config/environment.xml"' in map_xml
+    assert abs(float(env.find("latitude").text) - CENTER["lat"]) < 0.01
+
+
 def test_miljobyggnad_utan_modd_stoppar_bygget():
     """En byggnad med kryss för miljöbyggnad vars modd saknas blir inget beroende: bygget stoppas med orsaken."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -182,6 +206,11 @@ def test_miljobyggnad_utan_modd_stoppar_bygget():
         except SystemExit as e:
             assert "FS25_Egen/bod.xml: modden FS25_Egen saknas" in str(e.code), e.code
             assert not (Path(tmp) / "build" / NAME / "FS25_Syntet.zip").exists()
+
+
+def z_map_xml(zip_path):
+    with zipfile.ZipFile(zip_path) as z:
+        return z.read("maps/map.xml").decode("utf-8")
 
 
 def check(project):
@@ -202,6 +231,8 @@ def check(project):
     assert "grainMill.xml" in placeables, "ingen spannmålsmottagning längs länsvägen"
     assert "farmBuilding" in placeables and "farmShed" in placeables, "startgårdens byggnader saknas"
     assert "<TerrainTransformGroup" in i3d
+    if "maps/config/environment.xml" not in names:                 # utan spelets klimatfil: spelets klimat
+        assert "$data/maps/mapUS/config/environment.xml" in z_map_xml(zip_path)
     # Miljöbyggnaderna ligger i kartan, och bara modden med en byggnad utan kryss är ett beroende.
     assert [d.text for d in ET.fromstring(moddesc).findall(".//dependency")] == ["FS25_Lador"]
     assert placeables.count("FS25_Lador/lada/lada.xml") == 1 and "FS25_Egen" not in placeables

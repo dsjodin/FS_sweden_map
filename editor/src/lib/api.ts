@@ -4,7 +4,7 @@
 // servern vägrar (409) om filen har ändrats någon annanstans sedan vi läste den, till exempel i en annan
 // flik. Då sparas inget mer härifrån, och editorn ber om en omladdning (onConflict), så att inget skrivs över.
 import type {
-  BridgeSettings, ClaudeStatus, Data, Drawing, FieldEdits, Kanter, MapFile, Placed, PreviewMeta, RemovedPlacement, Start, TextureInfo,
+  BridgeSettings, ClaudeStatus, Data, Drawing, FieldEdits, Kanter, Klimat, KlimatInfo, MapFile, Placed, PreviewMeta, RemovedPlacement, Start, TextureInfo,
   VehicleEdits,
 } from './types';
 
@@ -16,11 +16,11 @@ async function json<T>(r: Response): Promise<T> {
 const post = (path: string, body: unknown) => fetch(path, { method: 'POST', body: JSON.stringify(body) });
 
 /** Sparfilernas nycklar hos servern (byggeditor.py, stores). */
-export type FileKey = 'byggnader' | 'ritningar' | 'start' | 'fordon' | 'doors' | 'kanter' | 'broar' | 'placeringar_bort' | 'falt';
+export type FileKey = 'byggnader' | 'ritningar' | 'start' | 'fordon' | 'doors' | 'kanter' | 'broar' | 'placeringar_bort' | 'falt' | 'klimat';
 export const FILE_NAMES: Record<FileKey, string> = {
   byggnader: 'byggnader.json', ritningar: 'ritningar.json', start: 'start.json', fordon: 'fordon_andringar.json',
   doors: 'modellriktning.json', kanter: 'kanter.json', broar: 'broar.json', placeringar_bort: 'placeringar_bort.json',
-  falt: 'faltandringar.json',
+  falt: 'faltandringar.json', klimat: 'klimat.json',
 };
 const versions: Partial<Record<FileKey, string>> = {};
 const queues: Partial<Record<FileKey, Promise<unknown>>> = {};
@@ -73,6 +73,10 @@ export const api = {
   saveBroar: (b: BridgeSettings[]) => save('broar', 'api/broar', b),
   saveFields: (f: FieldEdits) => save('falt', 'api/fields', f),
   savePlacementsRemoved: (r: RemovedPlacement[]) => save('placeringar_bort', 'api/placements_removed', r),
+  saveKlimat: (k: Klimat) => save('klimat', 'api/klimat', k),
+  /** SMHI:s och spelets värden för läget Klimat (klimat.smhi_info). Första gången för en station tar det några sekunder. */
+  klimatInfo: (station?: number, bas?: string) =>
+    fetch(`api/klimat/info?station=${station ?? ''}&bas=${bas ?? ''}`).then(r => json<KlimatInfo>(r)),
   geomStroke: (body: { points: number[][]; radius: number; erase: boolean; with: number[][][]; simplify: number }) =>
     post('api/geom', { op: 'stroke', ...body }).then(r => json<{ polygons: [number, number][][] }>(r)),
   preview: (drawings: Drawing[], kanter: Kanter, broar: BridgeSettings[]) =>

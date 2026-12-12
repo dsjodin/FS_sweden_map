@@ -2,11 +2,11 @@
 // läge och verktyg, det valda objektet, ångra och gör om, och sparandet till byggeditor.py.
 import { api, FILE_NAMES, onSaveProblems, setVersions } from './api';
 import type {
-  BridgeSettings, Building, Data, DetailModel, Drawing, Field, FieldEdits, GenRoad, GenWater, GrassKind, Kanter, LandArea, Placed, Pt,
+  BridgeSettings, Building, Data, DetailModel, Drawing, Field, FieldEdits, GenRoad, GenWater, GrassKind, Kanter, Klimat, LandArea, Placed, Pt,
   RemovedPlacement, SavegamePlacement, Start, VehicleEdits,
 } from './types';
 
-export type Mode = 'bygg' | 'mala' | 'vag' | 'trad' | 'start' | 'fordon' | 'falt' | 'detalj';
+export type Mode = 'bygg' | 'mala' | 'vag' | 'trad' | 'start' | 'fordon' | 'falt' | 'detalj' | 'klimat';
 export type View = '2d' | '3d';
 
 /** Det valda objektet. */
@@ -29,8 +29,8 @@ export type Selection =
 
 export interface Note { id: number; text: string; kind: 'info' | 'fel' }
 
-type Part = 'placed' | 'drawings' | 'start' | 'vehicles' | 'doors' | 'kanter' | 'broar' | 'falt' | 'placeringar_bort';
-const PARTS: Part[] = ['placed', 'drawings', 'start', 'vehicles', 'doors', 'kanter', 'broar', 'falt', 'placeringar_bort'];
+type Part = 'placed' | 'drawings' | 'start' | 'vehicles' | 'doors' | 'kanter' | 'broar' | 'falt' | 'placeringar_bort' | 'klimat';
+const PARTS: Part[] = ['placed', 'drawings', 'start', 'vehicles', 'doors', 'kanter', 'broar', 'falt', 'placeringar_bort', 'klimat'];
 export const NO_FIELD_EDITS = (): FieldEdits => ({ groda: [], dela: [], sla_ihop: [] });
 export const KANTER: Kanter = { akerkant: 0, vagkant: 0, vagren: 4, gras_mark: 'kort', gras_tomt: 'klippt', slaget: 1.5, akerren: 2 };
 const HISTORY_MAX = 200;
@@ -46,6 +46,8 @@ class Editor {
   doors = $state<Record<string, number>>({});
   kanter = $state<Kanter>({ ...KANTER });
   broar = $state<BridgeSettings[]>([]);
+  /** Läget Klimat (klimat.json): ändringarna ovanpå SMHI:s värden. */
+  klimat = $state<Klimat>({});
   /** Fält-läget (faltandringar.json) och de borttagna objekten från sparfilen (placeringar_bort.json). */
   FE = $state<FieldEdits>(NO_FIELD_EDITS());
   plRemoved = $state<RemovedPlacement[]>([]);
@@ -97,6 +99,7 @@ class Editor {
     this.doors = copy(d.doors || {});
     this.kanter = { ...KANTER, ...(d.kanter || {}) };
     this.broar = structuredClone(d.broar || []);
+    this.klimat = structuredClone(d.klimat || {});
     this.FE = { ...NO_FIELD_EDITS(), ...copy(d.fieldEdits || {}) };
     this.plRemoved = copy(d.placementsRemoved || []);
     setVersions(d.versions);
@@ -119,7 +122,7 @@ class Editor {
   // --- Ändringar, sparande och historik -------------------------------------------------------
   private snapshot(): string {
     return JSON.stringify({ placed: this.placed, drawings: this.drawings, start: this.start, VE: this.VE, doors: this.doors, kanter: this.kanter, broar: this.broar,
-                            FE: this.FE, plRemoved: this.plRemoved });
+                            FE: this.FE, plRemoved: this.plRemoved, klimat: this.klimat });
   }
 
   private describe(before: string, after: string): string {
@@ -137,6 +140,7 @@ class Editor {
     if (JSON.stringify(a.broar) !== JSON.stringify(b.broar)) return 'Bro ändrad';
     if (JSON.stringify(a.FE) !== JSON.stringify(b.FE)) return 'Fält ändrade';
     if (JSON.stringify(a.plRemoved) !== JSON.stringify(b.plRemoved)) return 'Objekt från sparfilen ändrade';
+    if (JSON.stringify(a.klimat) !== JSON.stringify(b.klimat)) return 'Klimat ändrat';
     return 'Dörrsida ändrad';
   }
 
@@ -172,6 +176,7 @@ class Editor {
       else if (part === 'broar') api.saveBroar(snap(this.broar));
       else if (part === 'falt') api.saveFields(snap(this.FE));
       else if (part === 'placeringar_bort') api.savePlacementsRemoved(snap(this.plRemoved));
+      else if (part === 'klimat') api.saveKlimat(snap(this.klimat));
     }, 350);
   }
 
@@ -181,10 +186,11 @@ class Editor {
     this.kanter = o.kanter || { ...KANTER };
     this.broar = o.broar || [];
     this.FE = o.FE || NO_FIELD_EDITS(); this.plRemoved = o.plRemoved || [];
+    this.klimat = o.klimat || {};
     this.sel = null; this.current = null; this.lastSnap = s; this.lastTime = 0;
     const was = JSON.parse(before);
     const field: Record<Part, string> = { placed: 'placed', drawings: 'drawings', start: 'start', vehicles: 'VE', doors: 'doors',
-                                          kanter: 'kanter', broar: 'broar', falt: 'FE', placeringar_bort: 'plRemoved' };
+                                          kanter: 'kanter', broar: 'broar', falt: 'FE', placeringar_bort: 'plRemoved', klimat: 'klimat' };
     for (const p of PARTS) if (JSON.stringify(was[field[p]]) !== JSON.stringify(o[field[p]])) this.save(p);   // bara det som ändrats
     this.onDrawingsChanged(); this.onChanged();
   }

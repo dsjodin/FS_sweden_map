@@ -239,3 +239,37 @@ export interface Kanter {
   /** Höjdkartans avstånd mellan punkterna, m (build_map.height_grid). */
   hojd_m_per_punkt?: 1 | 2;
 }
+
+/** Det du ändrat för en årstid (klimat.json): det som saknas är SMHI:s värde (klimat.resolve). */
+export interface Season {
+  /** Typisk lägsta temperatur, °C. */
+  tmin?: number;
+  /** Typisk högsta temperatur, °C. */
+  tmax?: number;
+  /** Vikt för sol (procent av dagarna). */
+  sol?: number;
+  moln?: number;
+  regn?: number;
+  sno?: number;
+  hagel?: number;
+  /** Dimma: 0 ingen, 1 som baskartan, 2 dubbelt. */
+  dimma?: number;
+}
+
+export interface Seasons {
+  var?: Season;
+  sommar?: Season;
+  host?: Season;
+  vinter?: Season;
+}
+
+/** Kartans klimat (klimat.json, klimat.py): spelets karta som bas, SMHI-stationen, latitud och ändringar
+per årstid ovanpå SMHI:s värden. En tom fil ger SMHI:s värden. */
+export interface Klimat {
+  bas?: "mapEU" | "mapUS" | "mapAS";
+  /** SMHI:s station (id), annars den närmaste. */
+  station?: number;
+  /** Solens latitud, annars kartans. */
+  latitud?: number;
+  arstider?: Seasons;
+}

@@ -22,6 +22,7 @@ data/FS25_speltexturer.zip
 data/fordon/
 data/byggnader/
 data/spel/
+data/klimat/
 data/*/fastigheter.geojson
 
 # Externa verktyg (GPL-avkodaren för modellfiler, se tools/i3d_gpl/README.md)
