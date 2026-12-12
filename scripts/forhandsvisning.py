@@ -56,6 +56,9 @@ def delta_image(delta, full=1.0, below=0.05):
     return img
 
 
+INDEX_MAX = 4096       # punkter i sida för 3D-vyns marklager över hela kartan (prev/index.png)
+
+
 class Preview:
     def __init__(self, project, world):
         self.project, self.world = project, world
@@ -180,8 +183,10 @@ class Preview:
             houses = self._load("byggnader.json", lambda p: [Polygon([(w.e0 + x, w.n0 + y) for x, y in b])
                                                             for b in json.loads(p.read_text(encoding="utf-8"))]) \
                 if (self.dir / "byggnader.json").exists() else []
-            labels = bm.paint_over(base.copy(), roads, w, drawn.overrides(ds, houses), holes)
-            free = ~np.isin(labels, [bm.GROUND_NAMES.index(name) for name in bm.ROAD_LAYERS])
+            labels = bm.paint_over(base, roads, w, drawn.overrides(ds, houses), holes)      # base ändras inte
+            on_road = np.zeros(256, bool)         # uppslagstabell: snabbare än np.isin på 8192 × 8192
+            on_road[[bm.GROUND_NAMES.index(name) for name in bm.ROAD_LAYERS]] = True
+            free = ~on_road[labels]
             sel = (yard != 255) & free
             labels[sel] = yard[sel]
             lap("marklager")
@@ -203,13 +208,17 @@ class Preview:
             broar.culvert_road(game, w, trummor)
             bmesh = {b["id"]: broar.mesh(b, lambda e, n: float(water._sample(game, w, e, n))) for b in bro + trummor}
             lap("vattnet")
-            done = [saving.submit(lambda im: Image.fromarray(im).save(self.dir / "nu_index.png", compress_level=1),
-                                  labels.astype(np.uint8))]
+            # 3D-vyns marklager för hela kartan: högst INDEX_MAX punkter i sida. Nära kameran får den full
+            # upplösning ur window().
+            ki = max(1, labels.shape[0] // INDEX_MAX)
+            index = np.ascontiguousarray(labels[::ki, ::ki].astype(np.uint8))
+            done = [saving.submit(lambda im: Image.fromarray(im).save(self.dir / "nu_index.png", compress_level=1), index)]
             # Färgbilden till 2D-kartan: 2 m per pixel på kartor större än 2 km räcker och går fyra gånger fortare.
-            k = 2 if labels.shape[0] > 2048 else 1
+            k = max(1, labels.shape[0] // 2048)
             done.append(saving.submit(bm.save_ground_image, self.dir / "nu_marklager.png", labels[::k, ::k],
                                       [g for c, g in areas if c == "water"], w, compress_level=1))
             self.game = game                      # full upplösning, för window()
+            self.labels = labels
             h = game[::HEIGHT_STEP, ::HEIGHT_STEP].astype("<f4")
             (self.dir / "nu_hojd.bin").write_bytes(h.tobytes())
             saving.shutdown(wait=True)           # alla bilder sparade innan svaret
@@ -222,7 +231,7 @@ class Preview:
             rel = [[name, [[round(x - w.e0, 2), round(y - w.n0, 2), round(float(z), 2)] for x, y, z in verts], faces]
                    for name, verts, faces in meshes]
             return {"ok": True, "version": self.version, "ms": round((time.time() - t0) * 1000),
-                    "n": int(h.shape[0]), "cell": cell, "size": w.size, "labelRes": int(labels.shape[0]),
+                    "n": int(h.shape[0]), "cell": cell, "size": w.size, "labelRes": int(index.shape[0]),
                     "layers": bm.GROUND_NAMES, "water": rel, "tider": tider, "hojdandring": change,
                     "broar": broar.for_editor(all_bridges, [bmesh.get(b["id"], []) for b in all_bridges], w)}
 
@@ -239,5 +248,16 @@ class Preview:
         r0 = int(round((self.world.half - y) / upp - (k - 1) / 2))
         c0, r0 = max(0, min(n_all - k, c0)), max(0, min(n_all - k, r0))
         win = game[r0:r0 + k, c0:c0 + k].astype("<f4")
-        return {"ok": True, "n": k, "cell": upp, "x0": c0 * upp - self.world.half, "y0": self.world.half - r0 * upp,
-                "h": base64.b64encode(win.tobytes()).decode("ascii")}
+        x0, y0 = c0 * upp - self.world.half, self.world.half - r0 * upp
+        out = {"ok": True, "n": k, "cell": upp, "x0": x0, "y0": y0, "h": base64.b64encode(win.tobytes()).decode("ascii")}
+        labels = getattr(self, "labels", None)
+        if labels is not None:                   # marklagren med full upplösning för samma ruta (kanterna i pixlar)
+            res = labels.shape[0]
+            px = self.world.size / res
+            m = int(round((k - 1) * upp / px))
+            lc0 = max(0, min(res - m, int(round((x0 + self.world.half) / px))))
+            lr0 = max(0, min(res - m, int(round((self.world.half - y0) / px))))
+            lab = np.ascontiguousarray(labels[lr0:lr0 + m, lc0:lc0 + m].astype(np.uint8))
+            out.update({"labN": m, "labX0": lc0 * px - self.world.half, "labY0": self.world.half - lr0 * px,
+                        "labSide": m * px, "lab": base64.b64encode(lab.tobytes()).decode("ascii")})
+        return out
