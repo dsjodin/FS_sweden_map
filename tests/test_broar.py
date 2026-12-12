@@ -261,6 +261,41 @@ def test_modellen():
     assert pl[0]["position"][1] == 32.0 and pl[0]["filename"] == "$moddir$Bro/bro.xml"
 
 
+def test_dike_nara_trumma_blir_ingen_ravin():
+    """En väg uppför en slänt på 12 % med en trumma där bäcken korsar. Ett torrt dike bredvid vägen som inte går
+    fram till trumman sänks inte mot trummans nivå, och ett dike som går fram till den sänks bara nära trumman:
+    längre upp i slänten har det sitt vanliga djup (förut blev båda allt djupare uppför slänten, en ravin)."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import drawings as drawn
+    from analyze_area import Land
+    w = world()
+    n = SIZE // 2 + 1
+    xs = np.arange(n) * (w.size / (n - 1)) - w.half
+    X, Y = np.meshgrid(xs, -xs)
+    road = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[0, -90], [0, 90]]}
+    stream = {"kind": "vatten", "type": "bäck", "bredd": 2, "djup": 0.8, "points": [[-60, -40], [60, -40]]}
+    for x0, y0, near_ok in ((8, -30, False), (4, -40, True)):         # bredvid trumman, och fram till den
+        game = (30 + Y * 0.12).astype(np.float32)
+        ditch = {"kind": "vatten", "type": "dike", "bredd": 1.5, "djup": 0.6, "torrt": True, "points": [[x0, y0], [8, 60]]}
+        ds = drawn.parse([road, stream, ditch], w)
+        style = dict(bm.ROAD_STYLE)
+        osm = drawn.apply_land(Land([], [], [], [], [], []), ds, style, dict(bm.WATER_CUT))
+        roads = [(style[c][1], ln) for c, ln in osm.roads]
+        found = broar.crossings(roads, osm.waterways, [])
+        tr = [b for b in broar.resolve(found, [{"x": 0, "y": -40, "typ": "trumma"}], w) if b["typ"] == "trumma"]
+        assert len(tr) == 1, found
+        before = game.copy()
+        water.build_water(game, w, osm.areas, osm.waterways, roads, (), [], [m for b in tr for m in broar.mouths(b)],
+                          broar.culvert_plan(game, w, tr), [broar.body(b) for b in tr])
+        ys = np.arange(-20, 56, 5.0)
+        xs_ = x0 + (8 - x0) * (ys - y0) / (60 - y0)                    # längs diket
+        depth = drawn.sample(before, w, w.e0 + xs_, w.n0 + ys) - drawn.sample(game, w, w.e0 + xs_, w.n0 + ys)
+        far = depth[ys >= 10]
+        assert far.max() < 1.1 and far.min() > 0.5, (x0, np.round(depth, 2))         # vanligt dike uppför slänten
+        if not near_ok:
+            assert depth.max() < 1.1, np.round(depth, 2)                              # inte sänkt mot trumman
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):
