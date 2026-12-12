@@ -86,6 +86,8 @@
   .logbox { position: fixed; right: 12px; bottom: 36px; width: min(640px, 90vw); z-index: 1400; padding: 10px 12px; background: var(--panel);
             border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
   .logbox pre { max-height: 50vh; }
+  .tider { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+  .tider:hover { border-color: var(--accent); }
   .tiderbox { width: min(420px, 90vw); }
   .tiderbox .row { gap: 8px; align-items: center; }
   .muted { color: var(--muted); font-size: 12px; }

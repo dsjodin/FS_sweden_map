@@ -163,6 +163,15 @@ def test_akerholme_i_overtaget_falt():
     assert not out[0][0].interiors                       # gräs som ritats före åkern skär den inte (som förut)
 
 
+def test_min_filter_som_pil():
+    """water._min_filter ger samma som PIL:s MinFilter, kanterna också."""
+    from PIL import Image, ImageFilter
+    a = (np.random.default_rng(3).random((37, 41)) * 50).astype(np.float32)
+    for r in (1, 3):
+        ref = np.array(Image.fromarray(a).filter(ImageFilter.MinFilter(2 * r + 1)))
+        assert np.array_equal(water._min_filter(a, r), ref), r
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

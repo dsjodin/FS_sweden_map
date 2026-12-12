@@ -21,6 +21,7 @@ import base64
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -43,12 +44,15 @@ class Busy(RuntimeError):
 def delta_image(delta, full=1.0, below=0.05):
     """Höjdändringen som RGBA-bild: sänkning blå, höjning brun, genomskinlig under below m och full färg vid
     full m (norr uppåt, som höjdkartan)."""
-    a = np.clip((np.abs(delta) - below) / max(full - below, 1e-6), 0, 1)
     img = np.zeros(delta.shape + (4,), np.uint8)
-    down = delta < 0
-    img[down, :3] = (40, 90, 230)
-    img[~down, :3] = (170, 100, 40)
-    img[..., 3] = np.where(np.abs(delta) < below, 0, np.round(80 + 175 * a)).astype(np.uint8)
+    mag = np.abs(delta)
+    on = mag >= below                            # bara de ändrade punkterna räknas (oftast en liten del)
+    if not on.any():
+        return img
+    d = delta[on]
+    a = np.clip((mag[on] - below) / max(full - below, 1e-6), 0, 1)
+    img[on] = np.where((d < 0)[:, None], np.array([40, 90, 230, 0], np.uint8), np.array([170, 100, 40, 0], np.uint8))
+    img[..., 3][on] = np.round(80 + 175 * a).astype(np.uint8)
     return img
 
 
@@ -144,6 +148,13 @@ class Preview:
                 now = time.time()
                 tider[name] = round((now - tp[0]) * 1000)
                 tp[0] = now
+            saving = ThreadPoolExecutor(3)       # bilderna sparas medan resten räknas (zlib släpper GIL)
+            try:
+                return self._compute(items, edges, bridges, t0, tider, lap, saving)
+            finally:
+                saving.shutdown(wait=True)
+
+    def _compute(self, items, edges, bridges, t0, tider, lap, saving):
             w = self.world
             edges = {**bm.EDGE_DEFAULTS, **(edges or {})}
             own = (self.dir / "marklager_utan_falt.png").exists() and (self.project.build / "falt_bas.json").exists()
@@ -177,7 +188,8 @@ class Preview:
             game = h0.copy()
             drawn.terrain(game, w, ds)
             delta = game - h0                     # ritade ytor, höjddrag och kloner (inte vägbankar och vatten)
-            Image.fromarray(delta_image(delta)).save(self.dir / "nu_hojdandring.png", compress_level=1)
+            saving.submit(lambda img: Image.fromarray(img).save(self.dir / "nu_hojdandring.png", compress_level=1),
+                          delta_image(delta))
             change = [round(float(delta.min()), 2), round(float(delta.max()), 2)]
             drawn.roadbed(game, w, ds)
             broar.deck_heights(game, w, bro)
@@ -191,14 +203,18 @@ class Preview:
             broar.culvert_road(game, w, trummor)
             bmesh = {b["id"]: broar.mesh(b, lambda e, n: float(water._sample(game, w, e, n))) for b in bro + trummor}
             lap("vattnet")
-            Image.fromarray(labels.astype(np.uint8)).save(self.dir / "nu_index.png", compress_level=1)
+            done = [saving.submit(lambda im: Image.fromarray(im).save(self.dir / "nu_index.png", compress_level=1),
+                                  labels.astype(np.uint8))]
             # Färgbilden till 2D-kartan: 2 m per pixel på kartor större än 2 km räcker och går fyra gånger fortare.
             k = 2 if labels.shape[0] > 2048 else 1
-            bm.save_ground_image(self.dir / "nu_marklager.png", labels[::k, ::k], [g for c, g in areas if c == "water"], w,
-                                 compress_level=1)
+            done.append(saving.submit(bm.save_ground_image, self.dir / "nu_marklager.png", labels[::k, ::k],
+                                      [g for c, g in areas if c == "water"], w, compress_level=1))
             self.game = game                      # full upplösning, för window()
             h = game[::HEIGHT_STEP, ::HEIGHT_STEP].astype("<f4")
             (self.dir / "nu_hojd.bin").write_bytes(h.tobytes())
+            saving.shutdown(wait=True)           # alla bilder sparade innan svaret
+            for f in done:
+                f.result()                       # ett fel vid sparandet syns som förut
             lap("bilderna")
             self.version += 1
             n = game.shape[0]
