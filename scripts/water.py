@@ -27,7 +27,7 @@ EDGE_CLEAR = 0.1         # m som vattnet minst ligger under terrängen strax uta
 CUT_PROFILE = ((0.0, 1.0), (1.5, 1.0), (2.5, 0.45), (3.5, 0.0))   # (m från mitten, andel av STREAM_DEPTH): rännans
                                                                   # tvärsnitt, rakt mellan punkterna
 STREAM_STEP = 4.0        # m mellan punkterna längs remsan
-LEVEL_SLOPE = 0.08       # lutning på vattnet ned mot en trumma (levels i build_water)
+LEVEL_SLOPE = 0.08       # lutning på vattnet ned mot en trumma (levels i build_water, _toward_culverts)
 ROAD_GAP = 1.5           # m utanför vägkanten där diket går i trumma (inget vatten, ingen ränna)
 LAKE_DEPTH = 1.5         # m från vattenytan ned till botten i sjöar och åar
 SHORE_SEARCH = 3         # px (á 2 m) runt en strandpunkt där lägsta terrängen blir vattenytan
@@ -231,9 +231,7 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
             h = _sample(bed, world, pts[:, 0], pts[:, 1]).astype(float) + WATER_ABOVE_BOTTOM
             h = np.convolve(np.pad(np.minimum(h, limit), 2, mode="edge"), np.ones(5) / 5, mode="valid")
             h = np.minimum(h, limit)
-            for (pe, pn), lev, flat in levels:
-                d = np.hypot(pts[:, 0] - pe, pts[:, 1] - pn)
-                h = np.minimum(h, lev + np.maximum(d - flat, 0) * LEVEL_SLOPE)
+            h = _toward_culverts(h, pts, levels)
             left, right = pts + normal, pts - normal
             verts = []
             for k in range(len(pts)):
@@ -279,6 +277,23 @@ def cut_radii(scale, upp=2.0):
 def cut_reach(width, upp=2.0):
     """Rännans radie (m från mitten till där den möter marken) för ett vattendrag med bredden width."""
     return cut_radii(width / STREAM_WIDTH, upp)[-1]
+
+
+def _toward_culverts(h, pts, levels):
+    """Vattnet (h) längs pts sänkt mjukt ned till trummornas nivåer: bara för ett vattendrag som går fram till
+    trumman (inom m från punkten), högst i nivån där och sedan LEVEL_SLOPE uppåt. Sänkningen avtar till noll
+    där den lutningen når dikets egen nivå i plan mark, så att ett dike som går uppför en brantare slänt
+    inte blir allt djupare (en ravin) längre bort från trumman."""
+    for (pe, pn), lev, flat in levels:
+        d = np.maximum(np.hypot(pts[:, 0] - pe, pts[:, 1] - pn) - flat, 0)
+        if d.min() > 0:                          # går inte fram till trumman: orört
+            continue
+        drop = float(np.max(np.where(d == 0, h, -np.inf))) - lev       # hur mycket som sänks vid trumman
+        if drop <= 0:
+            continue
+        reach = drop / LEVEL_SLOPE
+        h = np.minimum(h, np.maximum(lev + d * LEVEL_SLOPE, h - drop * np.clip(1 - d / reach, 0, 1)))
+    return h
 
 
 def _carve(bottom, world, pts, h, depth, scale, blocked=None):

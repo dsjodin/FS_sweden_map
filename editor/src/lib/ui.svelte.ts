@@ -27,6 +27,7 @@ class UI {
   catalogFor = $state<'mottagning' | 'staket' | 'dekoration' | 'stolpe' | 'modell' | null>(null);
   shortcutsOpen = $state(false);
   logOpen = $state(false);
+  tiderOpen = $state(false);
   claudeOpen = $state(false);
 
   preview = $state<PreviewMeta | null>(null);
