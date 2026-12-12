@@ -29,7 +29,10 @@ STREAM_STEP = 4.0        # m mellan punkterna längs remsan
 LEVEL_SLOPE = 0.08       # lutning på vattnet ned mot en trumma (levels i build_water, _toward_culverts)
 ROAD_GAP = 1.5           # m utanför vägkanten där diket går i trumma (inget vatten, ingen ränna)
 LAKE_DEPTH = 1.5         # m från vattenytan ned till botten i sjöar och åar
-SHORE_SEARCH = 3         # px (á 2 m) runt en strandpunkt där lägsta terrängen blir vattenytan
+SHORE_SEARCH = 6.0       # m runt en strandpunkt där lägsta terrängen blir vattenytan
+BED_SEARCH = 2.0         # m runt en punkt där dikesbotten söks
+DECK_EDGE = 0.25         # m utanför vägkanten där ett ritat dike inte sänker marken: en punkt strax utanför kanten bär
+                         # vägbanans sista trianglar, och sänks den lutar vägkanten ned i diket
 FLIP = False             # vänd trianglarna om vattnet bara syns underifrån
 STREAM_PARAMS = {}       # vattendragsklass -> (bredd, djup) för byggeditorns ritade åar och bäckar (drawings.py)
 ROAD_DITCH_PARENT = {}   # vattendragsklass -> vägens linje, för diken längs ritade vägar (drawings.road_ditches)
@@ -38,7 +41,7 @@ EXACT = set()            # ritade vattendrag (byggeditorn): bara vägbanan spär
 
 
 def _grid(world, n):
-    """Transform för spelets höjdkarta (n px, pixelmitt på kartans jämna 2 m)."""
+    """Transform för spelets höjdkarta (n px, pixelmitt på kartans jämna meter, upp m mellan punkterna)."""
     upp = world.size / (n - 1)
     return from_origin(world.e0 - world.half - upp / 2, world.n0 + world.half + upp / 2, upp, upp), upp
 
@@ -96,19 +99,35 @@ class _Zone:
     Slås aldrig ihop för hela kartan: cut och mask använder bara de delar som når fram (STRtree), och ger samma
     resultat som den sammanslagna zonen."""
 
-    def __init__(self, parts, minus=(), plus=()):
-        self.parts = [g for g in parts if not g.is_empty]
-        self.tree = shapely.STRtree(self.parts) if self.parts else None
+    def __init__(self, lines, minus=(), plus=()):
+        """lines = [(radie, linje)]: zonen är linjernas buffertar, som görs först när de behövs (det tar tid med
+        tusentals vägar och flera zoner)."""
+        lines = [(r, ln) for r, ln in lines if not ln.is_empty]
+        self.radii, self.lines = [r for r, _ in lines], [ln for _, ln in lines]
+        self.reach = max(self.radii, default=0.0)
+        self.tree = shapely.STRtree(self.lines) if self.lines else None
+        self._parts = {}
         self.minus = [g for g in minus if g is not None and not g.is_empty]
         self.plus = [g for g in plus if g is not None and not g.is_empty]
 
     def __bool__(self):
-        return bool(self.parts or self.plus)
+        return bool(self.lines or self.plus)
+
+    def _part(self, i):
+        if i not in self._parts:
+            self._parts[i] = self.lines[i].buffer(self.radii[i])
+        return self._parts[i]
+
+    def _query(self, geoms):
+        """Linjerna vars buffert kan nå någon av geoms."""
+        if self.tree is None or not len(geoms):
+            return []
+        return np.unique(self.tree.query(geoms, predicate="dwithin", distance=self.reach)[1])
 
     def near(self, geom):
-        """Zonen där den når geom (dess utsträckning), eller None."""
-        idx = self.tree.query(geom) if self.tree is not None else []
-        zone = shapely.union_all([self.parts[i] for i in idx]) if len(idx) else None
+        """Zonen där den når geom, eller None."""
+        idx = self._query([geom])
+        zone = shapely.union_all([self._part(i) for i in idx]) if len(idx) else None
         if zone is not None:
             for g in self.minus:
                 zone = zone.difference(g)
@@ -124,11 +143,10 @@ class _Zone:
 
     def mask(self, where, shape, transform):
         """Zonen i rutnätet där den når ytorna i where (annars falskt), eller None."""
-        idx = np.unique(self.tree.query(where, predicate="intersects")[1]) \
-            if self.tree is not None and len(where) else []
+        idx = self._query(where)
         if not len(idx) and not self.plus:
             return None
-        m = rasterize([(self.parts[i], 1) for i in idx], out_shape=shape, transform=transform, dtype="uint8") > 0 \
+        m = rasterize([(self._part(i), 1) for i in idx], out_shape=shape, transform=transform, dtype="uint8") > 0 \
             if len(idx) else np.zeros(shape, bool)
         if self.minus:
             m &= ~(rasterize([(g, 1) for g in self.minus], out_shape=shape, transform=transform, dtype="uint8") > 0)
@@ -139,15 +157,20 @@ class _Zone:
 
 def _min_filter(a, r):
     """Lägsta värdet inom r punkter åt varje håll (en ruta på (2r + 1)²), kanterna förlängda: samma som PIL:s
-    MinFilter(2r + 1), men delat i rader och kolumner och därför många gånger snabbare."""
+    MinFilter(2r + 1), men delat i rader och kolumner och därför många gånger snabbare. Varje led med fördubbling:
+    minimum över 1, 2, 4 … punkter, och sist två överlappande fönster, så att det tar log2(2r + 1) steg i stället
+    för 2r + 1 (en höjdkarta med 1 m har fyra gånger så många punkter)."""
     out = np.asarray(a, dtype=np.float32)
+    w = 2 * r + 1
     for axis in (0, 1):
-        pad = np.pad(out, [(r, r) if k == axis else (0, 0) for k in range(2)], mode="edge")
         n = out.shape[axis]
-        res = pad.take(range(0, n), axis=axis)
-        for k in range(1, 2 * r + 1):
-            res = np.minimum(res, pad.take(range(k, k + n), axis=axis))
-        out = res
+        m = np.pad(out, [(r, r) if k == axis else (0, 0) for k in range(2)], mode="edge")
+        cut = lambda arr, i, j: arr[i:j] if axis == 0 else arr[:, i:j]      # noqa: E731
+        span = 1                                 # m[i] = minimum över span punkter från i
+        while 2 * span <= w:
+            m = np.minimum(cut(m, 0, m.shape[axis] - span), cut(m, span, m.shape[axis]))
+            span *= 2
+        out = np.minimum(cut(m, 0, n), cut(m, w - span, w - span + n))
     return out
 
 
@@ -203,19 +226,21 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
     varken vatten eller ränna, som under en väg."""
     n = game.shape[0]
     transform, _upp = _grid(world, n)
+    px = lambda m: max(1, int(round(m / _upp)))       # meter -> punkter i höjdkartan
     # Vägarnas zoner: road_zone (vägen och ROAD_GAP, trumma under vägen) och deck (bara vägbanan, för ritade diken
     # och vägdiken). Inte en sammanslagen yta för hela kartan (det tar över en halv sekund med tusentals vägar),
     # utan vägarna nära det som klipps (_Zone).
     open_zone = shapely.union_all(list(bridges)) if bridges else None
-    road_zone = _Zone([ln.buffer(w / 2 + ROAD_GAP) for w, ln in roads],
+    road_zone = _Zone([(w / 2 + ROAD_GAP, ln) for w, ln in roads],
                       [open_zone] + ([shapely.union_all(list(mouths))] if mouths else []), closed)
-    deck = _Zone([ln.buffer(w / 2) for w, ln in roads], [open_zone], closed)
+    deck = _Zone([(w / 2, ln) for w, ln in roads], [open_zone], closed)
+    deck_edge = _Zone([(w / 2 + DECK_EDGE, ln) for w, ln in roads], [open_zone], closed)   # spärr för rännan
     inner_sq = world.square(4)
     road_banks(game, world, transform,
                [p for c, g in areas if c == "water" for p in _polys(g.intersection(inner_sq)) if p.area > 50],
                [(w, ln) for w, ln in roads if ln.intersects(inner_sq)], open_zone)
-    low = _min_filter(game, SHORE_SEARCH)
-    bed = _min_filter(game, 1)                   # dikesbotten
+    low = _min_filter(game, px(SHORE_SEARCH))
+    bed = _min_filter(game, px(BED_SEARCH))      # dikesbotten
     inner = world.square(4)
     meshes, cuts, lakes = [], [], []
 
@@ -301,7 +326,7 @@ def build_water(game, world, areas, waterways, roads=(), lake_depths=(), bridges
     if cuts:
         near = [LineString(c[0]).buffer(cut_reach(c[3] * STREAM_WIDTH, _upp) + 1) for c in cuts if len(c[0]) >= 2]
         wide = road_zone.mask(near, game.shape, transform) if any(not c[4] for c in cuts) else None
-        narrow = deck.mask(near, game.shape, transform) if any(c[4] for c in cuts) else None
+        narrow = deck_edge.mask(near, game.shape, transform) if any(c[4] for c in cuts) else None
         bottom = np.full(game.shape, np.nan, np.float32)
         for pts, h, depth, scale, exact in cuts:
             _carve(bottom, world, pts, h, depth, scale, narrow if exact else wide)
@@ -360,10 +385,13 @@ def _carve(bottom, world, pts, h, depth, scale, blocked=None):
     x, y = e0 + cc * upp, n0 - rr * upp
     d = (b - a)[:, None, None, :]
     ax, ay = a[:, 0, None, None], a[:, 1, None, None]
-    t = np.clip(((x - ax) * d[..., 0] + (y - ay) * d[..., 1]) / np.maximum((d ** 2).sum(-1), 1e-9), 0, 1)
+    tu = ((x - ax) * d[..., 0] + (y - ay) * d[..., 1]) / np.maximum((d ** 2).sum(-1), 1e-9)
+    t = np.clip(tu, 0, 1)
     dist = np.hypot(x - ax - t * d[..., 0], y - ay - t * d[..., 1])
     share = np.interp(dist, radii, shares, right=0.0)
-    level = h[:-1, None, None] + t * (h[1:] - h[:-1])[:, None, None]
+    # Nivån fortsätter med sträckans lutning förbi ändpunkterna: en punkt strax förbi en dikespunkt får annars
+    # dikespunktens nivå, som i en slänt är för låg, och botten blir en grop vid varje dikespunkt.
+    level = h[:-1, None, None] + np.clip(tu, -1, 2) * (h[1:] - h[:-1])[:, None, None]
     ok = (share > 0) & (cc >= 0) & (rr >= 0) & (cc < n) & (rr < n)
     if blocked is not None:
         ok[ok] = ~blocked[rr[ok], cc[ok]]

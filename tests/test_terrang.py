@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 import numpy as np
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -14,6 +15,7 @@ import water  # noqa: E402
 from analyze_area import Land  # noqa: E402
 
 SIZE = 256
+UPP = (1, 2)             # höjdkartans avstånd mellan punkterna (build_map.height_grid)
 
 
 def world():
@@ -200,11 +202,12 @@ if __name__ == "__main__":
             print("ok", name)
 
 
-def test_torrt_dike_har_rannan_men_inget_vatten():
+@pytest.mark.parametrize("upp", UPP)
+def test_torrt_dike_har_rannan_men_inget_vatten(upp):
     """Ett torrt dike (ritat eller längs en väg) grävs som ett vattendike, men får ingen vattenremsa och ingen
     kaveldun (build_map.dry_ditch)."""
     w = world()
-    n = SIZE // 2 + 1
+    n = SIZE // upp + 1
 
     def build(torrt):
         game = np.full((n, n), 30.0, np.float32)
@@ -231,10 +234,11 @@ def test_torrt_dike_har_rannan_men_inget_vatten():
     assert drawn.dry({"kind": "vatten", "type": "bäck", "torrt": True}) is False   # bara diken kan vara torra
 
 
-def test_dikets_botten_utan_trappsteg_i_slant():
+@pytest.mark.parametrize("upp", UPP)
+def test_dikets_botten_utan_trappsteg_i_slant(upp):
     """I en slänt följer dikets botten lutningen jämnt (water._carve), inte i trappsteg om STREAM_STEP m."""
     w = world()
-    n = SIZE // 2 + 1
+    n = SIZE // upp + 1
     xs = np.arange(n) * (w.size / (n - 1)) - w.half
     game = np.tile((30 + xs * 0.08).astype(np.float32), (n, 1))      # 8 % lutning
     orig = game.copy()
@@ -248,9 +252,9 @@ def test_dikets_botten_utan_trappsteg_i_slant():
     assert np.ptp(side) < 0.02 and 0 < side.min() < depth.min()         # slänten: grundare, lika längs diket
 
 
-def _slope_build(items):
+def _slope_build(items, upp=2):
     w = world()
-    n = SIZE // 2 + 1
+    n = SIZE // upp + 1
     xs = np.arange(n) * (w.size / (n - 1)) - w.half
     X, Y = np.meshgrid(xs, -xs)
     game = (30 + X * 0.03 + Y * 0.05).astype(np.float32)
@@ -270,7 +274,8 @@ def _profile(w, before, game, ln, sweref=False):
     return np.diff(bot)[8:-8], (drawn.sample(before, w, e, n_) - bot)[8:-8]
 
 
-def test_ritat_dike_langs_vag_klipps_inte_av_trummzonen():
+@pytest.mark.parametrize("upp", UPP)
+def test_ritat_dike_langs_vag_klipps_inte_av_trummzonen(upp):
     """Ett ritat dike 4 m från vägens mitt (inom ROAD_GAP) grävs hela vägen med jämn botten: bara vägbanan
     spärras för ritade diken (water.EXACT), inte trummzonen runt vägen."""
     from shapely.geometry import LineString
@@ -278,7 +283,7 @@ def test_ritat_dike_langs_vag_klipps_inte_av_trummzonen():
     off = 4 * np.hypot(120, 40) / 120
     ditch = {"kind": "vatten", "type": "dike", "bredd": 1.5, "djup": 0.6, "torrt": True,
              "points": [[-50, -50 / 3 + off], [50, 50 / 3 + off]]}
-    w, before, game, _osm = _slope_build([road, ditch])
+    w, before, game, _osm = _slope_build([road, ditch], upp)
     slope, depth = _profile(w, before, game, LineString(ditch["points"]))
     assert depth.min() > 0.65 and np.ptp(depth) < 0.12                   # samma djup hela vägen
     assert slope.min() > -0.01                                           # botten går inte uppåt i slänten
@@ -286,14 +291,38 @@ def test_ritat_dike_langs_vag_klipps_inte_av_trummzonen():
     assert abs(at(0, 0) - float(drawn.sample(before, w, w.e0, w.n0))) < 1e-6   # vägbanan orörd
 
 
-def test_vagdike_utan_vagren_gravs_langs_hela_vagen():
+@pytest.mark.parametrize("upp", UPP)
+def test_vagdike_utan_vagren_gravs_langs_hela_vagen(upp):
     """Vägdiket ligger kant i kant med vägen, inne i vägens trummzon: rännan grävs ändå längs hela diket, eftersom
     bara vägbanan spärras för vägdiken."""
     road = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[-60, -20], [60, 20]],
             "dike": {"bredd": 1.2, "djup": 0.5, "torrt": True}}
-    w, before, game, osm = _slope_build([road])
+    w, before, game, osm = _slope_build([road], upp)
     ditches = [ln for k, ln in osm.waterways if "vägdike" in k]
     assert len(ditches) == 2
     for ln in ditches:
         _slope, depth = _profile(w, before, game, ln, sweref=True)
         assert depth.min() > 0.1
+
+
+def test_vagdike_med_1_m_vagbanan_orord_och_jamnt_djup():
+    """Med 1 m mellan höjdpunkterna: vägbanan och 0,25 m utanför kanten (water.DECK_EDGE) sänks inte av vägdiket,
+    och diket intill vägkanten är lika djupt längs hela vägen, också där vägen går snett över rutnätet."""
+    from shapely.geometry import LineString, Point
+    road = {"kind": "väg", "type": "grusväg", "width": 4, "points": [[-60, -20], [60, 20]],
+            "dike": {"bredd": 1.2, "djup": 0.5, "torrt": True}}
+    w, before, game, _osm = _slope_build([road], 1)
+    line, d = LineString(road["points"]), before - game
+    n = game.shape[0]
+    deck, ditch = [], []
+    for r in range(n):
+        for c in range(n):
+            x, y = c - w.half, w.half - r
+            if -40 < x < 40 and abs(y - x / 3) < 6:
+                dist = line.distance(Point(x, y))
+                if dist <= 2 + water.DECK_EDGE:
+                    deck.append(d[r, c])
+                elif 2.5 <= dist <= 3.25:
+                    ditch.append(d[r, c])
+    assert max(abs(v) for v in deck) < 1e-6
+    assert min(ditch) > 0.6 and np.ptp(ditch) < 0.1, (min(ditch), np.ptp(ditch))

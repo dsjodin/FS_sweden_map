@@ -17,9 +17,14 @@
   // Marklagrens upplösning i förhandsvisningens underlag (senaste bygget) och den som ett nytt bygge ger.
   const lab = $derived(ui.preview?.marklager);
   const perM = (res: number) => { const v = res / (ui.preview?.size || res); return Number.isInteger(v) ? String(v) : v.toFixed(1); };
-  const oldBuild = $derived(!!lab && lab[0] < lab[1]);
-  const labText = $derived(lab ? `marklager: ${lab[0]} punkter (${perM(lab[0])} per meter)`
-    + (oldBuild ? `\nMarklagren är från ett äldre bygge. Bygg om kartan för ${perM(lab[1])} punkter per meter och finare kanter.` : '') : '');
+  const hojd = $derived(ui.preview?.hojd);
+  const oldLab = $derived(!!lab && lab[0] < lab[1]);
+  const oldHojd = $derived(!!hojd && hojd[0] !== hojd[1]);
+  const oldBuild = $derived(oldLab || oldHojd);
+  const labText = $derived((lab ? `marklager: ${lab[0]} punkter (${perM(lab[0])} per meter)`
+    + (oldLab ? `\nMarklagren är från ett äldre bygge. Bygg om kartan för ${perM(lab[1])} punkter per meter och finare kanter.` : '') : '')
+    + (hojd ? `\nhöjdkartan: ${hojd[0]} m mellan punkterna`
+      + (oldHojd ? `\nKartan är inställd på ${hojd[1]} m mellan höjdpunkterna. Bygg om kartan för att se det.` : '') : ''));
   const tiderText = $derived(
     (ui.preview?.tider ? 'Förhandsvisningen (servern):\n' + Object.entries(ui.preview.tider).map(([k, v]) => `${k}: ${v} ms`).join('\n')
       + (labText ? '\n' + labText : '') : '')
@@ -50,7 +55,7 @@
     {:else if ui.previewError}<span class="err"><CircleAlert size={12} /> Förhandsvisning: {ui.previewError}</span>
     {:else if ui.preview}<Clock size={12} /> Förhandsvisning {ui.preview.ms} ms{/if}
     {#if sum3d !== null}<span class="mono">· 3D {sum3d} ms</span>{/if}
-    {#if oldBuild}<span class="old" title="Marklagren är från ett äldre bygge. Bygg om kartan för finare kanter.">· bygg om</span>{/if}
+    {#if oldBuild}<span class="old" title="Underlaget är från ett äldre bygge eller en annan inställning. Bygg om kartan.">· bygg om</span>{/if}
   </button>
   {#if ui.building || ui.buildLog}
     <button class="link" onclick={() => (ui.logOpen = !ui.logOpen)} title="Visa byggloggen">

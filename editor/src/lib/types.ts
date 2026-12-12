@@ -73,6 +73,7 @@ export interface PreviewMeta {
   hojdandring?: [number, number];   // största sänkning och höjning av ritade ytor, höjddrag och kloner, m
   broar?: Bridge[];
   marklager?: [number, number];     // marklagrens sida i punkter: underlaget och det som ett nytt bygge ger
+  hojd?: [number, number];          // höjdkartans avstånd i m: underlaget och kartans inställning
 }
 export interface TextureInfo {
   files: string[]; unitSize: Record<string, number>; layers: string[]; colors: Record<string, number[]>;

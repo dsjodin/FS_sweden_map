@@ -219,6 +219,18 @@
   {#if changed}<button class="btn" onclick={() => { Object.assign(editor.kanter, KANTER); editor.commit('kanter'); }}>Som standard</button>{/if}
 </Section>
 
+<Section title="Höjdkartan, hela kartan">
+  <div class="grid">
+    <span class="muted">Mellan punkterna</span>
+    <select value={String(editor.kanter.hojd_m_per_punkt ?? 2)}
+      onchange={e => setKant('hojd_m_per_punkt', Number((e.target as HTMLSelectElement).value) as 1 | 2)}>
+      <option value="2">2 m (som spelets kartor)</option><option value="1">1 m (finare diken och vägkanter)</option></select>
+  </div>
+  <p class="muted small">Med 1 m följer markens form diken och vägkanter med hälften så stora trianglar, men höjdkartan blir fyra gånger så
+    stor och bygget och förhandsvisningen långsammare. Gäller först när kartan byggts om. 1 m är inte provat i spelet: prova med en ny
+    sparfil, och välj 2 m igen om kartan inte fungerar.</p>
+</Section>
+
 <Section>
   <p class="muted small">Ytor tar över det som fanns där, i den ordning de ritas. Vägar, åar och sjöar ritas under Vägar och vatten.</p>
 </Section>

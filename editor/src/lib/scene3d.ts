@@ -18,7 +18,8 @@ const NEAR_TREES = 200;                      // m från kameran där träden rit
 const MAX_NEAR = 1500;                       // högst så många träd med riktiga modeller
 const ZOOM_SPEED = 3;                        // cirka 15 % av avståndet per hack på hjulet (OrbitControls: 5 %)
 const MOVE_UPDATE = 80;                      // m kameran ska flytta sig innan träden närmast räknas om
-const DETAIL = 300;                          // m: sidan på rutan med spelets fulla höjdupplösning (2 m) runt kameran
+const DETAIL = 300;                          // m: sidan på rutan med spelets fulla höjdupplösning runt kameran (2 m)
+const DETAIL_FINE = 200;                     // m: samma med 1 m mellan höjdpunkterna (ungefär lika många hörn)
 const GRASS_R = 60;                          // m: gräs ritas så här långt från kameran
 const GRASS_STEP = 0.6;                      // m mellan grästuvorna
 const GRASS_VIEW = 180;                      // m: gräset ritas bara när kameran är så här nära marken
@@ -204,6 +205,7 @@ export class Scene3D {
   private sunLight: THREE.DirectionalLight;
   private h: Float32Array | null = null;
   private grid = { n: 0, cell: 1, size: 0 };
+  private detailSide = DETAIL;                 // m, DETAIL eller DETAIL_FINE efter höjdkartans avstånd
   private detail: Detail | null = null;
   private detailLabels: DetailLabels | null = null;
   private detailAt: Pt | null = null;
@@ -536,12 +538,13 @@ export class Scene3D {
     const t = this.controls.target, cx = Math.round(t.x / 2) * 2, cy = Math.round(-t.z / 2) * 2;
     this.detailAt = [cx, cy];
     try {
-      const r = await (await fetch(`prev/ruta?x=${cx}&y=${cy}&r=${DETAIL / 2}&v=${this.meta.version}`)).json();
+      const r = await (await fetch(`prev/ruta?x=${cx}&y=${cy}&r=${this.detailSide / 2}&v=${this.meta.version}`)).json();
       if (!r.ok) return;
       const t1 = performance.now();
       const raw = Uint8Array.from(atob(r.h), (ch: string) => ch.charCodeAt(0));
       const h = new Float32Array(raw.buffer), n: number = r.n, side = (n - 1) * r.cell;
       this.detail = { h, n, cell: r.cell, x0: r.x0, y0: r.y0 };
+      this.detailSide = r.cell < 1.5 ? DETAIL_FINE : DETAIL;
       this.setDetailLabels(r);
       if (!this.detailMesh || this.detailMesh.geometry.parameters.widthSegments !== n - 1) {
         if (this.detailMesh) { this.scene.remove(this.detailMesh); this.detailMesh.geometry.dispose(); }
@@ -1071,7 +1074,7 @@ export class Scene3D {
       const [x0, y0] = all[i];
       out.push(new THREE.Vector3(x0, this.heightAt(x0, y0) + lift, -y0));
       if (i < all.length - 1) {                            // följ marken mellan punkterna
-        const [x1, y1] = all[i + 1], n = Math.min(400, Math.floor(Math.hypot(x1 - x0, y1 - y0) / 2));
+        const [x1, y1] = all[i + 1], n = Math.min(400, Math.floor(Math.hypot(x1 - x0, y1 - y0) / (this.detail?.cell ?? 2)));
         for (let k = 1; k < n; k++) {
           const x = x0 + ((x1 - x0) * k) / n, y = y0 + ((y1 - y0) * k) / n;
           out.push(new THREE.Vector3(x, this.heightAt(x, y) + lift, -y));
@@ -1336,7 +1339,7 @@ export class Scene3D {
     if (p.y < ground) p.y = ground;     // aldrig under marken
     const t = this.controls.target, sl = this.sunLight;
     sl.target.position.copy(t); sl.position.copy(t).addScaledVector(this.sun, 800);    // skuggorna följer kameran
-    if (this.h && (!this.detailAt || Math.hypot(t.x - this.detailAt[0], -t.z - this.detailAt[1]) > DETAIL / 4)) this.updateDetail();
+    if (this.h && (!this.detailAt || Math.hypot(t.x - this.detailAt[0], -t.z - this.detailAt[1]) > this.detailSide / 4)) this.updateDetail();
     const near = this.camera.position.distanceTo(t) <= GRASS_VIEW;
     if (near !== this.grassNear) { this.grassNear = near; this.grassAt = null; }
     if (this.h && this.detail && (!this.grassAt || Math.hypot(t.x - this.grassAt[0], -t.z - this.grassAt[1]) > GRASS_R / 3)) this.updateGrass();

@@ -173,7 +173,8 @@ FIELD_GRASS = 0.0            # m gräskant innanför skiftets gräns (kanter.jso
 # Kanterna som byggeditorn ställer in för hela kartan (maps/<namn>/kanter.json). Standardvärdena ger
 # samma karta som utan filen.
 EDGE_DEFAULTS = {"akerkant": 0.0, "vagkant": 0.0, "vagren": 4.0,
-                 "gras_mark": "kort", "gras_tomt": "klippt", "slaget": 1.5, "akerren": 2.0}
+                 "gras_mark": "kort", "gras_tomt": "klippt", "slaget": 1.5, "akerren": 2.0,
+                 "hojd_m_per_punkt": 2}                   # höjdkartans avstånd mellan punkterna (height_grid)
 # Gräsets höjd i spelet (densityMap_fruits). "klippt" är bara marktexturen, "örter" högt gräs med
 # hundkex, vallmo och tistel (VERGE och VERGE_FLOWERS nedan).
 GRASS_KINDS = ("klippt", "kort", "mellan", "högt", "örter")
@@ -182,6 +183,21 @@ GRASS_OPEN, GRASS_LAWN = "kort", "klippt"      # öppen mark och tomter (kanter.
 # Marklagren (weight-filerna) har WEIGHT_PER_M punkter per meter, högst 8192 × 8192 (mapcfg). Spelet blandar
 # lagren mellan punkterna, så med 2 per meter blir en sned kant mot en väg eller ett dike ett trappsteg på 0,5 m.
 WEIGHT_PER_M = 2
+
+
+# Höjdkartans avstånd mellan punkterna i meter: 2 (spelets egna kartor) eller 1 ("hojd_m_per_punkt" i kanter.json,
+# Lantmäteriets höjdmodell har 1 m). Med 1 m blir höjdkartan 4097 × 4097 för en 4 km-karta, som en 8 km-karta med 2 m.
+HEIGHT_GRIDS = (1, 2)
+
+
+def height_grid(edges):
+    """Avståndet mellan höjdkartans punkter i meter ur kanterna (1 eller 2, förval 2)."""
+    v = (edges or {}).get("hojd_m_per_punkt", 2)
+    try:
+        v = int(round(float(v)))
+    except (TypeError, ValueError):
+        return 2
+    return v if v in HEIGHT_GRIDS else 2
 
 
 def weight_res(size):
@@ -239,12 +255,11 @@ def draw_polygon(draw, geom, world, res, fill, hole_fill=0):
             draw.polygon([world.px(x, y, res) for x, y in ring.coords], fill=hole_fill)
 
 
-def make_dem(project, world, floor):
-    """Höjdkarta med 2 m per pixel: (storlek/2 + 1) pixlar, pixelmitt på kartans jämna meter."""
+def make_dem(project, world, floor, upp=2):
+    """Höjdkarta med upp meter per pixel (height_grid): (storlek/upp + 1) pixlar, pixelmitt på kartans jämna meter."""
     src_path = project.lm / "hojd" / "dtm_area.tif"
     if not src_path.exists():
         sys.exit(f"Hittar inte {project.rel(src_path)}. Kör fetch_heightmap.py först.")
-    upp = mapcfg.Cfg.UNITS_PER_PIXEL
     n = project.size // upp + 1
     out = np.full((n, n), np.nan, dtype=np.float32)
     transform = from_origin(world.e0 - world.half - upp / 2, world.n0 + world.half + upp / 2, upp, upp)
@@ -293,7 +308,9 @@ def clean_edges(data):
     out = {}
     for k, v in EDGE_DEFAULTS.items():
         x = data.get(k, v)
-        if isinstance(v, str):
+        if k == "hojd_m_per_punkt":
+            out[k] = height_grid(data)
+        elif isinstance(v, str):
             out[k] = x if x in GRASS_KINDS else v
         else:
             try:
@@ -493,6 +510,9 @@ class BuildContext:
         cfg = mapcfg.Cfg(project.size, mod_name.removeprefix("FS25_"), f"{project.size // 1024}x", mod=mod_name,
                          title=title, i3d=f"{project.name}.i3d", starter_field=False)
         cfg.weight_res = weight_res(project.size)        # gen_data läser samma (blank_weight.png)
+        cfg.UNITS_PER_PIXEL = load_edges(project)["hojd_m_per_punkt"]   # gen_i3d (unitsPerPixel) och make_dem
+        cfg.dem_res = project.size // cfg.UNITS_PER_PIXEL + 1
+        broar.GRID = float(cfg.UNITS_PER_PIXEL)
         mod_dir = project.build / mod_name
         ctx = cls(project, cfg_map, cfg, World(project), mod_name, title, mod_dir, mod_dir / "maps",
                   mod_dir / "maps" / "data", project.build / "forhandsvisning")
@@ -533,8 +553,8 @@ def setup_edges(project):
 
 def load_terrain(ctx, args):
     """Höjdkartan i spelets höjder: (game, lägsta höjd, högsta höjd) i meter."""
-    print("Höjdkarta ...")
-    return make_dem(ctx.project, ctx.world, args.floor)
+    print(f"Höjdkarta ({ctx.cfg.UNITS_PER_PIXEL} m mellan punkterna, {ctx.cfg.dem_res} × {ctx.cfg.dem_res}) ...")
+    return make_dem(ctx.project, ctx.world, args.floor, ctx.cfg.UNITS_PER_PIXEL)
 
 
 def load_land_with_drawings(ctx, game):

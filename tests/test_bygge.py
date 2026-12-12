@@ -128,10 +128,13 @@ def write_mods(mods):
             z.writestr(str(Path(i3d).parent / "vagg.dds").lstrip("./"), b"dds")
 
 
-def run(root, mods=True):
-    """Bygg den påhittade kartan under root. Returnerar projektet."""
+def run(root, mods=True, hojd=None):
+    """Bygg den påhittade kartan under root, med hojd m mellan höjdkartans punkter (kanter.json) om den är
+    given. Returnerar projektet."""
     root = Path(root)
     project = write_map(root)
+    if hojd is not None:
+        (project.dir / "kanter.json").write_text(json.dumps({"hojd_m_per_punkt": hojd}))
     empty = root / "tomt"
     empty.mkdir(exist_ok=True)
     saved = [getattr(m, a) for m, a in ISOLATE]
@@ -153,6 +156,21 @@ def run(root, mods=True):
 def test_hela_bygget():
     with tempfile.TemporaryDirectory() as tmp:
         check(run(tmp))
+
+
+def test_hela_bygget_med_1_m_mellan_hojdpunkterna():
+    """Med 1 m (kanter.json) blir höjdkartan SIZE + 1 punkter i sida och terrängen unitsPerPixel 1."""
+    from PIL import Image
+    with tempfile.TemporaryDirectory() as tmp:
+        project = run(tmp, hojd=1)
+        check(project)
+        with zipfile.ZipFile(project.build / "FS25_Syntet.zip") as z:
+            dem = Image.open(z.open("maps/data/map_dem.png"))
+            i3d = z.read("maps/syntet.i3d").decode("utf-8")
+        assert dem.size == (SIZE + 1, SIZE + 1), dem.size
+        terrain = next(ET.fromstring(i3d).iter("TerrainTransformGroup"))
+        assert terrain.get("unitsPerPixel") == "1"
+        assert np.load(project.build / "forhandsvisning" / "hojd_bas.npy").shape == (SIZE + 1, SIZE + 1)
 
 
 def test_miljobyggnad_utan_modd_stoppar_bygget():

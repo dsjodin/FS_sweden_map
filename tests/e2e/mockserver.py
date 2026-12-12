@@ -41,8 +41,8 @@ LAND = [{"id": "tomt1", "klass": "tomt", "points": [[35, 35], [80, 35], [80, 75]
 (proj.build / "markytor.json").write_text(json.dumps(LAND))
 yard = np.full((size, size), 255, np.uint8); yard[size//2-60:size//2+20, size//2+20:size//2+120] = 2
 Image.fromarray(yard).save(pv / "gardsplaner.png")
-n = size // 2 + 1
-ys, xs = np.mgrid[0:n, 0:n]
+n = size + 1                                   # höjdkartan med 1 m mellan punkterna (build_map.height_grid)
+ys, xs = np.mgrid[0:n, 0:n] / 2.0              # samma terräng som med 2 m
 np.save(pv / "hojd_bas.npy", (30 + 0.02 * xs + 4 * np.sin(ys / 25.0) + 2 * np.cos(xs / 17.0)).astype(np.float32))
 (proj.build / "vagar.json").write_text(json.dumps(DATA_ROADS := [{"id": "r1", "klass": "länsväg", "points": [[-400, -50], [0, -40], [400, -60]]},
             {"id": "r2", "klass": "grusväg/brukningsväg", "points": [[0, -40], [10, 150], [20, 260]]}]))

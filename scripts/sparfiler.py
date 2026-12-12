@@ -293,6 +293,7 @@ class Kanter(Model):
     gras_tomt: GrassKind = Field(description="Gräsets höjd på tomter.")
     slaget: float = Field(description="Slaget gräs närmast vägen, m.")
     akerren: float = Field(description="Örter längs åkerkanterna, m.")
+    hojd_m_per_punkt: Literal[1, 2] = Field(2, description="Höjdkartans avstånd mellan punkterna, m (build_map.height_grid).")
 
 
 # --- Filerna --------------------------------------------------------------------------------------------------

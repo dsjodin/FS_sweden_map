@@ -7,7 +7,7 @@ build_map.py sparar underlaget i build/<namn>/forhandsvisning/:
   utan dem som byggeditorn tagit över, så att övertagna fält och ändrade kanter syns direkt
 - kanter.json: kanterna som bygget använde; byggnader.json: byggnaderna (för tomternas grus)
 - gardsplaner.png: det som gårdsplanerna målar ovanpå (255 = inget)
-- hojd_bas.npy: höjdkartan (spelets höjder, 2 m per pixel) efter planering av gårdar och byggnader,
+- hojd_bas.npy: höjdkartan (spelets höjder, 1 eller 2 m per pixel) efter planering av gårdar och byggnader,
   före vägbankar och vatten
 - hojd.npy: höjdkartan som den blev i bygget
 
@@ -34,7 +34,8 @@ import broar
 import water
 from analyze_area import Land
 
-HEIGHT_STEP = 2           # var annan höjdpunkt: 4 m mellan punkterna i 3D-vyn
+COARSE_CELL = 4.0         # m mellan punkterna i 3D-vyns grova nät över hela kartan (var annan eller var fjärde
+                          # höjdpunkt, beroende på höjdkartans avstånd)
 
 
 class Busy(RuntimeError):
@@ -164,6 +165,8 @@ class Preview:
             base = self._load("marklager_utan_falt.png" if own else "marklager_bas.png", lambda p: np.array(Image.open(p)))
             yard = self._load("gardsplaner.png", lambda p: np.array(Image.open(p)))
             h0 = self._load("hojd_bas.npy", np.load)
+            upp = w.size / (h0.shape[0] - 1)       # underlagets avstånd mellan höjdpunkterna (1 eller 2 m)
+            broar.GRID = upp
             lap("läsa underlaget")
             ds = drawn.parse(items, w)
             # Vägar och vatten som tas över målas inte av datans original: samma apply_land som bygget.
@@ -219,7 +222,8 @@ class Preview:
                                       [g for c, g in areas if c == "water"], w, compress_level=1))
             self.game = game                      # full upplösning, för window()
             self.labels = labels
-            h = game[::HEIGHT_STEP, ::HEIGHT_STEP].astype("<f4")
+            step = max(1, int(round(COARSE_CELL / upp)))
+            h = game[::step, ::step].astype("<f4")
             (self.dir / "nu_hojd.bin").write_bytes(h.tobytes())
             saving.shutdown(wait=True)           # alla bilder sparade innan svaret
             for f in done:
@@ -227,18 +231,20 @@ class Preview:
             lap("bilderna")
             self.version += 1
             n = game.shape[0]
-            cell = w.size / (n - 1) * HEIGHT_STEP
+            cell = w.size / (n - 1) * step
             rel = [[name, [[round(x - w.e0, 2), round(y - w.n0, 2), round(float(z), 2)] for x, y, z in verts], faces]
                    for name, verts, faces in meshes]
             return {"ok": True, "version": self.version, "ms": round((time.time() - t0) * 1000),
                     "n": int(h.shape[0]), "cell": cell, "size": w.size, "labelRes": int(index.shape[0]),
                     # marklagrens upplösning i underlaget och den som bygget numera ger: lägre = äldre bygge
                     "marklager": [int(labels.shape[0]), bm.weight_res(w.size)],
+                    # höjdkartans avstånd i underlaget och i projektets inställning: större = äldre bygge
+                    "hojd": [upp, float(bm.height_grid(edges))],
                     "layers": bm.GROUND_NAMES, "water": rel, "tider": tider, "hojdandring": change,
                     "broar": broar.for_editor(all_bridges, [bmesh.get(b["id"], []) for b in all_bridges], w)}
 
     def window(self, x, y, r):
-        """Höjderna med full upplösning (2 m) i en kvadrat runt (x, y) (meter från mitten, y norrut), för
+        """Höjderna med full upplösning (1 eller 2 m) i en kvadrat runt (x, y) (meter från mitten, y norrut), för
         3D-vyns täta nät nära kameran. Kvadraten flyttas in om den hamnar utanför kartan."""
         game = getattr(self, "game", None)
         if game is None:
