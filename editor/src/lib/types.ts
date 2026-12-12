@@ -77,6 +77,8 @@ export interface TextureInfo {
   files: string[]; unitSize: Record<string, number>; layers: string[]; colors: Record<string, number[]>;
   /** Vägarnas marklager (build_map.ROAD_LAYERS). */
   roadLayers?: string[];
+  /** Texturernas version (ändras när spelets filer packas upp igen): i URL:en, så att webbläsaren sparar dem. */
+  version?: number;
 }
 
 export interface Proposal { id: number; typ: 'ritning' | 'byggnad' | 'bort' | 'start' | 'startfalt'; text: string; data: any }

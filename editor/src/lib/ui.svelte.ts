@@ -32,6 +32,8 @@ class UI {
   preview = $state<PreviewMeta | null>(null);
   previewError = $state<string | null>(null);
   previewBusy = $state(false);
+  /** 3D-vyns tider i ms för den senaste öppningen eller uppdateringen (scene3d.timings). */
+  tider3d = $state<Record<string, number> | null>(null);
   building = $state(false);
   buildLog = $state('');
   /** Kartans zip-fil från senaste bygget, att ladda ner (Toolbar). */

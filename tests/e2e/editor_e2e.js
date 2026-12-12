@@ -219,6 +219,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await p.waitForFunction(() => window.byggeditor.ready3d(), null, { timeout: 30000 });
   await p.waitForTimeout(1500);
   await shot('3d');
+  const tider = () => E(() => window.byggeditor.ui.tider3d);
+  const t0 = await tider();
+  ok(t0 && t0['terräng'] >= 0 && t0['texturer'] >= 0, '3D: tiderna för öppningen mäts');
+  ok((await p.getAttribute('.bar span[title*="Förhandsvisningen"], span[title*="Förhandsvisningen"]', 'title') || '').includes('3D-vyn:'),
+    '3D: tiderna visas i statusraden');
   await drag([30, 5], [40, 15]);
   ok(await until(s => Math.abs(P(s)[0].x - 40) < 2.5 && Math.abs(P(s)[0].y - 15) < 2.5), '3D: byggnaden går att dra');
   const ytor = D(await saved()).filter(d => d.kind === 'yta').length;
@@ -226,6 +231,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   for (const q of [[60, -20], [90, -20], [90, 10]]) await click(q);
   await p.keyboard.press('Enter');
   ok(await until(s => D(s).filter(d => d.kind === 'yta').length === ytor + 1), '3D: en yta ritas med klick');
+  ok(await p.waitForFunction(() => { const n = window.byggeditor.ui.tider3d; return n && 'hämta' in n && !('texturer' in n); },
+    null, { timeout: 20000 }).then(() => true, () => false), '3D: uppdateras efter ändringen utan att läsa texturerna igen');
   await p.keyboard.press('3'); await click([60, 160]); await p.waitForTimeout(300);
   ok(await p.isVisible('text=Vald väg'), '3D: vägen väljs med klick');
   await drag([90, 120], [100, 110]);

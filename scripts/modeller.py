@@ -914,9 +914,29 @@ def source_stamp(ref):
     att en ny version av en modd med samma namn (uppladdad i byggeditorn) ger en ny GLB-fil och inte den gamla."""
     if not ref.startswith("$moddir$"):
         return ""
-    path = find_mod(ref[len("$moddir$"):].partition("/")[0])
+    mod = ref[len("$moddir$"):].partition("/")[0]
+    hit = _stamp_cache.get(mod)                  # (sökväg, dess stat, stämpel): find_mod och en uppackad modd är dyra
+    if hit and _sig(hit[0]) == hit[1]:
+        return hit[2]
+    path = find_mod(mod)
     if path is None:                             # borttagen: aldrig en GLB-fil från en tidigare version
+        _stamp_cache.pop(mod, None)
         return "saknas"
+    stamp = _stamp_of(path)
+    _stamp_cache[mod] = (path, _sig(path), stamp)
+    return stamp
+
+
+def _sig(path):
+    """Filens eller mappens storlek, ändringstid och inod: en ny version på samma ställe ger en annan."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_size, st.st_mtime_ns, st.st_ino)
+
+
+def _stamp_of(path):
     try:
         if path.is_dir():                        # uppackad modd: den senast ändrade filen
             st = [q.stat() for q in path.rglob("*") if q.is_file()]
@@ -927,9 +947,35 @@ def source_stamp(ref):
         return ""
 
 
+def forget_stamps():
+    """Glöm moddstämplarna, efter en uppladdning (en fil inne i en uppackad modd ändrar inte mappens stat)."""
+    _stamp_cache.clear()
+
+
+_index_cache = [None, None]                      # (filens storlek och ändringstid, innehållet)
+_stamp_cache = {}                                # modd -> (sökväg, stat, stämpel), se source_stamp
+
+
 def index():
+    """build/modeller/index.json. Läses bara om när filen har ändrats (byggeditorn frågar en gång per modell, och
+    filen kan vara stor). Returnerar en kopia som anroparen kan ändra i och spara med save_index."""
     path = OUT / "index.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    try:
+        st = path.stat()
+    except OSError:
+        return {}
+    sig = (str(path), st.st_size, st.st_mtime_ns)
+    if _index_cache[0] != sig:
+        _index_cache[:] = [sig, json.loads(path.read_text(encoding="utf-8"))]
+    return dict(_index_cache[1])
+
+
+def save_index(idx):
+    OUT.mkdir(parents=True, exist_ok=True)
+    path = OUT / "index.json"
+    path.write_text(json.dumps(idx, indent=1, ensure_ascii=False), encoding="utf-8")
+    st = path.stat()
+    _index_cache[:] = [(str(path), st.st_size, st.st_mtime_ns), dict(idx)]
 
 
 def ensure(ref, colors=None):
@@ -958,13 +1004,14 @@ def forget_incomplete():
     """Glöm modellerna som saknade texturer, och misslyckandena, så att de görs om nästa gång de behövs. Efter
     att spelets filer har kommit (speltexturer.py från byggeditorns uppladdning) får de då texturerna, utan att
     hela katalogen görs om som med --katalog --om. Returnerar hur många som glömdes."""
+    _stamp_cache.clear()
     with _lock:
         idx = index()
         keep = {k: v for k, v in idx.items() if not v.get("antal_saknade", len(v.get("saknade_texturer") or []))}
         gone = len(idx) - len(keep) + len(_failed)
         _failed.clear()
         if len(keep) != len(idx):
-            (OUT / "index.json").write_text(json.dumps(keep, indent=1, ensure_ascii=False), encoding="utf-8")
+            save_index(keep)
     return gone
 
 
@@ -991,7 +1038,7 @@ def _convert_and_store(ref, key, dst, colors=None, stamp=""):
         for k in [k for k, v in idx.items() if v.get("ref") == ref and v.get("kalla", "") != stamp]:
             (OUT / idx.pop(k)["fil"]).unlink(missing_ok=True)      # en äldre version av modden
         idx[key] = rep
-        (OUT / "index.json").write_text(json.dumps(idx, indent=1, ensure_ascii=False), encoding="utf-8")
+        save_index(idx)
         if rep.get("spelfiler"):
             need = needed() | set(rep["spelfiler"])
             (OUT / NEED).write_text("".join(f"{n}\n" for n in sorted(need)), encoding="utf-8")
@@ -1168,8 +1215,7 @@ def main():
         again = set(refs)
         for k in [k for k, v in idx.items() if v.get("ref") in again]:      # alla färgval och versioner
             idx.pop(k)
-        OUT.mkdir(parents=True, exist_ok=True)
-        (OUT / "index.json").write_text(json.dumps(idx, indent=1, ensure_ascii=False), encoding="utf-8")
+        save_index(idx)
     ok = 0
     for r in refs:
         rep = ensure(r)

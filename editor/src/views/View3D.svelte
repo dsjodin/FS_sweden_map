@@ -298,6 +298,7 @@
       hover: x => { editor.cursor = x.p; editor.hover = describeHit(hitOf(x)); },
     });
     s.status = (t, title) => { status = t; statusTitle = title || ''; };
+    s.onTimings = t => { ui.tider3d = t; };
     const d = editor.data!;
     void d;
     mounted = true;
