@@ -179,6 +179,9 @@ EDGE_DEFAULTS = {"akerkant": 0.0, "vagkant": 0.0, "vagren": 4.0,
 GRASS_KINDS = ("klippt", "kort", "mellan", "högt", "örter")
 GRASS_STATE = {"kort": ("grass", 2), "mellan": ("grass", 3), "högt": ("grass", 4)}
 GRASS_OPEN, GRASS_LAWN = "kort", "klippt"      # öppen mark och tomter (kanter.json)
+# Marklagren (weight-filerna) har WEIGHT_PER_M punkter per meter, högst 8192 × 8192 (mapcfg). Spelet blandar
+# lagren mellan punkterna, så med 2 per meter blir en sned kant mot en väg eller ett dike ett trappsteg på 0,5 m.
+WEIGHT_PER_M = 2
 MOW_WIDTH = 1.5              # m slaget eller klippt närmast vägkanten, sedan örter ut till VERGE_WIDTH
 FIELD_HERBS = 2.0            # m högt gräs med örter längs åkerkanterna
 WATER_CUT = {"river": 8, "canal": 4, "stream": 3, "ditch": 1.5, "drain": 1.5,   # halv bredd inkl. kant, m
@@ -386,7 +389,7 @@ def surrounding_fields(project, world):
 
 
 def ground_labels(osm, world, fields, res, overrides=()):
-    """Etikettbild (index i GROUND) för marklagren, 1 pixel per meter. overrides = [(marklager, yta)]
+    """Etikettbild (index i GROUND) för marklagren, res × res (cfg.weight_res). overrides = [(marklager, yta)]
     från byggeditorns ritningar målas över fält och skog, före vägarna."""
     return paint_over(ground_base(osm.areas, world, fields, res, osm.buildings), osm.roads, world, overrides)
 
@@ -425,15 +428,20 @@ def paint_over(base, roads, world, overrides=(), holes=()):
     for layer, geom in overrides:
         draw_polygon(d, geom, world, res, idx[layer], idx[layer])
     out = np.array(img)
-    before = out.copy()
+    before = out.copy() if holes else None
     # Spelet blandar marklagren mjukt mellan pixlarna, så en väg på N pixlar är rent grus bara på N - 1.
     # Vägen målas därför en pixel bredare: det rena gruset blir lika brett som vägens bredd, och
     # övergången till gräs ligger utanför.
     px = world.size / res
-    for layer in ROAD_LAYERS:  # grus först, asfalt överst
-        surfaces = [road_surface(line, ROAD_STYLE[cls][1] + px) for cls, line in roads
-                    if ROAD_STYLE[cls][0] == layer and line.intersects(sq)]
-        out[mask_of(surfaces, world, res)] = idx[layer]   # pixlar vars mitt ligger på vägbanan
+    # Alla vägar i en rastrering (pixlar vars mitt ligger på vägbanan), grus först och asfalt överst: en senare
+    # yta skriver över en tidigare, som när lagren målades ett i taget.
+    shapes = [(road_surface(line, ROAD_STYLE[cls][1] + px), idx[layer]) for layer in ROAD_LAYERS
+              for cls, line in roads if ROAD_STYLE[cls][0] == layer and line.intersects(sq)]
+    if shapes:
+        from rasterio.features import rasterize
+        lay = rasterize(shapes, out_shape=(res, res), transform=info_transform(world, res), fill=255, dtype="uint8")
+        on = lay != 255
+        out[on] = lay[on]
     if holes:
         under = mask_of(list(holes), world, res)
         out[under] = before[under]
@@ -477,6 +485,7 @@ class BuildContext:
         title = cfg_map.get("title", project.name)
         cfg = mapcfg.Cfg(project.size, mod_name.removeprefix("FS25_"), f"{project.size // 1024}x", mod=mod_name,
                          title=title, i3d=f"{project.name}.i3d", starter_field=False)
+        cfg.weight_res = min(project.size * WEIGHT_PER_M, 8192)        # gen_data läser samma (blank_weight.png)
         mod_dir = project.build / mod_name
         ctx = cls(project, cfg_map, cfg, World(project), mod_name, title, mod_dir, mod_dir / "maps",
                   mod_dir / "maps" / "data", project.build / "forhandsvisning")
@@ -1232,9 +1241,14 @@ EDITOR_COLORS = {   # tydliga färger för byggeditorns marklager-bakgrund
     "gravelDirtMoss01": (165, 170, 120)}
 
 
+MAX_EDITOR_IMAGE = 4096     # punkter i sida för byggeditorns marklagerbild (2D-kartan)
+
+
 def save_ground_image(path, labels, water, world, compress_level=6):
-    """Marklagren som tydlig bild för byggeditorn (build/<namn>/marklager.png, 1 pixel per meter):
-    en klar färg per marktyp, vatten blått och mörka kanter mellan olika marktyper."""
+    """Marklagren som tydlig bild för byggeditorn (build/<namn>/marklager.png, högst MAX_EDITOR_IMAGE punkter
+    i sida): en klar färg per marktyp, vatten blått och mörka kanter mellan olika marktyper."""
+    k = max(1, labels.shape[0] // MAX_EDITOR_IMAGE)
+    labels = labels[::k, ::k]
     palette = np.array([EDITOR_COLORS[name] for name in GROUND_NAMES], np.uint8)
     img = palette[labels]
     lab = labels.astype(np.int16)

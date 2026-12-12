@@ -172,6 +172,27 @@ def test_min_filter_som_pil():
         assert np.array_equal(water._min_filter(a, r), ref), r
 
 
+def test_vagkant_halva_trappsteg_med_2_punkter_per_meter():
+    """En sned grusväg målad i marklagren (build_map.paint_over): med WEIGHT_PER_M = 2 punkter per meter ligger
+    grusets kant högst 0,55 m från vägens verkliga kant (trappsteg på 0,5 m), mot 1 m med en punkt per meter."""
+    from shapely.geometry import LineString
+    w = world()
+    k = 0.39
+    road = LineString([(w.e0 - 100, w.n0 - 100 * k), (w.e0 + 100, w.n0 + 100 * k)])
+    cls = "grusväg/brukningsväg"
+    half = bm.ROAD_STYLE[cls][1] / 2
+
+    def steps(res):
+        g = bm.paint_over(np.zeros((res, res), np.uint8), [(cls, road)], w) == bm.GROUND_NAMES.index(bm.ROAD_STYLE[cls][0])
+        px = w.size / res
+        err = [w.half - np.nonzero(g[:, c])[0].min() * px - (k * ((c + 0.5) * px - w.half) + half * np.hypot(1, k))
+               for c in range(int(res * 0.2), int(res * 0.8))]
+        return min(err), max(err)
+    lo, hi = steps(SIZE * bm.WEIGHT_PER_M)
+    assert bm.WEIGHT_PER_M == 2 and lo > -0.05 and hi < 0.55, (lo, hi)
+    assert steps(SIZE)[1] > 0.9                                     # en punkt per meter: trappsteg på 1 m
+
+
 if __name__ == "__main__":
     for name, f in list(globals().items()):
         if name.startswith("test_"):

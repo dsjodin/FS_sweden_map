@@ -28,7 +28,7 @@ const TEX_SIZE = 512;                         // px per sida för marktexturerna
  *  per marklager, så att antalet marklager inte begränsas av hur många texturer en shader får läsa. */
 const splatDecl = (n: number) => `
   precision highp sampler2DArray;
-  uniform sampler2D labels; uniform float labelRes; uniform float size;
+  uniform sampler2D labels; uniform float labelRes; uniform vec3 labelRect;   // marklagerbildens ruta: (x0, z0, sida)
   uniform sampler2DArray texArr, nrmArr;
   uniform float unit[${n}]; uniform float useTex[${n}]; uniform float useNrm[${n}]; uniform vec3 col[${n}];
   uniform vec4 hole;                          // rutan där det täta nätet ligger: (x0, z0, x1, z1), tom om x0 > x1
@@ -50,7 +50,7 @@ const splatDecl = (n: number) => `
 `;
 const SPLAT_MAIN = `
   if (hole.x < hole.z && vXZ.x > hole.x && vXZ.x < hole.z && vXZ.y > hole.y && vXZ.y < hole.w) discard;
-  vec2 lp = (vXZ + size * 0.5) / size * labelRes - 0.5;
+  vec2 lp = (vXZ - labelRect.xy) / labelRect.z * labelRes - 0.5;
   vec2 i0 = floor(lp), f = lp - i0;
   int a = labelAt(i0), b = labelAt(i0 + vec2(1.0, 0.0)), c = labelAt(i0 + vec2(0.0, 1.0)), d = labelAt(i0 + vec2(1.0, 1.0));
   float wa = (1.0 - f.x) * (1.0 - f.y), wb = f.x * (1.0 - f.y), wc = (1.0 - f.x) * f.y, wd = f.x * f.y;
@@ -164,12 +164,13 @@ export function changedBox(a: Float32Array, b: Float32Array, n: number, cell: nu
   return [c0 * cell - half - cell, half - (r1 + 1) * cell, (c1 + 1) * cell - half, half - r0 * cell + cell];
 }
 
-function overlaps(a: [number, number, number, number], b: [number, number, number, number] | null) {
-  return !!b && a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1];
-}
-
 export type Tree3D = [number, number, string, number?];      // x, y, storlek, vridning (grader)
 export interface Line3D { pts: Pt[]; color: number; closed?: boolean }
+/** Det täta nätets marklager med full upplösning (prev/ruta): textur, upplösning och ruta som uniforms. */
+interface DetailLabels {
+  tex: { value: THREE.DataTexture }; res: { value: number }; rect: { value: THREE.Vector3 };
+  data: Uint8Array; x0: number; y0: number; side: number;
+}
 const OVERLAY_LIFT = 0.35;                 // m över marken för det som ritas
 export interface Overlay3D { lines: Line3D[]; points: { p: Pt; color: number }[] }
 
@@ -204,6 +205,7 @@ export class Scene3D {
   private h: Float32Array | null = null;
   private grid = { n: 0, cell: 1, size: 0 };
   private detail: Detail | null = null;
+  private detailLabels: DetailLabels | null = null;
   private detailAt: Pt | null = null;
   private detailBusy = false;
   private detailMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.Material> | null = null;
@@ -420,10 +422,8 @@ export class Scene3D {
     if (!same) {
       this.detail = null; this.detailAt = null;
       this.rebuildObjects();
-    } else if (box) {
-      if (this.detail && overlaps(box, this.detailBox())) this.detailAt = null;     // den täta rutan hämtas igen
-      this.placeIn(box);
-    }
+    } else if (box) this.placeIn(box);
+    if (this.detail) this.detailAt = null;       // den täta rutan hämtas igen: höjderna och marklagren där kan ha ändrats
     lap('objekt');
     T['träd'] = this.treeList.length;
     if (box) T['ändrad ruta (m)'] = Math.round(Math.max(box[2] - box[0], box[3] - box[1]));
@@ -442,11 +442,15 @@ export class Scene3D {
     return [d.x0, d.y0 - side, d.x0 + side, d.y0];
   }
 
-  private terrainMaterial(hole: THREE.Vector4): THREE.Material {
+  /** Terrängens material. own: egna marklager (det täta nätet runt kameran), annars hela kartans. */
+  private terrainMaterial(hole: THREE.Vector4, own?: DetailLabels): THREE.Material {
     const info = this.texInfo!;
     const cols = info.layers.map(l => new THREE.Color(...((info.colors[l] || [128, 128, 128]).map(x => x / 255) as [number, number, number])));
     cols.forEach(c => c.convertSRGBToLinear());
-    const uni: Record<string, { value: unknown }> = { labels: this.labelUniform!, labelRes: this.labelResUniform, size: { value: this.meta!.size },
+    const s = this.meta!.size;
+    const uni: Record<string, { value: unknown }> = {
+      labels: own ? own.tex : this.labelUniform!, labelRes: own ? own.res : this.labelResUniform,
+      labelRect: own ? own.rect : { value: new THREE.Vector3(-s / 2, -s / 2, s) },
       unit: { value: info.layers.map(l => info.unitSize[l] || 2) }, useTex: { value: this.useTex }, useNrm: { value: this.useNrm },
       col: { value: cols }, hole: { value: hole }, texArr: { value: this.texArr }, nrmArr: { value: this.nrmArr } };
     const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
@@ -538,10 +542,11 @@ export class Scene3D {
       const raw = Uint8Array.from(atob(r.h), (ch: string) => ch.charCodeAt(0));
       const h = new Float32Array(raw.buffer), n: number = r.n, side = (n - 1) * r.cell;
       this.detail = { h, n, cell: r.cell, x0: r.x0, y0: r.y0 };
+      this.setDetailLabels(r);
       if (!this.detailMesh || this.detailMesh.geometry.parameters.widthSegments !== n - 1) {
         if (this.detailMesh) { this.scene.remove(this.detailMesh); this.detailMesh.geometry.dispose(); }
         const g = new THREE.PlaneGeometry(side, side, n - 1, n - 1); g.rotateX(-Math.PI / 2);
-        this.detailMesh = new THREE.Mesh(g, this.terrainMaterial(new THREE.Vector4(1, 0, 0, 0)));
+        this.detailMesh = new THREE.Mesh(g, this.terrainMaterial(new THREE.Vector4(1, 0, 0, 0), this.detailLabels ?? undefined));
         this.detailMesh.receiveShadow = true; this.scene.add(this.detailMesh);
       }
       const pos = this.detailMesh.geometry.attributes.position;
@@ -563,7 +568,32 @@ export class Scene3D {
     } catch { this.detailAt = null; } finally { this.detailBusy = false; }
   }
 
+  /** Marklagren med full upplösning för det täta nätets ruta (r.lab), eller hela kartans om servern inte skickar
+   *  dem. Samma uniforms behålls, så materialet behöver inte göras om. */
+  private setDetailLabels(r: { labN?: number; labX0?: number; labY0?: number; labSide?: number; lab?: string }) {
+    if (!r.lab || !r.labN) {
+      if (this.detailLabels) { this.detailLabels.tex.value = this.labelUniform!.value; this.detailLabels.res.value = this.labelResUniform.value;
+        const s = this.meta!.size; this.detailLabels.rect.value.set(-s / 2, -s / 2, s); this.detailLabels.data = new Uint8Array(0); }
+      return;
+    }
+    const m = r.labN, data = Uint8Array.from(atob(r.lab), (ch: string) => ch.charCodeAt(0));
+    const tex = new THREE.DataTexture(data, m, m, THREE.RedFormat, THREE.UnsignedByteType);
+    tex.magFilter = tex.minFilter = THREE.NearestFilter; tex.flipY = false; tex.needsUpdate = true;
+    const rect = new THREE.Vector3(r.labX0!, -r.labY0!, r.labSide!);
+    if (!this.detailLabels) this.detailLabels = { tex: { value: tex }, res: { value: m }, rect: { value: rect }, data, x0: r.labX0!, y0: r.labY0!, side: r.labSide! };
+    else {
+      const d = this.detailLabels;
+      if (d.tex.value !== this.labelUniform?.value) d.tex.value.dispose();
+      d.tex.value = tex; d.res.value = m; d.rect.value.copy(rect); d.data = data; d.x0 = r.labX0!; d.y0 = r.labY0!; d.side = r.labSide!;
+    }
+  }
+
   private labelAt(x: number, y: number): number {
+    const D = this.detailLabels;
+    if (D && D.data.length && x >= D.x0 && x < D.x0 + D.side && y <= D.y0 && y > D.y0 - D.side) {   // full upplösning nära kameran
+      const m = D.res.value, c = Math.floor(((x - D.x0) / D.side) * m), r = Math.floor(((D.y0 - y) / D.side) * m);
+      return D.data[Math.min(r, m - 1) * m + Math.min(c, m - 1)];
+    }
     const L = this.labels, s = this.meta!.size;
     if (!L) return -1;
     const c = Math.floor(((x + s / 2) / s) * L.res), r = Math.floor(((s / 2 - y) / s) * L.res);
