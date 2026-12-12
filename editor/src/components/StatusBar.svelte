@@ -14,8 +14,15 @@
   const scale = $derived(Math.pow(2, ui.zoom));
   const UNITLESS = /^(träd|modeller gjorda nu|ändrad ruta)/;     // antal och meter, inte ms
   const LOAD = ['texturer', 'hämta', 'marklager', 'terräng', 'objekt'];   // 3D-vyns senaste uppdatering
+  // Marklagrens upplösning i förhandsvisningens underlag (senaste bygget) och den som ett nytt bygge ger.
+  const lab = $derived(ui.preview?.marklager);
+  const perM = (res: number) => { const v = res / (ui.preview?.size || res); return Number.isInteger(v) ? String(v) : v.toFixed(1); };
+  const oldBuild = $derived(!!lab && lab[0] < lab[1]);
+  const labText = $derived(lab ? `marklager: ${lab[0]} punkter (${perM(lab[0])} per meter)`
+    + (oldBuild ? `\nMarklagren är från ett äldre bygge. Bygg om kartan för ${perM(lab[1])} punkter per meter och finare kanter.` : '') : '');
   const tiderText = $derived(
-    (ui.preview?.tider ? 'Förhandsvisningen (servern):\n' + Object.entries(ui.preview.tider).map(([k, v]) => `${k}: ${v} ms`).join('\n') : '')
+    (ui.preview?.tider ? 'Förhandsvisningen (servern):\n' + Object.entries(ui.preview.tider).map(([k, v]) => `${k}: ${v} ms`).join('\n')
+      + (labText ? '\n' + labText : '') : '')
     + (ui.tider3d ? '\n\n3D-vyn:\n' + Object.entries(ui.tider3d).map(([k, v]) => `${k}: ${v}${UNITLESS.test(k) ? '' : ' ms'}`).join('\n') : ''));
   const sum3d = $derived(ui.tider3d ? LOAD.reduce((a, k) => a + (ui.tider3d![k] ?? 0), 0) : null);
   let pre: HTMLPreElement | undefined = $state();
@@ -43,6 +50,7 @@
     {:else if ui.previewError}<span class="err"><CircleAlert size={12} /> Förhandsvisning: {ui.previewError}</span>
     {:else if ui.preview}<Clock size={12} /> Förhandsvisning {ui.preview.ms} ms{/if}
     {#if sum3d !== null}<span class="mono">· 3D {sum3d} ms</span>{/if}
+    {#if oldBuild}<span class="old" title="Marklagren är från ett äldre bygge. Bygg om kartan för finare kanter.">· bygg om</span>{/if}
   </button>
   {#if ui.building || ui.buildLog}
     <button class="link" onclick={() => (ui.logOpen = !ui.logOpen)} title="Visa byggloggen">
@@ -88,6 +96,7 @@
   .logbox pre { max-height: 50vh; }
   .tider { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
   .tider:hover { border-color: var(--accent); }
+  .tider .old { color: var(--warn); }
   .tiderbox { width: min(420px, 90vw); }
   .tiderbox .row { gap: 8px; align-items: center; }
   .muted { color: var(--muted); font-size: 12px; }

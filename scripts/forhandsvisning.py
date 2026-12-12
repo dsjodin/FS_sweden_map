@@ -232,6 +232,8 @@ class Preview:
                    for name, verts, faces in meshes]
             return {"ok": True, "version": self.version, "ms": round((time.time() - t0) * 1000),
                     "n": int(h.shape[0]), "cell": cell, "size": w.size, "labelRes": int(index.shape[0]),
+                    # marklagrens upplösning i underlaget och den som bygget numera ger: lägre = äldre bygge
+                    "marklager": [int(labels.shape[0]), bm.weight_res(w.size)],
                     "layers": bm.GROUND_NAMES, "water": rel, "tider": tider, "hojdandring": change,
                     "broar": broar.for_editor(all_bridges, [bmesh.get(b["id"], []) for b in all_bridges], w)}
 

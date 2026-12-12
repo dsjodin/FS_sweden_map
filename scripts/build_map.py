@@ -182,6 +182,13 @@ GRASS_OPEN, GRASS_LAWN = "kort", "klippt"      # öppen mark och tomter (kanter.
 # Marklagren (weight-filerna) har WEIGHT_PER_M punkter per meter, högst 8192 × 8192 (mapcfg). Spelet blandar
 # lagren mellan punkterna, så med 2 per meter blir en sned kant mot en väg eller ett dike ett trappsteg på 0,5 m.
 WEIGHT_PER_M = 2
+
+
+def weight_res(size):
+    """Marklagrens (weight-filernas) sida i punkter för en karta på size meter."""
+    return int(min(size * WEIGHT_PER_M, 8192))
+
+
 MOW_WIDTH = 1.5              # m slaget eller klippt närmast vägkanten, sedan örter ut till VERGE_WIDTH
 FIELD_HERBS = 2.0            # m högt gräs med örter längs åkerkanterna
 WATER_CUT = {"river": 8, "canal": 4, "stream": 3, "ditch": 1.5, "drain": 1.5,   # halv bredd inkl. kant, m
@@ -485,7 +492,7 @@ class BuildContext:
         title = cfg_map.get("title", project.name)
         cfg = mapcfg.Cfg(project.size, mod_name.removeprefix("FS25_"), f"{project.size // 1024}x", mod=mod_name,
                          title=title, i3d=f"{project.name}.i3d", starter_field=False)
-        cfg.weight_res = min(project.size * WEIGHT_PER_M, 8192)        # gen_data läser samma (blank_weight.png)
+        cfg.weight_res = weight_res(project.size)        # gen_data läser samma (blank_weight.png)
         mod_dir = project.build / mod_name
         ctx = cls(project, cfg_map, cfg, World(project), mod_name, title, mod_dir, mod_dir / "maps",
                   mod_dir / "maps" / "data", project.build / "forhandsvisning")

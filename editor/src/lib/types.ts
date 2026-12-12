@@ -72,6 +72,7 @@ export interface PreviewMeta {
   tider?: Record<string, number>;   // ms per del (forhandsvisning.py)
   hojdandring?: [number, number];   // största sänkning och höjning av ritade ytor, höjddrag och kloner, m
   broar?: Bridge[];
+  marklager?: [number, number];     // marklagrens sida i punkter: underlaget och det som ett nytt bygge ger
 }
 export interface TextureInfo {
   files: string[]; unitSize: Record<string, number>; layers: string[]; colors: Record<string, number[]>;
