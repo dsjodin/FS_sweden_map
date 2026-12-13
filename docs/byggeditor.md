@@ -374,8 +374,9 @@ använder kartan spelets amerikanska klimat (Riverbend Springs).
   (vikt 0, de kommer aldrig). Behövs en vädertyp som grunden inte har den årstiden, till exempel regn på vintern
   eller snö på våren, kopieras den från en annan årstid och får egna temperaturer: snö högst 2 °C, regn lägst 1 °C.
 - **Dimma:** markdimmans och höjddimmans täthet (`groundLevelDensity` min och max i `fog/groundFog` och
-  `fog/heightFog`) gånger faktorn (**Hur tät**), högst 1. 0 ger ingen dimma, 1 är som i grunden. Dimdelarna finns
-  alltid kvar. Spelet har ingen egen sannolikhet för dimma, men väljer tätheten varje dag mellan ett lägsta och ett
+  `fog/heightFog`), 0 ingen dimma och 1 mycket tät. Raden **Tätast** visar markdimmans högsta täthet per årstid
+  (i spelets kartor 0,25 på våren och hösten och 0,05 på sommaren och vintern). Ändras den skalas markdimman och
+  höjddimman med samma faktor, som sparas i `klimat.json` (`dimma`). 0 ger ingen dimma. Dimdelarna finns alltid kvar. Spelet har ingen egen sannolikhet för dimma, men väljer tätheten varje dag mellan ett lägsta och ett
   högsta värde. **Hur ofta** sätter markdimmans lägsta täthet som andel av den högsta: nära 0 ger många dagar nästan
   utan dimma, 100 % ger lika tät dimma varje dag. I spelets kartor är det 20 %. Hur spelet väljer mellan dem är inte
   dokumenterat, så det behöver provas i spelet.
