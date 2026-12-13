@@ -272,6 +272,10 @@ def test_dimman_far_tathet_och_finns_kvar():
     assert dens("autumn") == [("0.25", "1"), ("0.25", "1")]                # högst 1
     assert dens("winter") == [("0.01", "0.05"), ("0.05", "0.2")]           # orörd
     assert not notes
+    # hur ofta: markdimmans min som andel av max, höjddimman orörd
+    seasons, _, _ = build({"var": {"dimma": 2.0, "dimma_ofta": 0.6}, "vinter": {"dimma_ofta": 0}})
+    assert dens("spring") == [("0.3", "0.5"), ("0.1", "0.4")]
+    assert dens("winter") == [("0", "0.05"), ("0.05", "0.2")]
 
 
 def test_tom_klimatfil_ger_smhi_och_bygget_skriver_filen():
@@ -332,7 +336,8 @@ def test_sammanfattning_av_spelets_fil():
         s = klimat.summary(f)
         assert s["latitud"] == 40.6
         assert s["arstider"]["var"] == {"vikter": {"SUN": 18, "CLOUDY": 18, "RAIN": 14, "HAIL": 5, "TWISTER": 1},
-                                        "tmin": 6, "tmax": 18, "dimma": 0.25}
+                                        "tmin": 6, "tmax": 18, "dimma": 0.25,
+                                        "dimma_min": 0.05}
         assert s["arstider"]["vinter"]["dimma"] == 0.05
         assert "latitud: <latitude> text = 40.6" in klimat.info(f)
 

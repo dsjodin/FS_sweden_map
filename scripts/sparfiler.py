@@ -312,6 +312,7 @@ class Season(Model):
     hagel: Optional[float] = None
     tromb: Optional[float] = Field(None, description="Vikt för tromber (procent av dagarna).")
     dimma: Optional[float] = Field(None, description="Dimma: markdimmans täthet gånger faktorn (0 ingen, 1 som baskartan, 2 dubbelt).")
+    dimma_ofta: Optional[float] = Field(None, description="Hur ofta det är dimma: markdimmans lägsta täthet som andel av den högsta (0-1).")
 
 
 class Seasons(Model):

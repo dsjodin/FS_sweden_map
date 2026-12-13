@@ -24,7 +24,6 @@ class KlimatState {
   info = $state<KlimatInfo | null>(null);
   loading = $state(false);
   error = $state<string | null>(null);
-  season = $state<SeasonKey>('vinter');
   private asked = '';
 
   /** Hämta SMHI:s och spelets värden för vald station och bas (bara om de ändrats). */
@@ -61,6 +60,14 @@ class KlimatState {
     if (Object.keys(next).length) editor.klimat.arstider = next; else delete editor.klimat.arstider;
     editor.commit('klimat');
   }
+
+  /** Ta bort en ändring: SMHI:s värde gäller igen. */
+  resetField(s: SeasonKey, k: keyof Season) {
+    const std = this.info?.standard[s]?.[k as keyof SeasonValues];
+    if (std !== undefined) this.set(s, k, std);
+  }
+
+  isChanged(s: SeasonKey, k: keyof Season): boolean { return editor.klimat.arstider?.[s]?.[k] !== undefined; }
 
   reset(s: SeasonKey) {
     const next = { ...(editor.klimat.arstider || {}) };

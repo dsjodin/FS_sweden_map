@@ -11,7 +11,8 @@ mapAS) med våra värden insatta:
   behåller sin andel. En vädertyp som årstiden saknar (regn på vintern, snö på våren) kopieras från en
   annan årstid och får egna temperaturer (snö högst 2 °C, regn lägst 1 °C),
 - dimma: markdimmans och höjddimmans täthet (groundLevelDensity min och max) gånger faktorn, högst 1.
-  0 ger ingen dimma, 1 som baskartan,
+  0 ger ingen dimma, 1 som baskartan. Spelet väljer tätheten varje dag mellan min och max, så "hur ofta"
+  (dimma_ofta) sätter markdimmans min som en andel av max: nära 0 ger många dagar nästan utan dimma,
 - latitud: solens höjd och skuggorna.
 
 Värdena kommer från SMHI:s öppna data (dygnets lägsta och högsta temperatur och nederbörd, 1991-2020)
@@ -59,7 +60,8 @@ HAIL_DEFAULT = {"var": 1, "sommar": 1, "host": 0, "vinter": 0}
 # Temperaturer för en vädertyp som kopieras in i en årstid som saknar den: (lägst, högst) ur årstidens spann
 COPIED_TEMPS = {"SNOW": lambda lo, hi: (lo, min(hi, 2.0)), "RAIN": lambda lo, hi: (min(max(lo, 1.0), hi), hi)}
 FOG_PATHS = ("fog/groundFog/groundLevelDensity", "fog/heightFog/groundLevelDensity")
-FIELDS = ("tmin", "tmax", *WEATHER, "dimma")
+FIELDS = ("tmin", "tmax", *WEATHER, "dimma", "dimma_ofta")
+FOG_RATIO = 0.2                                  # markdimmans lägsta täthet / högsta, när grunden saknar dimma
 
 
 # --- SMHI ------------------------------------------------------------------------------------------------------
@@ -217,6 +219,11 @@ def _num(v):
         return None
 
 
+def _fog(season, attr):
+    e = season.find(FOG_PATHS[0])
+    return _num(e.get(attr)) if e is not None else None
+
+
 def summary(path):
     """Det editorn visar ur en av spelets klimatfiler: per årstid vädertypernas vikt, temperaturspannet
     över variationerna och markdimmans högsta täthet, och latituden."""
@@ -234,7 +241,7 @@ def summary(path):
                 if _num(o.get(a)) is not None:
                     temps.append(_num(o.get(a)))
         out[key] = {"vikter": weights, "tmin": min(temps) if temps else None, "tmax": max(temps) if temps else None,
-                    "dimma": _num(s.find(FOG_PATHS[0]).get("max")) if s.find(FOG_PATHS[0]) is not None else None}
+                    "dimma": _fog(s, "max"), "dimma_min": _fog(s, "min")}
     return {"latitud": lat, "arstider": out}
 
 
@@ -320,8 +327,13 @@ def map_latitude(project):
 def defaults(project, norm, base_summary):
     """Värdena utan ändringar: SMHI:s temperaturer och vikter, dimman som i baskartan."""
     w = default_weights(norm, base_summary)
-    return {k: {"tmin": n["tmin"], "tmax": n["tmax"], **w.get(k, {}), "dimma": 1.0}
-            for k, n in norm["arstider"].items()}
+    out = {}
+    for k, n in norm["arstider"].items():
+        g = (base_summary or {}).get("arstider", {}).get(k, {})
+        lo, hi = g.get("dimma_min"), g.get("dimma")
+        out[k] = {"tmin": n["tmin"], "tmax": n["tmax"], **w.get(k, {}), "dimma": 1.0,
+                  "dimma_ofta": round(lo / hi, 2) if lo is not None and hi else FOG_RATIO}
+    return out
 
 
 def smhi_info(project, station=None, base=None, fetch=None):
@@ -416,16 +428,19 @@ def apply(root, values, latitude, templates=None):
                 lo, hi = COPIED_TEMPS.get(t, lambda a, b: (a, b))(v["tmin"], v["tmax"])
                 if (ts := temps_of([objs[t]])):
                     _rescale(ts, lo, hi)
-        # dimman: tätheten (min och max) gånger faktorn, högst 1
-        f = v.get("dimma")
+        # dimman: tätheten (min och max) gånger faktorn, högst 1, och markdimmans min som andel av max
+        f, often = v.get("dimma"), v.get("dimma_ofta")
+        dens = _fog_density(s)
+        if not dens and ((f is not None and f != 1) or often is not None):
+            notes.append(f"{SEASONS[key][0]} har ingen dimma i filen")
         if f is not None and f != 1:
-            dens = _fog_density(s)
-            if not dens:
-                notes.append(f"{SEASONS[key][0]} har ingen dimma i filen")
             for e in dens:
                 for a in ("min", "max"):
                     if _num(e.get(a)) is not None:
                         e.set(a, _fmt(round(min(1.0, max(0.0, _num(e.get(a)) * f)), 3)))
+        ground = s.find(FOG_PATHS[0])
+        if often is not None and ground is not None and _num(ground.get("max")) is not None:
+            ground.set("min", _fmt(round(_num(ground.get("max")) * min(1.0, max(0.0, often)), 3)))
     if latitude is not None:
         el, attr = _latitude(root)
         if el is None:
