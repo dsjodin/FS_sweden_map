@@ -296,6 +296,39 @@ class Kanter(Model):
     hojd_m_per_punkt: Literal[1, 2] = Field(2, description="Höjdkartans avstånd mellan punkterna, m (build_map.height_grid).")
 
 
+# --- klimat.json ---------------------------------------------------------------------------------------------
+
+ClimateBase = Literal["mapEU", "mapUS", "mapAS"]
+
+
+class Season(Model):
+    """Det du ändrat för en årstid (klimat.json): det som saknas är SMHI:s värde (klimat.resolve)."""
+    tmin: Optional[float] = Field(None, description="Typisk lägsta temperatur, °C.")
+    tmax: Optional[float] = Field(None, description="Typisk högsta temperatur, °C.")
+    sol: Optional[float] = Field(None, description="Vikt för sol (procent av dagarna).")
+    moln: Optional[float] = None
+    regn: Optional[float] = None
+    sno: Optional[float] = None
+    hagel: Optional[float] = None
+    dimma: Optional[float] = Field(None, description="Dimma: 0 ingen, 1 som baskartan, 2 dubbelt.")
+
+
+class Seasons(Model):
+    var: Optional[Season] = None
+    sommar: Optional[Season] = None
+    host: Optional[Season] = None
+    vinter: Optional[Season] = None
+
+
+class Klimat(Model):
+    """Kartans klimat (klimat.json, klimat.py): spelets karta som bas, SMHI-stationen, latitud och ändringar
+    per årstid ovanpå SMHI:s värden. En tom fil ger SMHI:s värden."""
+    bas: Optional[ClimateBase] = None
+    station: Optional[int] = Field(None, description="SMHI:s station (id), annars den närmaste.")
+    latitud: Optional[float] = Field(None, description="Solens latitud, annars kartans.")
+    arstider: Optional[Seasons] = None
+
+
 # --- Filerna --------------------------------------------------------------------------------------------------
 
 # nyckel (som i byggeditorns 409-svar och versioner) -> (adress för sparning, fil i maps/<namn>/, typ)
@@ -310,6 +343,7 @@ FILES = {
     "falt": ("/api/fields", "faltandringar.json", FieldEdits),
     "broar": ("/api/broar", "broar.json", list[BridgeSettings]),
     "kanter": ("/api/kanter", "kanter.json", Kanter),
+    "klimat": ("/api/klimat", "klimat.json", Klimat),
 }
 STRICT = ConfigDict(strict=True)
 # Modellerna har sin egen inställning; listor och dict (doors) får samma stränghet här.

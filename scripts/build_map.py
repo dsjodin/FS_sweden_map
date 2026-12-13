@@ -62,6 +62,7 @@ sys.path.insert(0, str(FEM))
 sys.path.insert(0, str(ROOT / "scripts"))
 import binfmt  # noqa: E402
 import gen_configs  # noqa: E402
+import klimat  # noqa: E402
 import gen_data  # noqa: E402
 import gen_i3d  # noqa: E402
 import mapcfg  # noqa: E402
@@ -952,6 +953,7 @@ def write_configs(ctx, farm_arr, n_other, st, properties, sites, static_refs, br
     obj.write_placeables(maps_dir / "placeables.xml", sites.farm, sites.mill, world, placements, st.chosen["byggnader"])
     obj.write_fields_xml(maps_dir / "fields.xml", fields)
     obj.patch_map_xml(maps_dir / "map.xml")
+    klimat.write(project, mod_dir, maps_dir)          # vår environment.xml (klimat.json, SMHI), map.xml pekar på den
     write_moddesc_description(mod_dir / "modDesc.xml", ctx.title, cfg_map.get("description", ""), sources)
     vehicle_mods = copy_vehicles(project, maps_dir / "vehicles.xml", world, height_at)   # startgårdens maskiner
     add_mod_dependencies(mod_dir / "modDesc.xml",

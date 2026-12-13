@@ -191,6 +191,28 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await shot('detaljer');
   await p.keyboard.press('Escape'); await p.keyboard.press('1');            // 3D-delen nedan drar i byggnaden
 
+  // --- Klimat: diagrammet visar fyra årstider, en ändring sparas i klimat.json, och ångra tar bort den
+  const K = s => s['/api/klimat'];
+  await p.keyboard.press('9');
+  await p.waitForSelector('[data-testid=klimatvy] svg');
+  ok(await p.locator('[data-testid=klimatvy] .season').count() === 4, 'Klimat: diagrammet har fyra årstider');
+  await p.locator('aside .tabs button', { hasText: 'Vinter' }).click();
+  const tmax = p.locator('aside >> text=Högst').locator('..').locator('input');
+  const std = +(await tmax.inputValue());
+  await tmax.fill('2'); await tmax.press('Enter');
+  ok(await until(s => K(s)?.arstider?.vinter?.tmax === 2), 'Klimat: vinterns högsta temperatur sparas');
+  ok(await p.locator('aside .tabs button', { hasText: 'Vinter •' }).count() === 1, 'Klimat: ändrad årstid markeras');
+  await p.locator('aside .slider', { hasText: 'Snö' }).locator('input').fill('40');
+  ok(await until(s => K(s)?.arstider?.vinter?.sno === 40), 'Klimat: snöns andel sparas');
+  await shot('klimat');
+  await p.evaluate(() => document.activeElement?.blur());                 // kortkommandon går inte till reglaget
+  await p.keyboard.press('Control+z');
+  ok(await until(s => K(s)?.arstider?.vinter?.sno === undefined && K(s)?.arstider?.vinter?.tmax === 2), 'Klimat: ångra tar bort snön');
+  await p.locator('aside button', { hasText: 'tillbaka till SMHI' }).click();
+  ok(await until(s => !K(s)?.arstider), 'Klimat: tillbaka till SMHI tömmer årstiden');
+  ok(Math.abs(+(await tmax.inputValue()) - std) < 1e-9, 'Klimat: SMHI:s värde visas igen');
+  await p.keyboard.press('1');
+
   // --- Träd: en allé av ek längs grusvägen får en varning för låg krona, som försvinner med fri höjd 4,5 m
   await p.keyboard.press('4'); await p.keyboard.press('r');
   for (const q of [[3, 0], [7, 90]]) await click(q);

@@ -95,7 +95,7 @@ class UI {
       const ok = await Promise.all([api.savePlaced(snap(editor.placed)), api.saveDrawings(snap(editor.drawings)),
                          api.saveStart(snap(editor.start)), api.saveVehicles(snap(editor.VE)), api.saveKanter(snap(editor.kanter)),
                          api.saveBroar(snap(editor.broar)), api.saveFields(snap(editor.FE)),
-                         api.savePlacementsRemoved(snap(editor.plRemoved))]);
+                         api.savePlacementsRemoved(snap(editor.plRemoved)), api.saveKlimat(snap(editor.klimat))]);
       if (!ok.every(Boolean) || !(await saved())) {
         this.building = false; this.buildLog += 'Allt kunde inte sparas, så bygget startade inte. Se meddelandet överst.\n';
         this.logOpen = true; return;

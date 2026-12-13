@@ -19,6 +19,7 @@
   import { editor } from './lib/state.svelte';
   import { ui } from './lib/ui.svelte';
   import Map2D from './views/Map2D.svelte';
+  import KlimatView from './components/KlimatView.svelte';
   import View3D from './views/View3D.svelte';
 
   let error = $state<string | null>(null);
@@ -96,6 +97,7 @@
       <div class="view">
         <Map2D bind:this={map2d} visible={editor.view === '2d'} />
         {#if seen3d}<div class="v3" class:hidden={editor.view !== '3d'}><View3D bind:this={view3d} visible={editor.view === '3d'} start={() => map2d?.center()} /></div>{/if}
+        {#if editor.mode === 'klimat'}<KlimatView />{/if}
         <ClaudePanel />
       </div>
       <Inspector />

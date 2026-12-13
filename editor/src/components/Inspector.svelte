@@ -9,6 +9,7 @@
   import VehiclePanel from './inspector/VehiclePanel.svelte';
   import FieldPanel from './inspector/FieldPanel.svelte';
   import DetailPanel from './inspector/DetailPanel.svelte';
+  import KlimatPanel from './inspector/KlimatPanel.svelte';
 </script>
 
 <aside class="panel">
@@ -20,6 +21,7 @@
     {:else if editor.mode === 'start'}<StartPanel />
     {:else if editor.mode === 'falt'}<FieldPanel />
     {:else if editor.mode === 'detalj'}<DetailPanel />
+    {:else if editor.mode === 'klimat'}<KlimatPanel />
     {:else}<VehiclePanel />{/if}
   {/if}
 </aside>

@@ -11,6 +11,8 @@
 # Med -Server laddas zip-filen dessutom upp till byggeditorn, som packar upp den (speltexturer.py).
 # Spelets byggnader som kartan använder (spannmålsmottagningen, gårdshuset, maskinhallen, silon) och
 # byggnader ur spelet i katalogen kommer med hela sina mappar, så att 3D-vyn kan visa dem.
+# Spelets klimatfiler (environment.xml för mapEU, mapUS och mapAS) kommer också med: bygget gör kartans
+# eget klimat av en av dem (scripts/klimat.py, läget Klimat i byggeditorn).
 #   powershell -ExecutionPolicy Bypass -File spel_export.ps1 -Server ClaudeVM:8080
 #
 # Kör i PowerShell på Windows-datorn:
@@ -105,6 +107,16 @@ foreach ($rad in $behov) {
     $hittade++
 }
 if ($behov.Count) { Write-Host "Spelets filer för modellerna: $hittade kopierade, $saknas finns inte i spelet." }
+# Spelets klimatfiler, grunden för kartans environment.xml (scripts/klimat.py)
+foreach ($karta in @("mapEU", "mapUS", "mapAS")) {
+    $rel = "data\maps\$karta\config\environment.xml"
+    $fil = Join-Path $Spel $rel
+    if (-not (Test-Path $fil)) { Write-Warning "Saknas: $rel"; continue }
+    $mal = Join-Path $tmp $rel
+    New-Item -ItemType Directory -Force -Path (Split-Path $mal) | Out-Null
+    Copy-Item $fil $mal
+    $antal++
+}
 $vatten = Get-ChildItem (Join-Path $Spel "data\maps\textures\shared") -File -Filter "water_normal.*" -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($vatten) { Copy-Item $vatten.FullName (Join-Path $tmp $vatten.Name); $antal++ }
 if (Test-Path $Ut) { Remove-Item $Ut -Force }

@@ -276,6 +276,7 @@ def open_session(project, shared):
     '/api/data'). get returnerar False för en adress som inte finns. shared är Maps (kön och spärrarna)."""
     import build_map as bm
     import broar
+    import klimat
     world = bm.World(project)
     out = project.build / "editor"
     print("Förbereder byggnader och bakgrunder ...")
@@ -303,7 +304,8 @@ def open_session(project, shared):
               "/api/placements_removed": ("placeringar_bort", removed, "[]", {"ensure_ascii": False}),
               "/api/fields": ("falt", field_edits, "{}", {"ensure_ascii": False}),
               "/api/broar": ("broar", project.dir / "broar.json", "[]", {"ensure_ascii": False}),
-              "/api/kanter": ("kanter", edges, "{}", {}, bm.clean_edges)}
+              "/api/kanter": ("kanter", edges, "{}", {}, bm.clean_edges),
+              "/api/klimat": ("klimat", project.dir / "klimat.json", "{}", {"ensure_ascii": False}, klimat.clean)}
     # Formatet för varje fil står i sparfiler.py, som också skriver editorns typer.
     import sparfiler
     assert {p: k for p, (k, *_) in stores.items()} == sparfiler.KEY_OF_PATH, "sparfiler.FILES och stores skiljer sig"
@@ -471,6 +473,7 @@ def open_session(project, shared):
                                               "fieldsBase": build_json("falt_bas.json"),
                                               "landAreas": build_json("markytor.json"),
                                               "kanter": bm.load_edges(project),
+                                              "klimat": klimat.clean(klimat.load(project)),
                                               "broar": broar.load(project),
                                               "profiles": drawn.ROAD_PROFILES, "waterLines": drawn.WATER_LINES,
                                               "waterAreas": drawn.WATER_AREAS,
@@ -485,6 +488,15 @@ def open_session(project, shared):
                                               "versions": versions, "farmSize": obj.FARM_SIZE}).encode())
         if path == "/api/build":
             return self.send(200, json.dumps(build).encode())
+        if path == "/api/klimat/info":               # läget Klimat: SMHI:s och spelets värden (klimat.smhi_info)
+            q = parse_qs(urlparse(self.path).query)
+            st = q.get("station", [""])[0]
+            try:
+                info = klimat.smhi_info(project, int(st) if st.isdigit() else None, q.get("bas", [""])[0] or None)
+            except (OSError, ValueError, RuntimeError, KeyError) as e:
+                return self.send(502, json.dumps({"error": f"SMHI svarade inte ({e}). Försök igen om en stund."},
+                                                 ensure_ascii=False).encode())
+            return self.send(200, json.dumps(info, ensure_ascii=False).encode())
         if path == "/api/claude":
             ok, why = claude_available()
             st = claude["session"].status() if claude["session"] else {"running": False, "proposals": [], "log": []}

@@ -52,6 +52,8 @@ GOOD = {
                "bredd": 6, "hojd": 2.5, "racken": "tra", "skift": 1, "vridning": 3, "lyft": 0.2}],
     "kanter": {"akerkant": 2, "vagkant": 1, "vagren": 3, "gras_mark": "kort", "gras_tomt": "klippt", "slaget": 1.5,
                "akerren": 2},
+    "klimat": {"bas": "mapEU", "station": 95130, "latitud": 59.3,
+               "arstider": {"vinter": {"tmin": -14.5, "tmax": 2, "sno": 30, "dimma": 0}, "sommar": {"sol": 50}}},
 }
 
 
@@ -63,6 +65,13 @@ def test_giltiga_filer_godtas():
     assert set(GOOD) == set(sparfiler.FILES)
     for key, value in GOOD.items():
         assert problems(key, value) == [], (key, problems(key, value))
+
+
+def test_klimat_fel_stoppas():
+    assert problems("klimat", {}) == []
+    assert problems("klimat", {"bas": "mapXX"})
+    assert problems("klimat", {"arstider": {"jul": {"tmin": 1}}})
+    assert problems("klimat", {"arstider": {"vinter": {"tmin": "kallt"}}})
 
 
 def test_start_utan_mottagning_och_utan_egen_plats():

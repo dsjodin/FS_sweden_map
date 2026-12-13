@@ -49,6 +49,13 @@ np.save(pv / "hojd_bas.npy", (30 + 0.02 * xs + 4 * np.sin(ys / 25.0) + 2 * np.co
 (proj.build / "vatten.json").write_text(json.dumps([{"id": "w1", "klass": "vattendrag", "linje": True, "points": [[-400, 200], [-100, 180], [300, 230]]},
              {"id": "w2", "klass": "vattenyta", "linje": False, "points": [[200, 300], [320, 300], [300, 400], [210, 380]]}]))
 PREV = forhandsvisning.Preview(proj, world)
+import klimat                                  # läget Klimat: påhittade SMHI-filer och en liten klimatfil som spelets
+sys.path.insert(0, str(REPO / "tests"))
+import test_klimat
+klimat.GAME = Path(tempfile.mkdtemp())
+(klimat.GAME / "data/maps/mapEU/config").mkdir(parents=True)
+(klimat.GAME / "data/maps/mapEU/config/environment.xml").write_text(test_klimat.BASE_XML, encoding="utf-8")
+klimat._cached = test_klimat.fake_fetch(*test_klimat.climate())
 import uppladdning as up                       # panelen Filer: riktig mottagning i en tillfällig mapp
 import area, kartor, new_map, pipeline
 UP = Path(tempfile.mkdtemp())
@@ -248,6 +255,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, f.read_bytes(), "application/octet-stream")
             return self.send(404, b"{}")
         if p == "/api/build": return self.send(200, b'{"running": false, "log": ""}')
+        if p == "/api/klimat/info":
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            st = q.get("station", [""])[0]
+            return self.json(klimat.smhi_info(proj, int(st) if st.isdigit() else None, q.get("bas", [""])[0] or None))
         if p == "/api/filer": return self.send(200, json.dumps({**up.inventory(UPROJ), **JOBS.status(), "bygger": False,
                                                                  "karta": "test", "saknas": ["FS25_Saknas"]}).encode())
         self.send(404, b"{}")
