@@ -1,35 +1,60 @@
 <script lang="ts">
-  // Läget Klimat: diagram i stället för kartan. Per årstid temperaturspannet (vårt och spelets grund) och
-  // andelen dagar med varje väder. Klick på en årstid väljer den i panelen.
+  // Läget Klimat: en tabell i stället för kartan, med en kolumn per årstid och en rad per inställning.
+  // Varje ruta är det kartan får. Värdena börjar som standard (SMHI:s, och spelets för dimman, hagel 1 %
+  // och inga tromber); en ändrad ruta markeras och ↺ tar tillbaka standardvärdet. Grått: spelets karta.
+  import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import { BASE_NAMES, SEASON_KEYS, SEASON_MONTHS, SEASON_NAMES, WEATHER, klimat, type BaseKey } from '../lib/klimat.svelte';
   import { editor } from '../lib/state.svelte';
+  import type { Season, SeasonKey, SeasonValues } from '../lib/types';
 
   const info = $derived(klimat.info);
   const base = $derived((editor.klimat.bas || info?.bas || 'mapEU') as BaseKey);
   const game = $derived(info?.spelkartor[base]);
-  const W = 760, COL = 190, TOP = 40, H = 260, T0 = -30, T1 = 40;
-  const y = (t: number) => TOP + H * (T1 - t) / (T1 - T0);
-  const ticks = [-30, -20, -10, 0, 10, 20, 30, 40];
-  const fmt = (x: number | null | undefined) => (x === null || x === undefined ? '–' : String(Math.round(x * 10) / 10).replace('.', ','));
+  const fmt = (x: number | null | undefined, d = 1) =>
+    x === null || x === undefined || !Number.isFinite(x) ? '–' : String(Math.round(x * 10 ** d) / 10 ** d).replace('.', ',');
 
-  /** Andelarna (0..1) för en stapel: vår (värdena) eller spelets (vikterna). */
-  function ours(s: typeof SEASON_KEYS[number]) {
-    const v = klimat.values(s);
-    if (!v) return [];
-    const total = WEATHER.reduce((a, w) => a + (v[w.key] || 0), 0) || 1;
-    return WEATHER.map(w => ({ ...w, share: (v[w.key] || 0) / total }));
-  }
-  function theirs(s: typeof SEASON_KEYS[number]) {
-    const vk = game?.arstider[s]?.vikter;
-    if (!vk) return [];
-    const total = Object.values(vk).reduce((a, b) => a + b, 0) || 1;
-    const known = WEATHER.map(w => ({ ...w, share: (vk[w.type] || 0) / total }));
-    const rest = 1 - known.reduce((a, w) => a + w.share, 0);
-    return rest > 0.005 ? [...known, { key: 'annat', name: 'Annat', type: '', color: '#d8d2c4', share: rest }] : known;
-  }
-  function stack(parts: { share: number; color: string; name: string }[]) {
-    let x0 = 0;
-    return parts.map(p => { const r = { ...p, x0 }; x0 += p.share; return r; });
+  type Row = {
+    key: keyof Season & keyof SeasonValues; name: string; unit: string; step: number; min: number; max: number;
+    scale?: number;                                       // visat värde = sparat × scale (andel som procent)
+    hint: (s: SeasonKey, v: SeasonValues) => string;      // grå rad under värdet
+  };
+  type Group = { title: string; help: string; rows: Row[] };
+
+  const gameOf = (s: SeasonKey) => game?.arstider[s];
+  const groups: Group[] = $derived([
+    {
+      title: 'Temperatur', help: 'spannet som 9 av 10 dygn håller sig inom',
+      rows: [
+        { key: 'tmin', name: 'Lägst', unit: '°C', step: 0.5, min: -50, max: 50, hint: s => `spelet ${fmt(gameOf(s)?.tmin)}` },
+        { key: 'tmax', name: 'Högst', unit: '°C', step: 0.5, min: -50, max: 50, hint: s => `spelet ${fmt(gameOf(s)?.tmax)}` },
+      ],
+    },
+    {
+      title: 'Väder', help: 'andelen dagar med varje väder',
+      rows: WEATHER.map(w => ({
+        key: w.key, name: w.name, unit: '%', step: 1, min: 0, max: w.key === 'tromb' ? 10 : 100,
+        hint: (s: SeasonKey) => `spelet ${klimat.gameShare(base, s, w.type) ?? '–'} %`,
+      })),
+    },
+    {
+      title: 'Dimma', help: 'markdimma på morgonen; spelet väljer tätheten varje dag mellan ett lägsta och ett högsta värde',
+      rows: [
+        { key: 'dimma', name: 'Hur tät', unit: '×', step: 0.1, min: 0, max: 4,
+          hint: (s, v) => { const g = gameOf(s)?.dimma; return g == null ? 'spelet har ingen' : `täthet ${fmt(g, 2)} → ${fmt(Math.min(1, g * v.dimma), 2)}`; } },
+        { key: 'dimma_ofta', name: 'Hur ofta', unit: '%', step: 5, min: 0, max: 100, scale: 100,
+          hint: s => { const g = gameOf(s); return g?.dimma ? `spelet ${Math.round(100 * (g.dimma_min ?? 0) / g.dimma)} %` : ''; } },
+      ],
+    },
+  ]);
+
+  const weatherSum = (v: SeasonValues) => WEATHER.reduce((a, w) => a + (v[w.key] || 0), 0);
+  const shown = (r: Row, x: number | undefined) => (x === undefined || x === null ? '' : Math.round(x * (r.scale ?? 1) * 10) / 10);
+
+  function change(s: SeasonKey, r: Row, e: Event) {
+    const x = parseFloat((e.target as HTMLInputElement).value.replace(',', '.'));
+    if (!Number.isFinite(x)) return;
+    const v = Math.min(r.max, Math.max(r.min, x));
+    klimat.set(s, r.key, r.scale ? v / r.scale : v);
   }
 </script>
 
@@ -38,82 +63,106 @@
     <div class="msg muted">{klimat.error || 'Hämtar klimatet från SMHI …'}</div>
   {:else}
     <h2>Klimatet i kartan <span class="muted">· {info.station.namn} {info.smhi.ar[0]}–{info.smhi.ar[1]}, grund {BASE_NAMES[base]}</span></h2>
-    <svg viewBox="0 0 {W + 40} {TOP + H + 190}" role="img" aria-label="Temperatur och väder per årstid">
-      {#each ticks as t (t)}
-        <line x1="34" x2={W + 30} y1={y(t)} y2={y(t)} class:zero={t === 0} class="grid" />
-        <text x="28" y={y(t) + 4} class="tick" text-anchor="end">{t}°</text>
-      {/each}
-      {#each SEASON_KEYS as s, i (s)}
-        {@const v = klimat.values(s)}
-        {@const g = game?.arstider[s]}
-        {@const sm = info.smhi.arstider[s]}
-        {@const cx = 40 + COL * i + COL / 2}
-        <g class="season" class:on={klimat.season === s} role="button" tabindex="0"
-           onclick={() => (klimat.season = s)} onkeydown={e => { if (e.key === 'Enter') klimat.season = s; }}>
-          <rect x={cx - COL / 2 + 4} y={TOP - 30} width={COL - 8} height={H + 210} rx="8" class="hit" />
-          <text x={cx} y={TOP - 14} text-anchor="middle" class="name">{SEASON_NAMES[s]}{klimat.changed(s) ? ' •' : ''}</text>
-          <text x={cx} y={TOP - 1} text-anchor="middle" class="tick">{SEASON_MONTHS[s]}</text>
-          {#if g && g.tmin !== null && g.tmax !== null}
-            <rect x={cx + 6} y={y(g.tmax)} width="22" height={Math.max(2, y(g.tmin) - y(g.tmax))} rx="4" class="game" />
-            <text x={cx + 32} y={y(g.tmax) + 4} class="tick">{fmt(g.tmax)}</text>
-            <text x={cx + 32} y={y(g.tmin) + 4} class="tick">{fmt(g.tmin)}</text>
-          {/if}
-          {#if v}
-            <rect x={cx - 30} y={y(v.tmax)} width="30" height={Math.max(2, y(v.tmin) - y(v.tmax))} rx="5" class="ours" />
-            <text x={cx - 34} y={y(v.tmax) + 4} text-anchor="end" class="val">{fmt(v.tmax)}</text>
-            <text x={cx - 34} y={y(v.tmin) + 4} text-anchor="end" class="val">{fmt(v.tmin)}</text>
-            {#if sm.medel_min !== null && sm.medel_max !== null}
-              <line x1={cx - 30} x2={cx} y1={y(sm.medel_max)} y2={y(sm.medel_max)} class="mean" />
-              <line x1={cx - 30} x2={cx} y1={y(sm.medel_min)} y2={y(sm.medel_min)} class="mean" />
-            {/if}
-          {/if}
-          {#each [{ label: 'Kartan', parts: ours(s), yy: TOP + H + 30 }, { label: base, parts: theirs(s), yy: TOP + H + 92 }] as bar (bar.label)}
-            <text x={cx - COL / 2 + 14} y={bar.yy - 6} class="tick">{bar.label}</text>
-            {#each stack(bar.parts) as p (p.name)}
-              {#if p.share > 0}
-                <rect x={cx - COL / 2 + 14 + p.x0 * (COL - 28)} y={bar.yy} width={p.share * (COL - 28)} height="26" fill={p.color}>
-                  <title>{p.name} {Math.round(p.share * 100)} %</title></rect>
-                {#if p.share > 0.12}
-                  <text x={cx - COL / 2 + 14 + (p.x0 + p.share / 2) * (COL - 28)} y={bar.yy + 17} text-anchor="middle" class="pct">
-                    {Math.round(p.share * 100)}</text>
-                {/if}
+    <p class="muted small intro">Varje ruta är det kartan får den årstiden. Värdena börjar som SMHI:s för kartans plats.
+      Skriv ett nytt värde i en ruta för att ändra den. Ändrade rutor är <span class="mark">markerade</span>, och
+      <RotateCcw size={11} /> tar tillbaka standardvärdet. Grått under varje ruta: spelets karta.</p>
+    <table>
+      <thead>
+        <tr>
+          <th></th>
+          {#each SEASON_KEYS as s (s)}
+            <th class="season">
+              <div class="sname">{SEASON_NAMES[s]}</div>
+              <div class="muted small">{SEASON_MONTHS[s]}</div>
+              {#if klimat.changed(s)}
+                <button class="reset all" data-testid="klimat-reset-{s}" title="{SEASON_NAMES[s]}: tillbaka till standard"
+                        onclick={() => klimat.reset(s)}><RotateCcw size={12} /> hela årstiden</button>
               {/if}
-            {/each}
-            {#if !bar.parts.length}<text x={cx} y={bar.yy + 17} text-anchor="middle" class="tick">saknas</text>{/if}
+            </th>
           {/each}
-        </g>
+        </tr>
+      </thead>
+      {#each groups as g (g.title)}
+        <tbody>
+          <tr class="group"><th colspan="5">{g.title} <span class="muted small">{g.help}</span></th></tr>
+          {#each g.rows as r (r.key)}
+            <tr>
+              <th class="rname">{r.name} <span class="muted">{r.unit}</span></th>
+              {#each SEASON_KEYS as s (s)}
+                {@const v = klimat.values(s)}
+                {@const ch = klimat.isChanged(s, r.key)}
+                <td class:changed={ch}>
+                  {#if v}
+                    <div class="cell">
+                      <input type="number" step={r.step} min={r.min} max={r.max} value={shown(r, v[r.key])}
+                             data-testid="klimat-{s}-{r.key}" aria-label="{SEASON_NAMES[s]}: {r.name}"
+                             onchange={e => change(s, r, e)}
+                             onkeydown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+                      {#if ch}
+                        <button class="reset" title="Tillbaka till {shown(r, info.standard[s]?.[r.key])}"
+                                onclick={() => klimat.resetField(s, r.key)}><RotateCcw size={12} /></button>
+                      {/if}
+                    </div>
+                    <div class="hint">{r.hint(s, v)}</div>
+                  {/if}
+                </td>
+              {/each}
+            </tr>
+          {/each}
+          {#if g.title === 'Väder'}
+            <tr class="sum">
+              <th class="rname">Summa</th>
+              {#each SEASON_KEYS as s (s)}
+                {@const v = klimat.values(s)}
+                {@const t = v ? weatherSum(v) : 0}
+                <td>
+                  <div class="bar" title="Kartans väder">
+                    {#each WEATHER as w (w.key)}
+                      {#if v && v[w.key] > 0}<i style:width="{100 * v[w.key] / (t || 1)}%" style:background={w.color} title="{w.name} {v[w.key]} %"></i>{/if}
+                    {/each}
+                  </div>
+                  <div class="hint"><span class:warn={t !== 100}>{t} %</span>{t !== 100 ? ', spelet räknar om till andelar' : ''}</div>
+                </td>
+              {/each}
+            </tr>
+          {/if}
+        </tbody>
       {/each}
-    </svg>
-    <div class="legend small">
-      <span><i class="ours"></i>Kartans temperatur (lägst–högst)</span><span><i class="mean"></i>SMHI medel av dygnens lägsta och högsta</span>
-      <span><i class="game"></i>{base}</span>
+    </table>
+    <div class="legend muted small">
       {#each WEATHER as w (w.key)}<span><i style:background={w.color}></i>{w.name}</span>{/each}
     </div>
   {/if}
 </div>
 
 <style>
-  .klimatvy { position: absolute; inset: 0; z-index: 950; overflow: auto; padding: 18px 24px; background: var(--bg, var(--panel)); }
-  h2 { margin: 0 0 10px; font-size: 16px; }
-  h2 .muted { font-weight: 400; font-size: 13px; }
-  svg { width: 100%; max-width: 980px; display: block; }
+  .klimatvy { position: absolute; inset: 0; z-index: 950; overflow: auto; padding: 18px 24px; background: var(--bg); }
   .msg { display: grid; place-items: center; height: 100%; }
-  .grid { stroke: var(--line); stroke-width: 1; }
-  .grid.zero { stroke: var(--muted); stroke-dasharray: 4 3; }
-  .tick { font-size: 11px; fill: var(--muted); }
-  .val { font-size: 12px; fill: var(--text); font-variant-numeric: tabular-nums; }
-  .name { font-size: 14px; font-weight: 600; fill: var(--text); }
-  .pct { font-size: 11px; fill: #1d1d1d; pointer-events: none; }
-  .ours { fill: var(--accent); }
-  .game { fill: var(--muted); opacity: .45; }
-  .mean { stroke: #fff; stroke-width: 2; }
-  .hit { fill: transparent; }
-  .season { cursor: pointer; outline: none; }
-  .season.on .hit { fill: var(--accent-soft); }
-  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 6px; color: var(--muted); }
-  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -2px; }
-  .legend i.ours { background: var(--accent); }
-  .legend i.game { background: var(--muted); opacity: .45; }
-  .legend i.mean { background: #fff; border: 1px solid var(--line); }
+  h2 { margin: 0 0 4px; font-size: 16px; }
+  h2 .muted { font-weight: 400; font-size: 13px; }
+  .intro { margin: 0 0 10px; max-width: 760px; line-height: 1.5; }
+  .mark { background: var(--accent-soft); color: var(--text); padding: 0 4px; border-radius: 3px; }
   .small { font-size: 12px; }
+  table { border-collapse: separate; border-spacing: 6px 2px; }
+  th, td { text-align: left; vertical-align: top; }
+  th.season { min-width: 150px; padding: 4px 6px 6px; }
+  thead th { position: sticky; top: -18px; z-index: 1; background: var(--bg); }
+  .sname { font-weight: 600; font-size: 14px; }
+  tr.group th { padding: 14px 0 4px; font-weight: 600; border-bottom: 1px solid var(--line); }
+  tr.group .muted { font-weight: 400; margin-left: 6px; }
+  .rname { font-weight: 400; color: var(--text); padding: 7px 10px 0 0; white-space: nowrap; }
+  td { padding: 4px 6px; border-radius: 6px; }
+  td.changed { background: var(--accent-soft); }
+  .cell { display: flex; align-items: center; gap: 4px; }
+  .cell input { width: 74px; }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .reset { display: inline-flex; align-items: center; gap: 3px; border: 0; background: transparent; color: var(--muted);
+    cursor: pointer; padding: 2px 4px; border-radius: 4px; font-size: 11px; }
+  .reset:hover { color: var(--text); background: var(--panel-2); }
+  .reset.all { margin: 4px 0 0 -4px; }
+  .warn { color: var(--warn); }
+  .bar { display: flex; height: 12px; border-radius: 3px; overflow: hidden; width: 140px; margin-top: 6px; background: var(--panel-2); }
+  .bar i { display: block; height: 100%; }
+  .legend { display: flex; gap: 14px; margin-top: 14px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
 </style>

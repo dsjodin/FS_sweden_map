@@ -14,6 +14,7 @@ export const WEATHER = [
   { key: 'regn', name: 'Regn', type: 'RAIN', color: '#3f7fd0' },
   { key: 'sno', name: 'Snö', type: 'SNOW', color: '#b9d7f2' },
   { key: 'hagel', name: 'Hagel', type: 'HAIL', color: '#7b5ea7' },
+  { key: 'tromb', name: 'Tromb', type: 'TWISTER', color: '#b5523b' },
 ] as const;
 export type WeatherKey = typeof WEATHER[number]['key'];
 export const BASE_NAMES = { mapEU: 'Europa (mapEU)', mapUS: 'USA (mapUS)', mapAS: 'Asien (mapAS)' } as const;
@@ -23,7 +24,6 @@ class KlimatState {
   info = $state<KlimatInfo | null>(null);
   loading = $state(false);
   error = $state<string | null>(null);
-  season = $state<SeasonKey>('vinter');
   private asked = '';
 
   /** Hämta SMHI:s och spelets värden för vald station och bas (bara om de ändrats). */
@@ -60,6 +60,14 @@ class KlimatState {
     if (Object.keys(next).length) editor.klimat.arstider = next; else delete editor.klimat.arstider;
     editor.commit('klimat');
   }
+
+  /** Ta bort en ändring: SMHI:s värde gäller igen. */
+  resetField(s: SeasonKey, k: keyof Season) {
+    const std = this.info?.standard[s]?.[k as keyof SeasonValues];
+    if (std !== undefined) this.set(s, k, std);
+  }
+
+  isChanged(s: SeasonKey, k: keyof Season): boolean { return editor.klimat.arstider?.[s]?.[k] !== undefined; }
 
   reset(s: SeasonKey) {
     const next = { ...(editor.klimat.arstider || {}) };

@@ -2,7 +2,7 @@
 temperaturer, vikter, dimma och latitud, medan resten av filen är som i spelets.
 
 Ingen nätanslutning: SMHI:s filer är påhittade i samma format, och spelets klimatfil är en liten fil i samma
-uppbyggnad som spelets (season > object > variation)."""
+uppbyggnad som spelets i FS25 (season > object > variation, season > fog > groundFog)."""
 import json
 import sys
 import tempfile
@@ -15,59 +15,130 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import klimat  # noqa: E402
 
 BASE_XML = """<?xml version="1.0" encoding="utf-8" standalone="no" ?>
-<environment>
-    <latitude>40.5</latitude>
+<environment dayNightCycle="true" startHour="8">
+    <latitude>40.6</latitude>
+    <map filename="$data/maps/mapEU/data/infoLayer_environment.png" numChannels="2" />
     <weather>
         <season name="spring">
-            <object typeName="SUN" class="WeatherObject" weight="4">
-                <variation weight="1" minHours="6" maxHours="12" minTemperature="8" maxTemperature="18">
+            <object typeName="SUN" class="WeatherObject" weight="18">
+                <variation weight="1" minHours="6" maxHours="12" minTemperature="14" maxTemperature="18">
                     <clouds presetId="SUNNY_BLUE_SKY" />
-                    <wind angle="194" speed="8" cirrusSpeedFactor="0.80" />
+                    <rain presetId="DUST" />
+                    <wind speed="4" cirrusSpeedFactor="0.80" />
+                </variation>
+                <variation weight="1" minHours="6" maxHours="12" minTemperature="12" maxTemperature="17">
+                    <clouds presetId="SUNNY_LIGHT_CLOUDS_1" />
                 </variation>
             </object>
-            <object typeName="CLOUDY" class="WeatherObject" weight="6">
-                <variation weight="1" minHours="6" maxHours="12" minTemperature="6" maxTemperature="14">
+            <object typeName="CLOUDY" class="WeatherObject" weight="18">
+                <variation weight="1" minHours="5" maxHours="10" minTemperature="8" maxTemperature="16">
                     <clouds presetId="CLOUDY" />
                 </variation>
             </object>
-            <object typeName="RAIN" class="WeatherObjectRain" weight="5">
-                <rain filename="$data/sky/rain.i3d" />
-                <variation weight="1" minHours="3" maxHours="6" minTemperature="5" maxTemperature="12">
+            <object typeName="RAIN" class="WeatherObject" weight="14">
+                <variation weight="1" minHours="1" maxHours="3" minTemperature="6" maxTemperature="15">
                     <clouds presetId="RAIN_1" />
-                    <rain dropScale="1" />
+                    <rain presetId="RAIN_LIGHT" />
                 </variation>
             </object>
-            <object typeName="TWISTER" class="WeatherObject" weight="5">
-                <variation weight="1" minHours="1" maxHours="2" minTemperature="10" maxTemperature="16" />
+            <object typeName="HAIL" class="WeatherObjectHail" weight="5">
+                <variation weight="1" minHours="1" maxHours="3" minTemperature="6" maxTemperature="15">
+                    <rain presetId="HAIL" />
+                </variation>
             </object>
-            <fog weight="2" minDensity="0.2" maxDensity="0.5" />
+            <object typeName="TWISTER" class="WeatherObjectTwister" weight="1">
+                <variation weight="1" minHours="3" maxHours="6" minTemperature="6" maxTemperature="13">
+                    <twister metersPerHour="150" />
+                </variation>
+            </object>
+            <fog>
+                <groundFog>
+                    <coverageEdge0 min="0.05" max="0.4" />
+                    <groundLevelDensity min="0.05" max="0.25" />
+                    <weatherTypes />
+                </groundFog>
+                <heightFog>
+                    <groundLevelDensity min="0.05" max="0.2" />
+                    <maxHeight min="420" max="600" />
+                </heightFog>
+            </fog>
         </season>
         <season name="summer">
-            <object typeName="SUN" class="WeatherObject" weight="8">
-                <variation weight="1" minHours="6" maxHours="12" minTemperature="18" maxTemperature="32" />
+            <object typeName="SUN" class="WeatherObject" weight="20">
+                <variation weight="3" minHours="6" maxHours="12" minTemperature="24" maxTemperature="34" />
             </object>
-            <object typeName="RAIN" class="WeatherObjectRain" weight="2">
-                <variation weight="1" minHours="3" maxHours="6" minTemperature="15" maxTemperature="24" />
+            <object typeName="CLOUDY" class="WeatherObject" weight="16">
+                <variation weight="1" minHours="5" maxHours="10" minTemperature="16" maxTemperature="25" />
             </object>
+            <object typeName="RAIN" class="WeatherObject" weight="12">
+                <variation weight="1" minHours="1" maxHours="3" minTemperature="13" maxTemperature="24" />
+            </object>
+            <fog>
+                <groundFog>
+                    <coverageEdge0 min="0.05" max="0.4" />
+                    <groundLevelDensity min="0.01" max="0.05" />
+                    <weatherTypes />
+                </groundFog>
+                <heightFog>
+                    <groundLevelDensity min="0.05" max="0.2" />
+                    <maxHeight min="420" max="600" />
+                </heightFog>
+            </fog>
         </season>
         <season name="autumn">
-            <object typeName="CLOUDY" class="WeatherObject" weight="5">
-                <variation weight="1" minHours="6" maxHours="12" minTemperature="4" maxTemperature="15" />
+            <object typeName="SUN" class="WeatherObject" weight="8">
+                <variation weight="1" minHours="6" maxHours="12" minTemperature="13" maxTemperature="25" />
             </object>
+            <object typeName="CLOUDY" class="WeatherObject" weight="10">
+                <variation weight="1" minHours="5" maxHours="10" minTemperature="7" maxTemperature="20" />
+            </object>
+            <object typeName="RAIN" class="WeatherObject" weight="6">
+                <variation weight="1" minHours="1" maxHours="3" minTemperature="5" maxTemperature="18">
+                    <rain presetId="RAIN" />
+                </variation>
+            </object>
+            <fog>
+                <groundFog>
+                    <coverageEdge0 min="0.05" max="0.4" />
+                    <groundLevelDensity min="0.05" max="0.25" />
+                    <weatherTypes />
+                </groundFog>
+                <heightFog>
+                    <groundLevelDensity min="0.05" max="0.2" />
+                    <maxHeight min="420" max="600" />
+                </heightFog>
+            </fog>
         </season>
         <season name="winter">
-            <object typeName="SNOW" class="WeatherObjectRain" weight="5">
-                <rain filename="$data/sky/snow.i3d" />
-                <variation weight="1" minHours="6" maxHours="12" minTemperature="-6" maxTemperature="1" />
+            <object typeName="SUN" class="WeatherObject" weight="4">
+                <variation weight="1" minHours="6" maxHours="12" minTemperature="-6" maxTemperature="10" />
             </object>
-            <object typeName="CLOUDY" class="WeatherObject" weight="5">
-                <variation weight="1" minHours="6" maxHours="12" minTemperature="-4" maxTemperature="4" />
+            <object typeName="CLOUDY" class="WeatherObject" weight="7">
+                <variation weight="1" minHours="5" maxHours="10" minTemperature="-9" maxTemperature="5" />
             </object>
+            <object typeName="SNOW" class="WeatherObject" weight="5">
+                <variation weight="1" minHours="4" maxHours="8" minTemperature="-8" maxTemperature="5">
+                    <rain presetId="SNOW" />
+                </variation>
+                <variation weight="1" minHours="1" maxHours="3" minTemperature="-11" maxTemperature="2">
+                    <rain presetId="SNOW_WINDY" />
+                </variation>
+            </object>
+            <fog>
+                <groundFog>
+                    <coverageEdge0 min="0.05" max="0.4" />
+                    <groundLevelDensity min="0.01" max="0.05" />
+                    <weatherTypes />
+                </groundFog>
+                <heightFog>
+                    <groundLevelDensity min="0.05" max="0.2" />
+                    <maxHeight min="420" max="600" />
+                </heightFog>
+            </fog>
         </season>
     </weather>
 </environment>
 """
-
 HEAD = """Stationsnamn;Stationsnummer;Stationsnät;Mäthöjd (meter över marken)
 Teststation;1;SMHIs stationsnät;2.0
 
@@ -134,44 +205,77 @@ def test_normalperioden_eller_de_senaste_30_aren():
 
 def test_vikter_delar_torra_dagar_som_baskartan():
     n = {"arstider": {"var": {"torrt": 0.6, "regn": 0.4, "sno": 0.0}}}
-    base = {"arstider": {"var": {"vikter": {"SUN": 3, "CLOUDY": 1, "HAIL": 0}}}}
-    assert klimat.default_weights(n, base)["var"] == {"sol": 45, "moln": 15, "regn": 40, "sno": 0, "hagel": 0}
+    base = {"arstider": {"var": {"vikter": {"SUN": 3, "CLOUDY": 1, "HAIL": 5, "TWISTER": 1}}}}
+    # hagel 1 % på våren (inte baskartans andel), inga tromber, resten delas som SMHI:s dagar
+    assert klimat.default_weights(n, base)["var"] == {"sol": 45, "moln": 15, "regn": 40, "sno": 0, "hagel": 1, "tromb": 0}
     assert klimat.default_weights(n)["var"]["sol"] == 24                    # utan baskarta: 40 % sol
+    four = {"arstider": {k: {"torrt": 1.0, "regn": 0.0, "sno": 0.0} for k in klimat.SEASONS}}
+    assert {k: w["hagel"] for k, w in klimat.default_weights(four).items()} == {"var": 1, "sommar": 1, "host": 0, "vinter": 0}
 
 
-def test_environment_far_vara_varden_och_resten_ar_kvar():
+def build(values, latitude=59.27):
     with tempfile.TemporaryDirectory() as tmp:
         f = Path(tmp) / "environment.xml"
         f.write_text(BASE_XML, encoding="utf-8")
-        values = {"var": {"tmin": -5.0, "tmax": 20.0, "sol": 30, "moln": 40, "regn": 30, "sno": 0, "hagel": 0, "dimma": 2.0},
-                  "sommar": {"tmin": 8.0, "tmax": 26.0, "sol": 60, "moln": 10, "regn": 30, "sno": 0, "hagel": 0, "dimma": 0},
-                  "vinter": {"tmin": -14.0, "tmax": 6.0, "sol": 20, "moln": 40, "regn": 20, "sno": 20, "hagel": 0}}
-        text, notes = klimat.build_environment(f, values, 59.27)
+        text, notes = klimat.build_environment(f, values, latitude)
     root = ET.fromstring(text)
+    return {s.get("name"): s for s in root.iter("season")}, root, notes
+
+
+def objects(season):
+    return {o.get("typeName"): o for o in season.findall("object")}
+
+
+def temps(*objs):
+    return [float(v.get(a)) for o in objs for v in o.findall("variation") for a in ("minTemperature", "maxTemperature")]
+
+
+def test_environment_far_vara_varden_och_resten_ar_kvar():
+    W = {"sol": 30, "moln": 40, "regn": 25, "sno": 0, "hagel": 1, "tromb": 0}
+    seasons, root, notes = build({"var": {"tmin": -5.0, "tmax": 20.0, **W, "sno": 4, "dimma": 2.0},
+                                  "sommar": {"tmin": 8.0, "tmax": 26.0, **W, "dimma": 0},
+                                  "vinter": {"tmin": -14.0, "tmax": 6.0, **W, "hagel": 0, "sno": 20}})
     assert root.find("latitude").text == "59.27"
-    seasons = {s.get("name"): s for s in root.iter("season")}
-    spring = {o.get("typeName"): o for o in seasons["spring"].findall("object")}
-    # temperaturerna: hela spannet 5..18 blir -5..20, och ordningen mellan variationerna finns kvar
-    temps = [float(v.get(a)) for o in spring.values() for v in o.findall("variation") for a in ("minTemperature", "maxTemperature")]
-    assert min(temps) == -5 and max(temps) == 20
+    assert root.find("map").get("filename") == "$data/maps/mapEU/data/infoLayer_environment.png"
+    spring = objects(seasons["spring"])
+    # temperaturerna: vårens eget spann 6..18 blir -5..20, och ordningen mellan variationerna finns kvar
+    own = temps(*(spring[t] for t in ("SUN", "CLOUDY", "RAIN", "HAIL", "TWISTER")))
+    assert min(own) == -5 and max(own) == 20
     sun = spring["SUN"].find("variation")
-    assert float(sun.get("maxTemperature")) == 20 and float(sun.get("minTemperature")) == round(-5 + 3 * 25 / 13, 1)
-    # vikterna: TWISTER hade 5 av 20 (25 %) och behåller det, våra typer delar på resten
-    assert spring["TWISTER"].get("weight") == "25"
-    assert [spring[t].get("weight") for t in ("SUN", "CLOUDY", "RAIN")] == ["22", "30", "22"]
-    # dimman: dubbelt i våren, borta på sommaren
-    fog = seasons["spring"].find("fog")
-    assert fog.get("weight") == "4" and fog.get("minDensity") == "0.4" and fog.get("maxDensity") == "1"
+    assert float(sun.get("maxTemperature")) == 20 and float(sun.get("minTemperature")) == round(-5 + 8 * 25 / 12, 1)
+    # vikterna: våra procent, hagel 1, tromber 0 (finns kvar men kommer aldrig)
+    assert [spring[t].get("weight") for t in ("SUN", "CLOUDY", "RAIN", "HAIL", "TWISTER")] == ["30", "40", "25", "1", "0"]
+    # snö på våren finns inte: kopieras från vintern, högst 2 °C, och ändrar inte vårens spann
+    snow = temps(spring["SNOW"])
+    assert spring["SNOW"].get("weight") == "4" and min(snow) == -5 and max(snow) == 2
     # resten är som i baskartan
     assert sun.find("clouds").get("presetId") == "SUNNY_BLUE_SKY" and sun.find("wind").get("cirrusSpeedFactor") == "0.80"
-    assert spring["RAIN"].find("rain").get("filename") == "$data/sky/rain.i3d"
-    # regn på vintern finns inte i filen: kopieras från våren, med vinterns temperaturer
-    winter = {o.get("typeName"): o for o in seasons["winter"].findall("object")}
-    assert winter["RAIN"].get("weight") == "20" and winter["RAIN"].find("rain").get("filename") == "$data/sky/rain.i3d"
-    assert all(-14 <= float(v.get(a)) <= 6 for o in winter.values() for v in o.iter("variation")
-               for a in ("minTemperature", "maxTemperature"))
+    assert spring["TWISTER"].find("variation/twister").get("metersPerHour") == "150"
+    # regn på vintern finns inte: kopieras, lägst 1 °C, och hagel/tromb med vikt 0 kopieras inte
+    winter = objects(seasons["winter"])
+    assert set(winter) == {"SUN", "CLOUDY", "SNOW", "RAIN"}
+    rain = temps(winter["RAIN"])
+    assert winter["RAIN"].get("weight") == "25" and min(rain) == 1 and max(rain) == 6
+    own = temps(winter["SUN"], winter["CLOUDY"], winter["SNOW"])
+    assert min(own) == -14 and max(own) == 6
     # hösten fick inga värden och är orörd
-    assert seasons["autumn"].find("object").get("weight") == "5"
+    assert objects(seasons["autumn"])["SUN"].get("weight") == "8"
+    assert not notes, notes
+
+
+def test_dimman_far_tathet_och_finns_kvar():
+    seasons, _, notes = build({"var": {"dimma": 2.0}, "sommar": {"dimma": 0}, "host": {"dimma": 5}})
+    dens = lambda k: [(e.get("min"), e.get("max")) for e in seasons[k].findall("fog/*/groundLevelDensity")]
+    assert dens("spring") == [("0.1", "0.5"), ("0.1", "0.4")]              # dubbelt
+    assert dens("summer") == [("0", "0"), ("0", "0")]                      # ingen dimma, men delarna finns kvar
+    assert seasons["summer"].find("fog/groundFog/coverageEdge0").get("max") == "0.4"
+    assert dens("autumn") == [("0.25", "1"), ("0.25", "1")]                # högst 1
+    assert dens("winter") == [("0.01", "0.05"), ("0.05", "0.2")]           # orörd
+    assert not notes
+    # hur ofta: markdimmans min som andel av max, höjddimman orörd
+    seasons, _, _ = build({"var": {"dimma": 2.0, "dimma_ofta": 0.6}, "vinter": {"dimma_ofta": 0}})
+    assert dens("spring") == [("0.3", "0.5"), ("0.1", "0.4")]
+    assert dens("winter") == [("0", "0.05"), ("0.05", "0.2")]
 
 
 def test_tom_klimatfil_ger_smhi_och_bygget_skriver_filen():
@@ -230,10 +334,12 @@ def test_sammanfattning_av_spelets_fil():
         f = Path(tmp) / "environment.xml"
         f.write_text(BASE_XML, encoding="utf-8")
         s = klimat.summary(f)
-        assert s["latitud"] == 40.5
-        assert s["arstider"]["var"] == {"vikter": {"SUN": 4, "CLOUDY": 6, "RAIN": 5, "TWISTER": 5}, "tmin": 5, "tmax": 18,
-                                        "dimma": 1}
-        assert "latitud: <latitude> text = 40.5" in klimat.info(f)
+        assert s["latitud"] == 40.6
+        assert s["arstider"]["var"] == {"vikter": {"SUN": 18, "CLOUDY": 18, "RAIN": 14, "HAIL": 5, "TWISTER": 1},
+                                        "tmin": 6, "tmax": 18, "dimma": 0.25,
+                                        "dimma_min": 0.05}
+        assert s["arstider"]["vinter"]["dimma"] == 0.05
+        assert "latitud: <latitude> text = 40.6" in klimat.info(f)
 
 
 if __name__ == "__main__":

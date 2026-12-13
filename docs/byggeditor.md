@@ -354,6 +354,9 @@ i ritningen (`maps/<namn>/ritningar.json`), så att 2D-kartan, 3D-vyn och bygget
 ## Klimat
 
 Läget **Klimat** (<kbd>9</kbd>) bestämmer kartans väder: temperaturer, väder och dimma per årstid, och solens
+latitud. I mitten finns en tabell med en kolumn per årstid och en rad per inställning: du skriver värdet direkt i
+rutan. Ändrade rutor markeras, ↺ i rutan tar tillbaka standardvärdet och **hela årstiden** under årstidens namn tar
+bort alla ändringar för den. Under varje ruta står spelets värde i grått. Panelen till höger har station, grund och
 latitud. Bygget gör en egen `environment.xml` till kartan (`scripts/klimat.py`) och `map.xml` pekar på den. Utan den
 använder kartan spelets amerikanska klimat (Riverbend Springs).
 
@@ -362,19 +365,23 @@ använder kartan spelets amerikanska klimat (Riverbend Springs).
   regn och snö kommer från dygnets nederbörd (minst 1 mm, snö när dygnets medeltemperatur är under 1 °C). Stationen
   går att byta i panelen. SMHI:s filer hämtas en gång och sparas i `data/klimat/`.
 - **Grund:** en av spelets kartor (Europa, USA eller Asien). Filen kopieras och får våra värden, och resten (vind,
-  moln, regnets och snöns utseende, hur länge vädret håller i sig) är som i spelets. Andra vädertyper i grunden
-  behåller sin andel. Panelen visar spelets kartors värden i grått bredvid, och diagrammet i mitten jämför kartans
-  temperaturer och väder med grundens.
-- **Temperatur:** variationerna i grunden (soligt, mulet, regn) skalas om till ditt spann, så att skillnaden mellan
-  dem finns kvar.
-- **Väder:** procent av dagarna för sol, moln, regn, snö och hagel. Torra dagar delas mellan sol och moln som i
-  grunden. Behövs en vädertyp som grunden inte har den årstiden, till exempel regn på vintern, kopieras den från en
-  annan årstid.
-- **Dimma:** 0 tar bort den, 1 är som i grunden, över 1 blir den vanligare och tätare.
+  moln, regnets och snöns utseende, hur länge vädret håller i sig) är som i spelets. Spelets tre kartor har samma
+  väder (vikter, temperaturer, dimma och latitud 40,6°), de skiljer sig i ljus och himmel.
+- **Temperatur:** årstidens variationer i grunden (soligt, mulet, regn) skalas om till ditt spann, så att skillnaden
+  mellan dem finns kvar.
+- **Väder:** procent av dagarna för sol, moln, regn, snö, hagel och tromb. Torra dagar delas mellan sol och moln som
+  i grunden. Hagel och tromber har ingen SMHI-statistik: som standard 1 % hagel på våren och sommaren och inga tromber
+  (vikt 0, de kommer aldrig). Behövs en vädertyp som grunden inte har den årstiden, till exempel regn på vintern
+  eller snö på våren, kopieras den från en annan årstid och får egna temperaturer: snö högst 2 °C, regn lägst 1 °C.
+- **Dimma:** markdimmans och höjddimmans täthet (`groundLevelDensity` min och max i `fog/groundFog` och
+  `fog/heightFog`) gånger faktorn (**Hur tät**), högst 1. 0 ger ingen dimma, 1 är som i grunden. Dimdelarna finns
+  alltid kvar. Spelet har ingen egen sannolikhet för dimma, men väljer tätheten varje dag mellan ett lägsta och ett
+  högsta värde. **Hur ofta** sätter markdimmans lägsta täthet som andel av den högsta: nära 0 ger många dagar nästan
+  utan dimma, 100 % ger lika tät dimma varje dag. I spelets kartor är det 20 %. Hur spelet väljer mellan dem är inte
+  dokumenterat, så det behöver provas i spelet.
 - **Latitud:** solens höjd och skuggornas längd. Den ändrar inte temperaturerna.
 
-Det du ändrar sparas per årstid i `maps/<namn>/klimat.json`, ovanpå SMHI:s värden. **Tillbaka till SMHI** tar bort
-ändringarna för årstiden. Årstidernas månader går inte att ändra (våren är mars–maj och så vidare).
+Det du ändrar sparas per årstid i `maps/<namn>/klimat.json`, ovanpå SMHI:s värden. Årstidernas månader går inte att ändra (våren är mars–maj och så vidare).
 
 Spelets klimatfiler kommer med `tools/spel_export.ps1`. Finns de inte behåller bygget det amerikanska klimatet och
 säger det i loggen. `python scripts/klimat.py --info` visar vad spelets filer innehåller per årstid, och
