@@ -15,7 +15,9 @@
 
   type Row = {
     key: keyof Season & keyof SeasonValues; name: string; unit: string; step: number; min: number; max: number;
-    scale?: number;                                       // visat värde = sparat × scale (andel som procent)
+    scale?: (s: SeasonKey) => number;                     // visat värde = sparat × scale (andel som procent, täthet)
+    maxOf?: (s: SeasonKey) => number;                     // högsta visade värde, när det beror på årstiden
+    digits?: number;
     hint: (s: SeasonKey, v: SeasonValues) => string;      // grå rad under värdet
   };
   type Group = { title: string; help: string; rows: Row[] };
@@ -37,24 +39,42 @@
       })),
     },
     {
-      title: 'Dimma', help: 'markdimma på morgonen; spelet väljer tätheten varje dag mellan ett lägsta och ett högsta värde',
+      title: 'Dimma', help: 'morgondimma; spelet väljer varje dag en täthet mellan lägsta och tätast (0 ingen, 1 mycket tät)',
       rows: [
-        { key: 'dimma', name: 'Hur tät', unit: '×', step: 0.1, min: 0, max: 4,
-          hint: (s, v) => { const g = gameOf(s)?.dimma; return g == null ? 'spelet har ingen' : `täthet ${fmt(g, 2)} → ${fmt(Math.min(1, g * v.dimma), 2)}`; } },
-        { key: 'dimma_ofta', name: 'Hur ofta', unit: '%', step: 5, min: 0, max: 100, scale: 100,
-          hint: s => { const g = gameOf(s); return g?.dimma ? `spelet ${Math.round(100 * (g.dimma_min ?? 0) / g.dimma)} %` : ''; } },
+        { key: 'dimma', name: 'Tätast', unit: '', step: 0.05, min: 0, max: 4, digits: 2,
+          scale: s => gameOf(s)?.dimma || 1, maxOf: s => (gameOf(s)?.dimma ? 1 : 4),
+          hint: (s, v) => {
+            const g = gameOf(s)?.dimma;
+            if (!g) return 'spelet har ingen dimma (faktor)';
+            const d = Math.min(1, g * v.dimma);
+            return d === 0 ? 'ingen dimma' : Math.abs(d - g) < 1e-6 ? 'som spelet' : `spelet ${fmt(g, 2)}`;
+          } },
+        { key: 'dimma_ofta', name: 'Hur ofta', unit: '%', step: 5, min: 0, max: 100, scale: () => 100,
+          hint: (s, v) => {
+            const g = gameOf(s)?.dimma;
+            if (!g) return '';
+            const hi = Math.min(1, g * v.dimma);
+            if (hi === 0) return 'ingen dimma';
+            const often = Math.round(100 * (gameOf(s)?.dimma_min ?? 0) / g);
+            return `tätheten ${fmt(hi * v.dimma_ofta, 2)}–${fmt(hi, 2)} varje dag${Math.round(100 * v.dimma_ofta) === often ? ', som spelet' : ''}`;
+          } },
       ],
     },
   ]);
 
   const weatherSum = (v: SeasonValues) => WEATHER.reduce((a, w) => a + (v[w.key] || 0), 0);
-  const shown = (r: Row, x: number | undefined) => (x === undefined || x === null ? '' : Math.round(x * (r.scale ?? 1) * 10) / 10);
+  const shown = (s: SeasonKey, r: Row, x: number | undefined) => {
+    if (x === undefined || x === null) return '';
+    const k = 10 ** (r.digits ?? 1);
+    return Math.round(x * (r.scale?.(s) ?? 1) * k) / k;
+  };
 
   function change(s: SeasonKey, r: Row, e: Event) {
     const x = parseFloat((e.target as HTMLInputElement).value.replace(',', '.'));
     if (!Number.isFinite(x)) return;
-    const v = Math.min(r.max, Math.max(r.min, x));
-    klimat.set(s, r.key, r.scale ? v / r.scale : v);
+    const v = Math.min(r.maxOf?.(s) ?? r.max, Math.max(r.min, x));
+    const stored = v / (r.scale?.(s) ?? 1);
+    klimat.set(s, r.key, Math.round(stored * 1e4) / 1e4);
   }
 </script>
 
@@ -94,12 +114,12 @@
                 <td class:changed={ch}>
                   {#if v}
                     <div class="cell">
-                      <input type="number" step={r.step} min={r.min} max={r.max} value={shown(r, v[r.key])}
+                      <input type="number" step={r.step} min={r.min} max={r.maxOf?.(s) ?? r.max} value={shown(s, r, v[r.key])}
                              data-testid="klimat-{s}-{r.key}" aria-label="{SEASON_NAMES[s]}: {r.name}"
                              onchange={e => change(s, r, e)}
                              onkeydown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
                       {#if ch}
-                        <button class="reset" title="Tillbaka till {shown(r, info.standard[s]?.[r.key])}"
+                        <button class="reset" title="Tillbaka till {shown(s, r, info.standard[s]?.[r.key])}"
                                 onclick={() => klimat.resetField(s, r.key)}><RotateCcw size={12} /></button>
                       {/if}
                     </div>

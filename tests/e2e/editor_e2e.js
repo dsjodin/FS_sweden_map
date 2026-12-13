@@ -206,6 +206,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   ok(await p.locator('td.changed [data-testid=klimat-vinter-tmax]').count() === 1, 'Klimat: ändrad ruta markeras');
   await cell('vinter', 'sno').fill('40'); await cell('vinter', 'sno').press('Enter');
   ok(await until(s => K(s)?.arstider?.vinter?.sno === 40), 'Klimat: snöns andel sparas');
+  ok(+(await cell('var', 'dimma').inputValue()) === 0.25 && +(await cell('sommar', 'dimma').inputValue()) === 0.05,
+     'Klimat: dimman visas som täthet per årstid');
+  await cell('var', 'dimma').fill('0.5'); await cell('var', 'dimma').press('Enter');
+  ok(await until(s => K(s)?.arstider?.var?.dimma === 2), 'Klimat: dubbelt så tät dimma sparas som faktor 2');
   await cell('host', 'dimma_ofta').fill('60'); await cell('host', 'dimma_ofta').press('Enter');
   ok(await until(s => Math.abs((K(s)?.arstider?.host?.dimma_ofta ?? 0) - 0.6) < 1e-9), 'Klimat: hur ofta det är dimma sparas som andel');
   await shot('klimat');
@@ -215,6 +219,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await p.locator('td.changed', { has: cell('vinter', 'sno') }).locator('button').click();
   ok(await until(s => K(s)?.arstider?.vinter?.sno === undefined && K(s)?.arstider?.vinter?.tmax === 2), 'Klimat: ↺ tar tillbaka en ruta');
   await p.locator('[data-testid=klimat-reset-vinter]').click();
+  await p.locator('[data-testid=klimat-reset-var]').click();
   ok(await until(s => !K(s)?.arstider), 'Klimat: hela årstiden tillbaka till SMHI');
   ok(Math.abs(+(await tmax.inputValue()) - std) < 1e-9, 'Klimat: SMHI:s värde visas igen');
   await p.keyboard.press('1');
