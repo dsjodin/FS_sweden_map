@@ -252,7 +252,9 @@ export interface Season {
   regn?: number;
   sno?: number;
   hagel?: number;
-  /** Dimma: 0 ingen, 1 som baskartan, 2 dubbelt. */
+  /** Vikt för tromber (procent av dagarna). */
+  tromb?: number;
+  /** Dimma: markdimmans täthet gånger faktorn (0 ingen, 1 som baskartan, 2 dubbelt). */
   dimma?: number;
 }
 

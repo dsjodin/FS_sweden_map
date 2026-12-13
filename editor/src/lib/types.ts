@@ -138,11 +138,11 @@ export interface Place { namn: string; lat: number; lon: number }
 /** Årstiderna i klimat.json, i ordning. */
 export type SeasonKey = 'var' | 'sommar' | 'host' | 'vinter';
 /** Värdena för en årstid när allt är ifyllt (SMHI:s, eller med ändringarna ovanpå). */
-export interface SeasonValues { tmin: number; tmax: number; sol: number; moln: number; regn: number; sno: number; hagel: number; dimma: number }
-/** En av spelets klimatfiler (klimat.summary): per årstid vädertypernas vikter, temperaturspannet och dimdelarna. */
+export interface SeasonValues { tmin: number; tmax: number; sol: number; moln: number; regn: number; sno: number; hagel: number; tromb: number; dimma: number }
+/** En av spelets klimatfiler (klimat.summary): per årstid vädertypernas vikter, temperaturspannet och markdimmans högsta täthet. */
 export interface GameClimate {
   latitud: number | null;
-  arstider: Partial<Record<SeasonKey, { vikter: Record<string, number>; tmin: number | null; tmax: number | null; dimma: number }>>;
+  arstider: Partial<Record<SeasonKey, { vikter: Record<string, number>; tmin: number | null; tmax: number | null; dimma: number | null }>>;
 }
 export interface SmhiStation { id: number; namn: string; lat: number; lon: number; fran: number; km?: number }
 /** /api/klimat/info (klimat.smhi_info). */

@@ -362,15 +362,17 @@ använder kartan spelets amerikanska klimat (Riverbend Springs).
   regn och snö kommer från dygnets nederbörd (minst 1 mm, snö när dygnets medeltemperatur är under 1 °C). Stationen
   går att byta i panelen. SMHI:s filer hämtas en gång och sparas i `data/klimat/`.
 - **Grund:** en av spelets kartor (Europa, USA eller Asien). Filen kopieras och får våra värden, och resten (vind,
-  moln, regnets och snöns utseende, hur länge vädret håller i sig) är som i spelets. Andra vädertyper i grunden
-  behåller sin andel. Panelen visar spelets kartors värden i grått bredvid, och diagrammet i mitten jämför kartans
+  moln, regnets och snöns utseende, hur länge vädret håller i sig) är som i spelets. Spelets tre kartor har samma
+  väder (vikter, temperaturer, dimma och latitud 40,6°), de skiljer sig i ljus och himmel. Panelen visar spelets kartors värden i grått bredvid, och diagrammet i mitten jämför kartans
   temperaturer och väder med grundens.
-- **Temperatur:** variationerna i grunden (soligt, mulet, regn) skalas om till ditt spann, så att skillnaden mellan
-  dem finns kvar.
-- **Väder:** procent av dagarna för sol, moln, regn, snö och hagel. Torra dagar delas mellan sol och moln som i
-  grunden. Behövs en vädertyp som grunden inte har den årstiden, till exempel regn på vintern, kopieras den från en
-  annan årstid.
-- **Dimma:** 0 tar bort den, 1 är som i grunden, över 1 blir den vanligare och tätare.
+- **Temperatur:** årstidens variationer i grunden (soligt, mulet, regn) skalas om till ditt spann, så att skillnaden
+  mellan dem finns kvar.
+- **Väder:** procent av dagarna för sol, moln, regn, snö, hagel och tromb. Torra dagar delas mellan sol och moln som
+  i grunden. Hagel och tromber har ingen SMHI-statistik: som standard 1 % hagel på våren och sommaren och inga tromber
+  (vikt 0, de kommer aldrig). Behövs en vädertyp som grunden inte har den årstiden, till exempel regn på vintern
+  eller snö på våren, kopieras den från en annan årstid och får egna temperaturer: snö högst 2 °C, regn lägst 1 °C.
+- **Dimma:** markdimmans och höjddimmans täthet (`groundLevelDensity` min och max i `fog/groundFog` och
+  `fog/heightFog`) gånger faktorn, högst 1. 0 ger ingen dimma, 1 är som i grunden. Dimdelarna finns alltid kvar.
 - **Latitud:** solens höjd och skuggornas längd. Den ändrar inte temperaturerna.
 
 Det du ändrar sparas per årstid i `maps/<namn>/klimat.json`, ovanpå SMHI:s värden. **Tillbaka till SMHI** tar bort

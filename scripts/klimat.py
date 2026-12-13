@@ -7,9 +7,11 @@ mapAS) med våra värden insatta:
 
 - temperaturer per årstid: variationernas min- och maxtemperatur skalas om till vårt spann, så att
   skillnaden mellan variationerna (soligt varmare än regnigt) finns kvar,
-- väder per årstid: vikterna för sol, moln, regn, snö och hagel (andelen dagar), andra vädertyper
-  behåller sin andel,
-- dimma: 0 tar bort dimman, 1 som baskartan, över 1 mer (vikterna och värdena i dimdelarna skalas),
+- väder per årstid: vikterna för sol, moln, regn, snö, hagel och tromb (andelen dagar), andra vädertyper
+  behåller sin andel. En vädertyp som årstiden saknar (regn på vintern, snö på våren) kopieras från en
+  annan årstid och får egna temperaturer (snö högst 2 °C, regn lägst 1 °C),
+- dimma: markdimmans och höjddimmans täthet (groundLevelDensity min och max) gånger faktorn, högst 1.
+  0 ger ingen dimma, 1 som baskartan,
 - latitud: solens höjd och skuggorna.
 
 Värdena kommer från SMHI:s öppna data (dygnets lägsta och högsta temperatur och nederbörd, 1991-2020)
@@ -51,7 +53,12 @@ SEASONS = {"var": ("spring", (3, 4, 5)), "sommar": ("summer", (6, 7, 8)),
            "host": ("autumn", (9, 10, 11)), "vinter": ("winter", (12, 1, 2))}
 SEASON_OF_MONTH = {m: k for k, (_, ms) in SEASONS.items() for m in ms}
 # Vädertyperna som editorn styr: namn i klimat.json -> typeName i environment.xml
-WEATHER = {"sol": "SUN", "moln": "CLOUDY", "regn": "RAIN", "sno": "SNOW", "hagel": "HAIL"}
+WEATHER = {"sol": "SUN", "moln": "CLOUDY", "regn": "RAIN", "sno": "SNOW", "hagel": "HAIL", "tromb": "TWISTER"}
+# Hagel och tromber har ingen SMHI-statistik: lite hagel på våren och sommaren, inga tromber
+HAIL_DEFAULT = {"var": 1, "sommar": 1, "host": 0, "vinter": 0}
+# Temperaturer för en vädertyp som kopieras in i en årstid som saknar den: (lägst, högst) ur årstidens spann
+COPIED_TEMPS = {"SNOW": lambda lo, hi: (lo, min(hi, 2.0)), "RAIN": lambda lo, hi: (min(max(lo, 1.0), hi), hi)}
+FOG_PATHS = ("fog/groundFog/groundLevelDensity", "fog/heightFog/groundLevelDensity")
 FIELDS = ("tmin", "tmax", *WEATHER, "dimma")
 
 
@@ -187,8 +194,9 @@ def _seasons(root):
     return {k: by_name[g] for k, (g, _) in SEASONS.items() if g in by_name}
 
 
-def _is_fog(el):
-    return "fog" in el.tag.lower() or "fog" in (el.get("typeName") or "").lower()
+def _fog_density(season):
+    """Elementen med dimmans täthet (min och max) i en årstid."""
+    return [e for p in FOG_PATHS for e in season.findall(p)]
 
 
 def _latitude(root):
@@ -211,7 +219,7 @@ def _num(v):
 
 def summary(path):
     """Det editorn visar ur en av spelets klimatfiler: per årstid vädertypernas vikt, temperaturspannet
-    över variationerna och antalet dimdelar, och latituden."""
+    över variationerna och markdimmans högsta täthet, och latituden."""
     root = ET.parse(path).getroot()
     el, attr = _latitude(root)
     lat = _num(el.text if attr is None else el.get(attr)) if el is not None else None
@@ -226,7 +234,7 @@ def summary(path):
                 if _num(o.get(a)) is not None:
                     temps.append(_num(o.get(a)))
         out[key] = {"vikter": weights, "tmin": min(temps) if temps else None, "tmax": max(temps) if temps else None,
-                    "dimma": sum(1 for o in s.iter() if _is_fog(o))}
+                    "dimma": _num(s.find(FOG_PATHS[0]).get("max")) if s.find(FOG_PATHS[0]) is not None else None}
     return {"latitud": lat, "arstider": out}
 
 
@@ -289,19 +297,19 @@ def clean(k):
 
 def default_weights(norm, base_summary=None):
     """Vikterna (procent av dagarna) ur SMHI:s andelar: dagar med regn och snö, och de torra dagarna delade
-    mellan sol och moln som i baskartan (40 % sol om den saknas). Hagel får baskartans andel."""
+    mellan sol och moln som i baskartan (40 % sol om den saknas). Hagel 1 % på våren och sommaren, inga
+    tromber."""
     out = {}
     for key, n in norm["arstider"].items():
         bw = (base_summary or {}).get("arstider", {}).get(key, {}).get("vikter", {}) if base_summary else {}
-        total = sum(bw.values())
-        hail = 100 * bw.get("HAIL", 0) / total if total else 0
+        hail = HAIL_DEFAULT.get(key, 0)
         sun, cloud = bw.get("SUN", 0), bw.get("CLOUDY", 0)
         sun_share = sun / (sun + cloud) if sun + cloud else 0.4
         if n["torrt"] is None:
             continue
         rest = 100 - hail
         out[key] = {"sol": round(rest * n["torrt"] * sun_share), "moln": round(rest * n["torrt"] * (1 - sun_share)),
-                    "regn": round(rest * n["regn"]), "sno": round(rest * n["sno"]), "hagel": round(hail)}
+                    "regn": round(rest * n["regn"]), "sno": round(rest * n["sno"]), "hagel": hail, "tromb": 0}
     return out
 
 
@@ -349,6 +357,16 @@ def _fmt(x):
     return f"{x:.3f}".rstrip("0").rstrip(".") if abs(x - round(x)) > 1e-9 else str(int(round(x)))
 
 
+def _rescale(temps, lo, hi):
+    """Temperaturerna [(element, attribut)] skalas om från sitt spann till [lo, hi]."""
+    a0 = min(_num(e.get(a)) for e, a in temps)
+    a1 = max(_num(e.get(a)) for e, a in temps)
+    for e, a in temps:
+        x = _num(e.get(a))
+        y = lo + (x - a0) * (hi - lo) / (a1 - a0) if a1 > a0 else (lo + hi) / 2
+        e.set(a, _fmt(round(y, 1)))
+
+
 def apply(root, values, latitude, templates=None):
     """Sätter in värdena i environment.xml (ET-roten), på plats. values: {årstid: {tmin, tmax, sol, ...}}.
     templates: andra årstiders vädertyper att kopiera om en årstid saknar en typ som ska få vikt.
@@ -362,12 +380,14 @@ def apply(root, values, latitude, templates=None):
             notes.append(f"årstiden {SEASONS[key][0]} saknas i filen")
             continue
         objs = {o.get("typeName"): o for o in s if o.get("typeName")}
+        copied = set()
         # vädertyper som ska få vikt men saknas: kopia från en annan årstid i samma fil
         for name, t in WEATHER.items():
             if (v.get(name) or 0) > 0 and t not in objs:
                 if t in templates:
                     objs[t] = copy.deepcopy(templates[t])
                     s.append(objs[t])
+                    copied.add(t)
                 else:
                     notes.append(f"{t} finns inte i filen, {SEASONS[key][0]} får ingen")
         # vikterna: våra typer får sin procent, andra typer behåller sin andel
@@ -381,34 +401,31 @@ def apply(root, values, latitude, templates=None):
                 o.set("weight", str(round(max(0.0, v[name]) * (100 - keep) / 100)))
             elif total and (w := _num(o.get("weight")) or 0) > 0:
                 o.set("weight", str(max(1, round(w * 100 / total))))   # samma andel, på vår skala
-        # temperaturerna: variationernas spann skalas om till [tmin, tmax]
+        # temperaturerna: årstidens egna variationer skalas om från sitt spann till [tmin, tmax],
+        # kopierade vädertyper skalas om från sitt eget spann till sitt intervall (COPIED_TEMPS)
         if v.get("tmin") is not None and v.get("tmax") is not None:
-            temps = [(e, a) for e in s.iter() for a in ("minTemperature", "maxTemperature") if _num(e.get(a)) is not None]
-            if temps:
-                lo, hi = min(_num(e.get(a)) for e, a in temps), max(_num(e.get(a)) for e, a in temps)
-                for e, a in temps:
-                    x = _num(e.get(a))
-                    y = v["tmin"] + (x - lo) * (v["tmax"] - v["tmin"]) / (hi - lo) if hi > lo else (v["tmin"] + v["tmax"]) / 2
-                    e.set(a, _fmt(round(y, 1)))
+            def temps_of(els):
+                return [(e, a) for o in els for e in o.iter() for a in ("minTemperature", "maxTemperature")
+                        if _num(e.get(a)) is not None]
+            own = temps_of(o for t, o in objs.items() if t not in copied)
+            if own:
+                _rescale(own, v["tmin"], v["tmax"])
             else:
                 notes.append(f"{SEASONS[key][0]} har inga temperaturer i filen")
-        # dimman: 0 tar bort, annars skalas vikter och mängder i dimdelarna
+            for t in copied:
+                lo, hi = COPIED_TEMPS.get(t, lambda a, b: (a, b))(v["tmin"], v["tmax"])
+                if (ts := temps_of([objs[t]])):
+                    _rescale(ts, lo, hi)
+        # dimman: tätheten (min och max) gånger faktorn, högst 1
         f = v.get("dimma")
         if f is not None and f != 1:
-            fogs = [o for o in s.iter() if _is_fog(o)]
-            if not fogs and f > 0:
-                notes.append(f"{SEASONS[key][0]} har ingen dimma i filen att öka")
-            if f <= 0:
-                for parent in list(s.iter()):
-                    for c in list(parent):
-                        if _is_fog(c):
-                            parent.remove(c)
-            else:
-                for o in fogs:
-                    for a in list(o.attrib):
-                        if re.search(r"weight|density|amount|intensity|chance|probability", a, re.I) \
-                                and _num(o.get(a)) is not None:
-                            o.set(a, _fmt(round(_num(o.get(a)) * f, 3)))
+            dens = _fog_density(s)
+            if not dens:
+                notes.append(f"{SEASONS[key][0]} har ingen dimma i filen")
+            for e in dens:
+                for a in ("min", "max"):
+                    if _num(e.get(a)) is not None:
+                        e.set(a, _fmt(round(min(1.0, max(0.0, _num(e.get(a)) * f)), 3)))
     if latitude is not None:
         el, attr = _latitude(root)
         if el is None:
@@ -500,7 +517,7 @@ def main():
         for key, v in r["varden"].items():
             n = r["smhi"]["arstider"][key]
             print(f"  {SEASONS[key][0]:7} {v['tmin']:6.1f} .. {v['tmax']:5.1f} °C   sol {v.get('sol')} moln {v.get('moln')} "
-                  f"regn {v.get('regn')} snö {v.get('sno')} hagel {v.get('hagel')}   (torrt {n['torrt']}, regn {n['regn']}, "
+                  f"regn {v.get('regn')} snö {v.get('sno')} hagel {v.get('hagel')} tromb {v.get('tromb')}   (torrt {n['torrt']}, regn {n['regn']}, "
                   f"snö {n['sno']})")
     if not (a.info or a.smhi):
         ap.print_help()

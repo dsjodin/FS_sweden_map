@@ -14,6 +14,7 @@ export const WEATHER = [
   { key: 'regn', name: 'Regn', type: 'RAIN', color: '#3f7fd0' },
   { key: 'sno', name: 'Snö', type: 'SNOW', color: '#b9d7f2' },
   { key: 'hagel', name: 'Hagel', type: 'HAIL', color: '#7b5ea7' },
+  { key: 'tromb', name: 'Tromb', type: 'TWISTER', color: '#b5523b' },
 ] as const;
 export type WeatherKey = typeof WEATHER[number]['key'];
 export const BASE_NAMES = { mapEU: 'Europa (mapEU)', mapUS: 'USA (mapUS)', mapAS: 'Asien (mapAS)' } as const;

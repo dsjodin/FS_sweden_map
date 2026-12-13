@@ -18,6 +18,8 @@
   const lat = $derived(editor.klimat.latitud ?? info?.latitud_karta);
   const sum = $derived(v ? WEATHER.reduce((a, w) => a + (v[w.key] || 0), 0) : 0);
   const fmt = (x: number | null | undefined) => (x === null || x === undefined ? '–' : String(Math.round(x * 10) / 10).replace('.', ','));
+  const fmt2 = (x: number) => String(Math.round(x * 100) / 100).replace('.', ',');
+  const baseFog = $derived(info?.spelkartor[base]?.arstider[s]?.dimma);
   const gameTemps = (b: BaseKey) => { const g = info?.spelkartor[b]?.arstider[s]; return g ? `${fmt(g.tmin)}…${fmt(g.tmax)}` : '–'; };
 
   function setTop(k: 'station' | 'bas' | 'latitud', value: number | string | undefined) {
@@ -55,7 +57,8 @@
       <p class="warn small">Spelets klimatfiler finns inte på servern. Kör spel_export.ps1 (panelen Filer) så kommer de med.
         Utan dem behåller bygget spelets amerikanska klimat.</p>
     {:else}
-      <p class="muted small">Vind, moln, regnets och snöns utseende och vädrets längd kommer från grunden.</p>
+      <p class="muted small">Vind, moln, regnets och snöns utseende och vädrets längd kommer från grunden.
+        Spelets tre kartor har samma väder, de skiljer sig i ljus och himmel.</p>
     {/if}
     <div class="row">
       <Num label="Latitud" value={lat} min={-89} max={89} step={0.1} unit="°" onchange={x => setTop('latitud', x)} />
@@ -89,20 +92,22 @@
 
     <Section title="Väder">
       {#each WEATHER as w (w.key)}
-        <Slider label={w.name} value={v[w.key]} min={0} max={100} step={1} format={x => `${x} %`}
+        <Slider label={w.name} value={v[w.key] ?? 0} min={0} max={w.key === 'tromb' ? 5 : 100} step={1} format={x => `${x} %`}
                 onchange={x => klimat.set(s, w.key, x)} />
         <div class="game muted small">{#each games as b (b)}{b} {klimat.gameShare(b, s, w.type) ?? '–'} %{' '}{/each}</div>
       {/each}
       <p class="muted small">Andelen dagar med varje väder{sum !== 100 ? ` (summan är ${sum} %, spelet räknar om till andelar)` : ''}.
         SMHI: {fmt((smhi.torrt ?? 0) * 100)} % utan nederbörd, {fmt((smhi.regn ?? 0) * 100)} % regn, {fmt((smhi.sno ?? 0) * 100)} % snö.
-        Torra dagar delas mellan sol och moln som i grunden. Andra vädertyper i grunden behåller sin andel.</p>
+        Torra dagar delas mellan sol och moln som i grunden. Hagel och tromber har ingen SMHI-statistik: som standard
+        1 % hagel på våren och sommaren och inga tromber. En vädertyp som årstiden saknar i grunden (regn på vintern)
+        kopieras från en annan årstid, med snö högst 2 °C och regn lägst 1 °C.</p>
     </Section>
 
     <Section title="Dimma">
       <Slider label="Dimma" value={v.dimma} min={0} max={3} step={0.1} format={x => (x === 0 ? 'av' : `${fmt(x)}×`)}
               onchange={x => klimat.set(s, 'dimma', x)} />
-      <p class="muted small">0 tar bort dimman, 1 är som i spelets karta, över 1 blir den vanligare och tätare.
-        {#each games as b (b)}{b}: {info.spelkartor[b]?.arstider[s]?.dimma ? 'har dimma' : 'ingen dimma'}{' '}{/each}</p>
+      <p class="muted small">Markdimmans och höjddimmans täthet gånger faktorn: 0 ingen dimma, 1 som i spelets karta.
+        {#if baseFog !== null && baseFog !== undefined}Markdimma i {base}: täthet upp till {fmt2(baseFog)} → {fmt2(Math.min(1, baseFog * v.dimma))}.{/if}</p>
     </Section>
 
     {#if klimat.changed(s)}
